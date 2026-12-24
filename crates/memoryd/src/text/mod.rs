@@ -1,0 +1,170 @@
+//! Turns text into what the index stores and queries into what the index is asked.
+//!
+//! An index entry can only be removed by repeating it exactly. A change to anything that decides what is written to the
+//! index therefore needs a migration step that runs the FTS5 command `rebuild`.
+
+mod fold;
+mod language;
+mod query;
+mod token;
+
+pub use language::Language;
+pub(crate) use query::{Term, query_terms};
+#[cfg(test)]
+pub(crate) use token::JOINERS;
+
+use fold::fold;
+use token::{TokenKind, identifier_parts, identifiers, tokens};
+
+/// The words of a text as the index stores them: folded, stemmed, separated by spaces.
+pub(crate) fn index_words(text: &str, languages: &[Language]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for token in tokens(text) {
+        match token.kind {
+            TokenKind::Plain => stems(&token.text, languages, |stem| push(&mut out, stem)),
+            TokenKind::Code => push(&mut out, &token.text),
+            TokenKind::Cjk => {
+                for pair in pairs(&token.text) {
+                    push(&mut out, pair);
+                }
+                // The last character starts no pair, so it is added to be found on its own.
+                if let Some((last, _)) = token.text.char_indices().next_back() {
+                    push(&mut out, &token.text[last..]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The identifiers of some texts as the index stores them.
+pub(crate) fn index_identifiers<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for (_, identifier) in texts.into_iter().flat_map(identifiers) {
+        push(&mut out, &fold(identifier));
+        for part in identifier_parts(identifier) {
+            push(&mut out, &fold(part));
+        }
+    }
+    out
+}
+
+/// A word of a text in the form entity names are compared in, with its byte range in the original.
+#[derive(Debug)]
+pub(crate) struct NameWord {
+    pub(crate) text: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+/// The words of a text for linking names: folded but not stemmed. Every character of a script without spaces is a word
+/// of its own, so that a name is found inside a run.
+pub(crate) fn name_words(text: &str) -> Vec<NameWord> {
+    let mut words = Vec::new();
+    for token in tokens(text) {
+        if token.kind == TokenKind::Cjk {
+            for (offset, c) in text[token.start..token.end].char_indices() {
+                let start = token.start + offset;
+                let end = start + c.len_utf8();
+                words.push(NameWord {
+                    text: fold(&text[start..end]).into_owned(),
+                    start,
+                    end,
+                });
+            }
+        } else {
+            words.push(NameWord {
+                text: token.text.into_owned(),
+                start: token.start,
+                end: token.end,
+            });
+        }
+    }
+    words
+}
+
+/// The form of a name under which it is looked up; empty when the name has no letters or digits.
+pub(crate) fn normalize_name(name: &str) -> String {
+    let words: Vec<_> = name_words(name).into_iter().map(|word| word.text).collect();
+    words.join(" ")
+}
+
+pub(crate) fn is_stop_word(word: &str, languages: &[Language]) -> bool {
+    languages.iter().any(|language| language.is_stop_word(word))
+}
+
+/// Calls `each` with every distinct stem of a word, or with the word itself when the store has no languages.
+fn stems(word: &str, languages: &[Language], mut each: impl FnMut(&str)) {
+    if languages.is_empty() {
+        return each(word);
+    }
+    for (index, language) in languages.iter().enumerate() {
+        let stem = language.stem(word);
+        let mut earlier = languages[..index].iter();
+        if earlier.all(|other| other.stem(word) != stem) {
+            each(&stem);
+        }
+    }
+}
+
+/// Every two neighbouring characters of a run.
+fn pairs(run: &str) -> impl Iterator<Item = &str> {
+    let starts = run.char_indices().map(|(at, _)| at);
+    // The end of a pair is where the character after next starts.
+    let ends = run
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain([run.len()])
+        .skip(2);
+    starts.zip(ends).map(|(start, end)| &run[start..end])
+}
+
+fn push(out: &mut String, word: &str) {
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out.push_str(word);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EN: &[Language] = &[Language::English];
+
+    #[test]
+    fn words_are_stemmed_but_names_and_codes_are_not() {
+        assert_eq!(
+            index_words("Retrying payments with parseConfigs in v2s", EN),
+            "retri payment with parseconfigs in v2s"
+        );
+    }
+
+    #[test]
+    fn several_languages_give_every_distinct_stem() {
+        let stems = index_words("Häuser houses", &[Language::English, Language::German]);
+        assert_eq!(stems, "hauser haus hous");
+        assert_eq!(index_words("Retries", &[]), "retries");
+    }
+
+    #[test]
+    fn cjk_is_indexed_as_pairs_and_a_last_character() {
+        assert_eq!(index_words("東京都", EN), "東京 京都 都");
+        assert_eq!(index_words("東", EN), "東");
+    }
+
+    #[test]
+    fn identifiers_stay_whole() {
+        assert_eq!(
+            index_identifiers(["see src/net/Retry.rs", "parseConfig E0502"]),
+            "src/net/retry.rs retry.rs parseconfig parse config e0502"
+        );
+    }
+
+    #[test]
+    fn names_compare_without_case_accents_and_punctuation() {
+        assert_eq!(normalize_name("  O'Néill, Tess "), "o neill tess");
+        assert_eq!(normalize_name("東京"), "東 京");
+        assert_eq!(normalize_name("🦀"), "");
+    }
+}

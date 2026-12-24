@@ -1,0 +1,39 @@
+[package]
+name = "memoryd"
+description = "Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph"
+keywords = ["memory", "agents", "sqlite", "search", "knowledge-graph"]
+categories = ["database", "text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Storage. `bundled` compiles SQLite with FTS5, so every platform has the same version; `functions` registers the text analysis.
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
+# Snowball stemmers.
+rust-stemmers = "1.2"
+# NFKD folding, so that accents and compatibility forms do not matter in search.
+unicode-normalization = "0.1.26"
+# UAX #29 sentence, word and grapheme boundaries for splitting and truncating text.
+unicode-segmentation = "1.14"
+# RFC 3339 parsing and formatting; no time zone database.
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+# Secret patterns of the default redaction. Linear time, so hostile input cannot stall a write.
+regex = "1.13"
+# Every type in the API is plain data.
+serde = { version = "1.0", features = ["derive"] }
+# `meta` and `attrs`, and the JSON Lines export.
+serde_json = "1.0"
+# The error enum.
+thiserror = "2.0"
+
+[dev-dependencies]
+# Property tests over arbitrary text.
+proptest = "1.12"
+# A fresh directory per test.
+tempfile = "3.27"
+
+[lints]
+workspace = true

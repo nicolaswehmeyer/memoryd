@@ -1,0 +1,17 @@
+[package]
+name = "memoryd-cli"
+description = "Command line tool for memoryd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "memoryd"
+path = "src/main.rs"
+# The library already documents itself under this name.
+doc = false
+
+[lints]
+workspace = true
