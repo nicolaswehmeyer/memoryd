@@ -20,6 +20,8 @@ pub(crate) const ANALYSIS: &str = "analysis";
 pub(crate) const VECTOR_REMOVALS: &str = "vector_removals";
 /// Raised when all vectors are given up at once, which tells caches to start over.
 pub(crate) const VECTOR_GENERATION: &str = "vector_generation";
+/// The similarity from which a vector of the model alone is enough in a strict search, if somebody has said it.
+pub(crate) const VECTOR_MIN_SIMILARITY: &str = "vector_min_similarity";
 /// Name of the embedding model; absent while there are no vectors.
 pub(crate) const VECTOR_MODEL: &str = "vector_model";
 /// Dimension of the vectors; absent while there are no vectors.

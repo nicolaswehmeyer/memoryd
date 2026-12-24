@@ -24,9 +24,9 @@ pub struct Search {
     /// Most characters of text to return, all hits together.
     #[serde(default = "default_budget")]
     pub budget: usize,
-    /// Most hits to return.
-    #[serde(default = "default_hits")]
-    pub limit: usize,
+    /// Most hits to return. As many as fit into the budget when left out.
+    #[serde(default)]
+    pub limit: Option<usize>,
     /// Only these kinds of items. All kinds when empty.
     #[serde(default)]
     #[schemars(with = "Vec<String>", extend("items" = {"type": "string", "enum": ["document", "turn", "entity"]}))]
@@ -49,10 +49,6 @@ pub struct Search {
 
 fn default_budget() -> usize {
     Query::DEFAULT_BUDGET
-}
-
-fn default_hits() -> usize {
-    Query::DEFAULT_LIMIT
 }
 
 #[derive(Deserialize, JsonSchema)]

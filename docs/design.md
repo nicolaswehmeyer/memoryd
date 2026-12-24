@@ -205,7 +205,7 @@ store.observe(&[Observation::new(subject, relation, object).at(time).weight(1.0)
 store.declare_relation(&RelationSpec::event("met", half_life_days))?;    // or RelationSpec::state(name)
 store.put_vectors(model, &[PassageVector::new(reference, vector)])?;
 
-let hits = store.search(&Query::new("what did we decide about retries").budget(1200).mode(Mode::Ask))?;
+let hits = store.search(Query::new("what did we decide about retries").budget(1200).mode(Mode::Ask))?;
 let item = store.open_item(&hits[0].reference)?;
 let whole = store.document(id)?;           // or store.turns(id)
 

@@ -96,10 +96,20 @@ pub struct Tuning {
     pub columns: ColumnWeights,
     /// How much repeating a word adds: the `k1` of BM25.
     pub saturation: f64,
-    /// How much a match in a long passage counts less, from 0 to 1: the `b` of BM25.
+    /// How much a match in a long passage counts less, from 0 to 1: the `b` of BM25 where passages are long.
     pub length_penalty: f64,
-    /// A query term that occurs in more than this share of all passages is dropped while a rarer one remains.
+    /// Words that are added to the length of every passage before lengths are compared. In a store of short messages the
+    /// length then matters less than in one of long texts. 0 compares the lengths as they are.
+    pub length_prior: f64,
+    /// How much of the score by words of the turn before or after it a turn gets, whichever is better. An answer often
+    /// leaves out the words of its question. 0 looks at every turn alone.
+    pub neighbour_weight: f64,
+    /// A query term that occurs in more than this share of all passages is common. While a rarer one remains it is no
+    /// [evidence](crate::Scores::evidence).
     pub common_term_share: f64,
+    /// A common term still counts for the order of the passages when it has at most this many matches, because reading
+    /// them costs next to nothing. With more it is dropped.
+    pub common_matches: usize,
     /// At most this many query terms are scored; the rarest are kept.
     pub max_query_terms: usize,
     /// Bounds the work of one search in a large store. Terms are scored from the rarest on until their matches add up to
@@ -112,8 +122,9 @@ pub struct Tuning {
     /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
     /// Applies to its rank and to its evidence.
     pub prefix_weight: f64,
-    /// A store with fewer passages is scored as if it had this many. Without it the weight of a word that occurs in two
-    /// of three passages would be close to zero, and a new store would find nothing.
+    /// A store with fewer passages is scored as if it had this many. Without it a word that is in most memories of a new
+    /// store, such as the name of the only user, would weigh nothing, and a question with that name and a word nobody
+    /// has written yet would find nothing.
     pub min_collection: u64,
     /// The evidence a query can ask for: as much as this many of its rarest terms. A question of a few words has to be
     /// matched in its larger part, a pasted page only in a few rare words.
@@ -128,16 +139,17 @@ pub struct Tuning {
     /// is 1, because the gate already keeps out unrelated questions and 2 loses answers to short ones. Raise it where
     /// messages of a single word reach the search and should not bring anything up.
     pub inject_min_terms: usize,
-    /// Cosine similarity from which a vector alone is enough in [`Mode::Ask`](crate::Mode::Ask). `None`: never, a
-    /// similar vector then only changes the order of what words or the graph found. Unrelated texts have a similarity
-    /// of 0.1 with one embedding model and 0.7 with another, so there is no default that would hold.
+    /// Cosine similarity from which a vector alone is enough in [`Mode::Ask`](crate::Mode::Ask), where
+    /// [`Query::min_similarity`](crate::Query::min_similarity) does not say. `None`: always.
     pub ask_similarity: Option<f64>,
-    /// The same threshold for [`Mode::Inject`](crate::Mode::Inject).
+    /// The same for [`Mode::Inject`](crate::Mode::Inject). `None`: the value the store has for its model, see
+    /// [`Store::set_min_similarity`](crate::Store::set_min_similarity), and never if it has none.
     pub inject_similarity: Option<f64>,
-    /// How many candidates each channel hands to the fusion.
+    /// How many candidates each channel hands to the fusion, or as many as [`Query::limit`](crate::Query::limit) if that
+    /// is more.
     pub candidates: usize,
     /// How many candidates of one channel may come from the same source, so that a long source cannot crowd out the
-    /// others before the fusion.
+    /// others before the fusion, or as many as [`Query::per_source`](crate::Query::per_source) if that is more.
     pub candidates_per_source: usize,
     /// How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
     /// in the text of an entity hit.
@@ -150,13 +162,16 @@ impl Default for Tuning {
             passages: PassageSizes::default(),
             columns: ColumnWeights::default(),
             saturation: 0.9,
-            length_penalty: 0.75,
+            length_penalty: 1.0,
+            length_prior: 20.0,
+            neighbour_weight: 0.2,
             common_term_share: 0.25,
+            common_matches: 2000,
             max_query_terms: 12,
             max_matches: 200_000,
             min_prefix_chars: Some(6),
             prefix_weight: 0.5,
-            min_collection: 100,
+            min_collection: 1000,
             evidence_terms: 6,
             ask_gate: 0.15,
             inject_gate: 0.75,
@@ -197,6 +212,14 @@ impl Tuning {
                 "tuning",
                 "saturation must not be negative and length_penalty must be between 0 and 1",
             ));
+        }
+        for (field, value) in [
+            ("tuning.length_prior", self.length_prior),
+            ("tuning.neighbour_weight", self.neighbour_weight),
+        ] {
+            if !(value >= 0.0 && value.is_finite()) {
+                return Err(Error::invalid(field, "must be a number and not negative"));
+            }
         }
         if !(0.0..=1.0).contains(&self.prefix_weight) {
             return Err(Error::invalid(

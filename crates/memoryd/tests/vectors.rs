@@ -201,7 +201,7 @@ fn a_query_vector_is_checked_with_or_without_stored_vectors() {
         for bad in [vec![], vec![0.0, 0.0], vec![f32::NAN, 1.0]] {
             let error = fixture
                 .store
-                .search(&Query::new("a").vector(bad))
+                .search(Query::new("a").vector(bad))
                 .unwrap_err();
             assert!(matches!(error, Error::InvalidInput { field, .. } if field == "query.vector"));
         }
@@ -210,4 +210,55 @@ fn a_query_vector_is_checked_with_or_without_stored_vectors() {
             .put_vectors("m", &[vector("doc:a#0", 0, &[1.0, 1.0])])
             .unwrap();
     }
+}
+
+#[test]
+fn what_is_embedded_names_who_spoke_and_what_it_is_about() {
+    let fixture = store();
+    let turns = [
+        turn("user", common::day(1), "I moved to Quillhaven.").author("Mira"),
+        turn("assistant", common::day(1), "How is it there?"),
+    ];
+    fixture.store.put_turns("chat", &turns).unwrap();
+    let text = "# Kiln\n\n## Firing\n\nTwelve hours at 1040 degrees.\n";
+    let document = Document::new("kiln", text).title("Pottery");
+    fixture.store.put_document(&document).unwrap();
+    let pending = fixture.store.pending_vectors(10).unwrap();
+    assert_eq!(pending[0].author.as_deref(), Some("Mira"));
+    assert_eq!(pending[1].role.as_deref(), Some("assistant"));
+    let texts: Vec<_> = pending.iter().map(|p| p.text_to_embed()).collect();
+    assert_eq!(texts[0], "Mira: I moved to Quillhaven.");
+    assert_eq!(texts[1], "How is it there?");
+    assert!(texts[2].starts_with("Pottery\n"), "{}", texts[2]);
+    assert!(texts[2].ends_with("Twelve hours at 1040 degrees."));
+}
+
+#[test]
+fn the_threshold_belongs_to_the_model() {
+    let fixture = store();
+    fixture.store.put_document(&document("a", "", "a")).unwrap();
+    assert!(fixture.store.set_min_similarity(Some(0.5)).is_err());
+    let put = |model: &str| {
+        fixture
+            .store
+            .put_vectors(model, &[vector("doc:a#0", 0, &[1.0, 0.0])])
+            .unwrap();
+    };
+    let recorded = || fixture.store.stats().unwrap().vector_min_similarity;
+    put("m");
+    assert_eq!(recorded(), None);
+    fixture.store.set_min_similarity(Some(0.5)).unwrap();
+    assert_eq!(recorded(), Some(0.5));
+    assert!(fixture.store.set_min_similarity(Some(f64::NAN)).is_err());
+
+    let mut exported = Vec::new();
+    fixture.store.export(&mut exported).unwrap();
+    let copy = fixture.path().with_file_name("copy.db");
+    let copy = memoryd::Store::import(copy, exported.as_slice(), memoryd::Options::default());
+    let stats = copy.unwrap().stats().unwrap();
+    assert_eq!(stats.vector_min_similarity, Some(0.5));
+
+    fixture.store.clear_vectors().unwrap();
+    put("n");
+    assert_eq!(recorded(), None);
 }

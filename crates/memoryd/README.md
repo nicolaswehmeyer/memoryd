@@ -16,7 +16,7 @@ fn main() -> memoryd::Result<()> {
     ))?;
     store.put_turns("standup-12", &[Turn::new("user", "The invoice export is slow again.")])?;
 
-    for hit in store.search(&Query::new("how often do we retry payments?").budget(1200))? {
+    for hit in store.search(Query::new("how often do we retry payments?").budget(1200))? {
         println!("{} {}", hit.reference, hit.text);
     }
     store.close()

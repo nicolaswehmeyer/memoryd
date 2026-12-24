@@ -37,7 +37,7 @@ fn readers_see_whole_writes_while_writing_goes_on() {
                     while !done.load(Ordering::Relaxed) || reads == 0 {
                         let query = Query {
                             per_source: 3,
-                            budget: 100_000,
+                            budget: None,
                             ..Query::new("sandbanks")
                         };
                         let hits = fixture.store.search(&query).unwrap();
@@ -112,7 +112,7 @@ fn child_process() {
                 &[turn(&name, day(1), &format!("{name} says {n}"))],
             )
             .unwrap();
-        store.search(&Query::new("lighthouse")).unwrap();
+        store.search(Query::new("lighthouse")).unwrap();
     }
 }
 
@@ -138,7 +138,7 @@ fn two_processes_share_a_file() {
     let stats = store.stats().unwrap();
     assert_eq!(stats.documents, 2 * DOCUMENTS as u64);
     assert_eq!(stats.turns, 2 * DOCUMENTS as u64);
-    let turns = store.search(&Query::new("beta 17")).unwrap();
+    let turns = store.search(Query::new("beta 17")).unwrap();
     assert!(turns.iter().any(|hit| hit.text == "beta says 17"));
 }
 
@@ -268,7 +268,7 @@ fn a_backup_during_writes_is_a_store_as_it_was_at_one_moment() {
             // The copy is a store like any other: its index works and takes changes.
             assert!(
                 !copy
-                    .search(&Query::new("version sandbanks"))
+                    .search(Query::new("version sandbanks"))
                     .unwrap()
                     .is_empty()
             );

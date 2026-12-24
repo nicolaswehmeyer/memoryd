@@ -106,7 +106,7 @@ fn an_unrelated_query_finds_nothing() {
     let fixture = small_store();
     for mode in [Mode::Ask, Mode::Inject] {
         for text in ["", "   ", "?!", "opera tickets in Vienna"] {
-            let hits = fixture.store.search(&Query::new(text).mode(mode)).unwrap();
+            let hits = fixture.store.search(Query::new(text).mode(mode)).unwrap();
             assert!(hits.is_empty(), "{text:?} found {hits:?}");
         }
     }
@@ -119,7 +119,7 @@ fn the_strict_gate_wants_more_than_one_word() {
         references(
             &fixture
                 .store
-                .search(&Query::new(text).mode(Mode::Inject))
+                .search(Query::new(text).mode(Mode::Inject))
                 .unwrap(),
         )
     };
@@ -198,8 +198,10 @@ fn common_words_do_not_count_while_a_rarer_one_remains() {
             .unwrap();
     }
     assert_eq!(fixture.references("harbour zephyr"), ["doc:r7#0"]);
-    // Alone, a word that is everywhere says nothing.
-    assert!(fixture.search("harbour").is_empty());
+    // Alone, a word that is everywhere is all there is to go by when somebody asks. Unasked it says nothing.
+    assert!(!fixture.search("harbour").is_empty());
+    let unasked = Query::new("harbour").mode(Mode::Inject);
+    assert!(fixture.store.search(unasked).unwrap().is_empty());
 }
 
 #[test]
@@ -222,7 +224,7 @@ fn hits_of_one_source_are_limited_and_neighbours_merged() {
     let search = |per_source| {
         let query = Query {
             per_source,
-            budget: 100_000,
+            budget: None,
             ..Query::new("glaciers")
         };
         fixture.store.search(&query).unwrap()
@@ -263,7 +265,7 @@ fn the_last_hit_is_cut_at_a_sentence() {
     }
     let hits = fixture
         .store
-        .search(&Query::new("volcanoes").budget(700))
+        .search(Query::new("volcanoes").budget(700))
         .unwrap();
     assert_eq!(hits.len(), 2);
     assert_eq!((hits[0].truncated, hits[1].truncated), (false, true));
@@ -275,25 +277,25 @@ fn the_last_hit_is_cut_at_a_sentence() {
     let first = hits[0].text.chars().count();
     let hits = fixture
         .store
-        .search(&Query::new("volcanoes").budget(first + 10))
+        .search(Query::new("volcanoes").budget(first + 10))
         .unwrap();
     assert_eq!(hits.len(), 1);
     let hits = fixture
         .store
-        .search(&Query::new("volcanoes").budget(12))
+        .search(Query::new("volcanoes").budget(12))
         .unwrap();
     assert_eq!(hits[0].text, "Sentence 1");
     assert!(
         fixture
             .store
-            .search(&Query::new("volcanoes").budget(0))
+            .search(Query::new("volcanoes").budget(0))
             .unwrap()
             .is_empty()
     );
     assert!(
         fixture
             .store
-            .search(&Query::new("volcanoes").limit(0))
+            .search(Query::new("volcanoes").limit(0))
             .unwrap()
             .is_empty()
     );
@@ -328,7 +330,7 @@ fn filters_restrict_every_channel() {
         let mut found = references(
             &fixture
                 .store
-                .search(&Query::new("fence").filter(filter))
+                .search(Query::new("fence").filter(filter))
                 .unwrap(),
         );
         found.sort();
@@ -356,7 +358,7 @@ fn filters_restrict_every_channel() {
     assert_eq!(search(work.clone()), ["doc:a#0", "doc:c#0", "entity:Fence"]);
     let card = fixture
         .store
-        .search(&Query::new("fence").filter(work))
+        .search(Query::new("fence").filter(work))
         .unwrap();
     let card = card
         .iter()
@@ -409,7 +411,7 @@ fn the_graph_leads_from_a_name_to_the_text() {
     };
     let hits = fixture
         .store
-        .search(&only(graph, "What is Olin up to?"))
+        .search(only(graph, "What is Olin up to?"))
         .unwrap();
     assert_eq!(references(&hits), ["entity:person:olin", "doc:garden#0"]);
     assert_eq!(hits[0].text, "Olin Marsh grows tomatoes (2026-01-02)");
@@ -429,7 +431,7 @@ fn the_graph_leads_from_a_name_to_the_text() {
     assert!(
         fixture
             .store
-            .search(&only(lexical, "What is Olin up to?"))
+            .search(only(lexical, "What is Olin up to?"))
             .unwrap()
             .is_empty()
     );
@@ -461,25 +463,30 @@ fn vectors_find_what_shares_no_word() {
         ..Channels::NONE
     };
     let query = only(dense, "charging the card again").vector(vec![2.0, 0.0, 0.0]);
-    // How similar unrelated texts are depends on the model, so the caller has to say what is enough.
-    assert!(fixture.store.search(&query).unwrap().is_empty());
-    let query = query.min_similarity(0.35);
+    let found = |query: &Query| references(&fixture.store.search(query).unwrap());
+    // Who asks gets the nearest there are.
     let hits = fixture.store.search(&query).unwrap();
-    assert_eq!(references(&hits), ["doc:retries#0", "doc:export#0"]);
+    assert_eq!(references(&hits)[..2], ["doc:retries#0", "doc:export#0"]);
     assert!((hits[1].scores.similarity.unwrap() - 0.6).abs() < 1e-6);
-    // The threshold can also be set once for a store, for each mode.
+    assert_eq!(found(&query.clone().min_similarity(0.7)), ["doc:retries#0"]);
+    assert!(found(&query.clone().min_similarity(1.1)).is_empty());
+
+    // How similar unrelated texts are depends on the model, so somebody has to say what is enough without being asked:
+    // the store, its options or the query, and each goes before the one before it.
+    let query = query.mode(Mode::Inject);
+    assert!(found(&query).is_empty());
+    fixture.store.set_min_similarity(Some(0.35)).unwrap();
+    assert_eq!(found(&query), ["doc:retries#0", "doc:export#0"]);
     let mut tuning = Tuning::default();
-    tuning.ask_similarity = Some(0.35);
     tuning.inject_similarity = Some(0.7);
     let options = Options::default().tuning(tuning);
     let tuned = memoryd::Store::open(fixture.path(), options).unwrap();
-    let mut query = query;
-    query.min_similarity = None;
-    assert_eq!(tuned.search(&query).unwrap(), hits);
     assert_eq!(
-        references(&tuned.search(&query.mode(Mode::Inject)).unwrap()),
+        references(&tuned.search(&query).unwrap()),
         ["doc:retries#0"]
     );
+    let query = query.min_similarity(0.35);
+    assert_eq!(tuned.search(query).unwrap().len(), 2);
 
     let wrong = Query::new("x").vector(vec![1.0]);
     assert!(matches!(
@@ -492,7 +499,7 @@ fn vectors_find_what_shares_no_word() {
     assert!(
         fixture
             .store
-            .search(&Query::new("x").vector(vec![0.0; 3]))
+            .search(Query::new("x").vector(vec![0.0; 3]))
             .is_err()
     );
     // Without stored vectors there is nothing to compare with.
@@ -502,12 +509,7 @@ fn vectors_find_what_shares_no_word() {
 #[test]
 fn channels_that_agree_win() {
     let fixture = with_vectors();
-    for fusion in [
-        Fusion::default(),
-        Fusion::Weighted {
-            weights: memoryd::ChannelWeights::default(),
-        },
-    ] {
+    for fusion in [Fusion::rrf(), Fusion::weighted()] {
         // Words point to the export and its chat, the vector to retries and the export.
         let query = Query {
             fusion,
@@ -667,7 +669,7 @@ fn the_stem_itself_beats_a_longer_word() {
     tuning.min_prefix_chars = None;
     let options = Options::default().tuning(tuning);
     let exact = memoryd::Store::open(fixture.path(), options).unwrap();
-    let hits = exact.search(&Query::new("retries")).unwrap();
+    let hits = exact.search(Query::new("retries")).unwrap();
     assert_eq!(references(&hits), ["doc:same#0"]);
 }
 
@@ -821,10 +823,22 @@ fn extreme_numbers_are_no_problem() {
     let fixture = small_store();
     let query = Query::new("trellis")
         .recent(usize::MAX)
-        .limit(usize::MAX)
+        .limit(Query::MAX_LIMIT)
         .per_source(usize::MAX)
         .budget(usize::MAX);
     assert_eq!(fixture.store.search(&query).unwrap().len(), 5);
+    assert_eq!(
+        fixture
+            .store
+            .search(query.clone().no_budget())
+            .unwrap()
+            .len(),
+        5
+    );
+    assert!(matches!(
+        fixture.store.search(query.limit(Query::MAX_LIMIT + 1)),
+        Err(Error::InvalidInput { field, .. }) if field == "query.limit"
+    ));
 }
 
 #[test]

@@ -216,7 +216,7 @@ mod tests {
         drop(store);
         let store = Store::open(&path, Options::default()).unwrap();
         check(&store);
-        assert_eq!(store.search(&Query::new("heron")).unwrap().len(), 1);
+        assert_eq!(store.search(Query::new("heron")).unwrap().len(), 1);
 
         // Also when the other build comes later, while this one has the store open.
         as_if_from_another_build(&store);

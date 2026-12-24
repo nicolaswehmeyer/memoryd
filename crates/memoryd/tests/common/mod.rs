@@ -36,7 +36,7 @@ impl Fixture {
     }
 
     pub fn search(&self, text: &str) -> Vec<Hit> {
-        self.store.search(&Query::new(text)).unwrap()
+        self.store.search(Query::new(text)).unwrap()
     }
 
     pub fn references(&self, text: &str) -> Vec<String> {

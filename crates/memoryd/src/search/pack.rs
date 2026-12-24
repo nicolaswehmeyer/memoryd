@@ -13,32 +13,21 @@ use crate::{ItemKind, Reference, Result, SourceKind};
 /// Between pieces of a turn that do not touch.
 const GAP: &str = "\n[…]\n";
 
-/// Finds that become one hit. The first one is the best.
-pub(super) struct Group {
+/// Finds that become one hit.
+struct Group {
     best: Found,
-    more: Vec<Rc<Candidate>>,
+    /// The passages of the hit in their original order, with their texts. Empty for an entity.
+    passages: Vec<(Rc<Candidate>, String)>,
+    text: String,
+    chars: usize,
+    truncated: bool,
 }
 
 impl Group {
-    pub(super) fn single(found: Found) -> Self {
-        Self {
-            best: found,
-            more: Vec::new(),
-        }
-    }
-
-    fn passages(&self) -> impl Iterator<Item = &Rc<Candidate>> {
-        let best = match &self.best.item {
-            Item::Passage(candidate) => Some(candidate),
-            Item::Entity(_) => None,
-        };
-        best.into_iter().chain(&self.more)
-    }
-
     /// Whether the passage continues this hit: another piece of the same turn, or the passage before or after in the
     /// same document. Neighbouring turns stay apart, because they have different authors.
     fn belongs(&self, candidate: &Candidate) -> bool {
-        self.passages().any(|member| {
+        self.passages.iter().any(|(member, _)| {
             member.source_id == candidate.source_id
                 && match candidate.kind {
                     SourceKind::Conversation => member.n == candidate.n,
@@ -46,41 +35,75 @@ impl Group {
                 }
         })
     }
-}
 
-/// Takes finds in order until there are `limit` groups.
-pub(super) fn group(found: Vec<Found>, limit: usize, per_source: usize) -> Vec<Group> {
-    let mut groups: Vec<Group> = Vec::new();
-    let mut taken: HashMap<i64, usize> = HashMap::new();
-    for found in found {
-        if let Item::Passage(candidate) = &found.item {
-            let taken = taken.entry(candidate.source_id).or_default();
-            if *taken == per_source {
-                continue;
-            }
-            if let Some(group) = groups.iter_mut().find(|group| group.belongs(candidate)) {
-                *taken += 1;
-                group.more.push(Rc::clone(candidate));
-                continue;
-            }
-            if groups.len() < limit {
-                *taken += 1;
-            }
+    fn into_hit(self) -> Hit {
+        let best = reference(&self.best.item);
+        let references = self
+            .passages
+            .iter()
+            .map(|(candidate, _)| candidate.reference());
+        let merged: Vec<Reference> = references.filter(|reference| *reference != best).collect();
+        let Found {
+            item,
+            channels,
+            scores,
+        } = self.best;
+        let hit = Hit {
+            reference: best,
+            merged,
+            kind: ItemKind::Entity,
+            source: None,
+            title: None,
+            heading: None,
+            collection: None,
+            time: Some(item.time()),
+            role: None,
+            author: None,
+            text: self.text,
+            truncated: self.truncated,
+            channels,
+            scores,
+        };
+        match item {
+            Item::Entity(card) => Hit {
+                title: Some(card.entity.name),
+                ..hit
+            },
+            Item::Passage(candidate) => Hit {
+                kind: candidate.item_kind(),
+                source: Some(candidate.source.clone()),
+                title: candidate.title.clone(),
+                heading: Some(candidate.heading.clone()).filter(|heading| !heading.is_empty()),
+                collection: candidate.collection.clone(),
+                role: candidate.role.clone(),
+                author: candidate.author.clone(),
+                ..hit
+            },
         }
-        if groups.len() == limit {
-            break;
-        }
-        groups.push(Group::single(found));
     }
-    groups
 }
 
-/// Turns groups into hits until the budget is used up.
+/// The text of passages in their original order.
+fn join(passages: &[(Rc<Candidate>, String)]) -> String {
+    let mut joined = String::new();
+    let mut previous: Option<i64> = None;
+    for (candidate, text) in passages {
+        if previous.is_some_and(|position| position + 1 != candidate.position) {
+            joined.truncate(joined.trim_end().len());
+            joined.push_str(GAP);
+        }
+        previous = Some(candidate.position);
+        joined += text;
+    }
+    joined.trim().to_owned()
+}
+
+/// Turns finds into hits, best first, until the budget is used up.
 pub(super) struct Packer<'a> {
     connection: &'a Connection,
     remaining: usize,
     full: bool,
-    hits: Vec<Hit>,
+    groups: Vec<Group>,
 }
 
 impl<'a> Packer<'a> {
@@ -89,118 +112,123 @@ impl<'a> Packer<'a> {
             connection,
             remaining: budget,
             full: budget == 0,
-            hits: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
-    pub(super) fn hits(&self) -> &[Hit] {
-        &self.hits
+    /// The ids of the sources among the hits.
+    pub(super) fn sources(&self) -> Vec<String> {
+        let items = self.groups.iter().map(|group| &group.best.item);
+        items
+            .filter_map(|item| match item {
+                Item::Passage(candidate) => Some(candidate.source.clone()),
+                Item::Entity(_) => None,
+            })
+            .collect()
     }
 
     pub(super) fn finish(self) -> Vec<Hit> {
-        self.hits
+        self.groups.into_iter().map(Group::into_hit).collect()
     }
 
-    pub(super) fn push(&mut self, mut group: Group) -> Result<()> {
+    /// Takes finds in order until there are `limit` hits. The budget is spent in the same order: a passage that continues
+    /// an earlier hit joins it in its turn, and not before better finds have their place.
+    pub(super) fn fill(
+        &mut self,
+        found: Vec<Found>,
+        limit: usize,
+        per_source: usize,
+    ) -> Result<()> {
+        let mut taken: HashMap<i64, usize> = HashMap::new();
+        for found in found {
+            if self.full {
+                break;
+            }
+            if let Item::Passage(candidate) = &found.item {
+                let taken = taken.entry(candidate.source_id).or_default();
+                if *taken == per_source {
+                    continue;
+                }
+                *taken += 1;
+                if let Some(group) = self
+                    .groups
+                    .iter()
+                    .position(|group| group.belongs(candidate))
+                {
+                    self.extend(group, candidate)?;
+                    continue;
+                }
+            }
+            if self.groups.len() == limit {
+                break;
+            }
+            self.push(found)?;
+        }
+        Ok(())
+    }
+
+    /// Adds a passage to a hit, unless the hit then does not fit any more.
+    fn extend(&mut self, group: usize, candidate: &Rc<Candidate>) -> Result<()> {
+        let text = self.text_of(candidate)?;
+        let group = &mut self.groups[group];
+        let place = group
+            .passages
+            .partition_point(|(member, _)| member.position < candidate.position);
+        group.passages.insert(place, (Rc::clone(candidate), text));
+        let text = join(&group.passages);
+        let chars = char_count(&text);
+        let more = chars.saturating_sub(group.chars);
+        if more > self.remaining {
+            group.passages.remove(place);
+            return Ok(());
+        }
+        self.remaining -= more;
+        group.text = text;
+        group.chars = chars;
+        Ok(())
+    }
+
+    pub(super) fn push(&mut self, found: Found) -> Result<()> {
         if self.full {
             return Ok(());
         }
-        self.drop_neighbours(&mut group)?;
-        let mut hit = self.build(group)?;
-        let length = char_count(&hit.text);
-        if length > self.remaining {
+        let passages = match &found.item {
+            Item::Passage(candidate) => vec![(Rc::clone(candidate), self.text_of(candidate)?)],
+            Item::Entity(_) => Vec::new(),
+        };
+        let mut text = match &found.item {
+            Item::Passage(_) => join(&passages),
+            Item::Entity(card) => card.text.clone(),
+        };
+        let mut chars = char_count(&text);
+        let truncated = chars > self.remaining;
+        if truncated {
             // This is the last hit. When not even a sentence of it fits it is left out, unless it is the only one.
             self.full = true;
-            let cut = match cut_at_sentence(&hit.text, self.remaining) {
+            let cut = match cut_at_sentence(&text, self.remaining) {
                 Some(cut) => cut,
-                None if self.hits.is_empty() => cut_at_word(&hit.text, self.remaining),
+                None if self.groups.is_empty() => cut_at_word(&text, self.remaining),
                 None => return Ok(()),
             };
-            hit.text = cut.to_owned();
-            hit.truncated = true;
+            text = cut.to_owned();
+            chars = char_count(&text);
         }
-        self.remaining = self.remaining.saturating_sub(length);
+        self.remaining -= chars;
         self.full |= self.remaining == 0;
-        self.hits.push(hit);
+        self.groups.push(Group {
+            best: found,
+            passages,
+            text,
+            chars,
+            truncated,
+        });
         Ok(())
     }
 
-    /// Leaves out merged passages until the rest fits, the weakest first. The best one stays, and only when it does not
-    /// fit alone its text is cut. Cutting the merged text could remove the best passage and keep a neighbour.
-    fn drop_neighbours(&self, group: &mut Group) -> Result<()> {
-        let best = reference(&group.best.item);
-        while !group.more.is_empty() && char_count(&self.text(group, &best)?.0) > self.remaining {
-            group.more.pop();
-        }
-        Ok(())
-    }
-
-    fn build(&self, group: Group) -> Result<Hit> {
-        let best = reference(&group.best.item);
-        let (text, merged) = self.text(&group, &best)?;
-        let Found {
-            item,
-            channels,
-            scores,
-        } = group.best;
-        Ok(match item {
-            Item::Entity(card) => Hit {
-                reference: best,
-                merged,
-                kind: ItemKind::Entity,
-                source: None,
-                title: Some(card.entity.name),
-                heading: None,
-                collection: None,
-                time: Some(card.time),
-                role: None,
-                author: None,
-                text: card.text,
-                truncated: false,
-                channels,
-                scores,
-            },
-            Item::Passage(candidate) => Hit {
-                reference: best,
-                merged,
-                kind: candidate.item_kind(),
-                source: Some(candidate.source.clone()),
-                title: candidate.title.clone(),
-                heading: Some(candidate.heading.clone()).filter(|heading| !heading.is_empty()),
-                collection: candidate.collection.clone(),
-                time: Some(candidate.time),
-                role: candidate.role.clone(),
-                author: candidate.author.clone(),
-                text,
-                truncated: false,
-                channels,
-                scores,
-            },
-        })
-    }
-
-    /// The text of the passages in their original order and the references besides the best.
-    fn text(&self, group: &Group, best: &Reference) -> Result<(String, Vec<Reference>)> {
-        let mut passages: Vec<_> = group.passages().collect();
-        passages.sort_by_key(|candidate| candidate.position);
-        let mut statement = self
+    fn text_of(&self, candidate: &Candidate) -> Result<String> {
+        Ok(self
             .connection
-            .prepare_cached("SELECT text FROM passages WHERE id = ?1")?;
-        let mut text = String::new();
-        let mut merged = Vec::new();
-        let mut previous: Option<i64> = None;
-        for candidate in passages {
-            if previous.is_some_and(|position| position + 1 != candidate.position) {
-                text.truncate(text.trim_end().len());
-                text.push_str(GAP);
-            }
-            previous = Some(candidate.position);
-            text += &statement.query_row([candidate.id], |row| row.get::<_, String>(0))?;
-            let reference = candidate.reference();
-            if reference != *best {
-                merged.push(reference);
-            }
-        }
-        Ok((text.trim().to_owned(), merged))
+            .prepare_cached("SELECT text FROM passages WHERE id = ?1")?
+            .query_row([candidate.id], |row| row.get(0))?)
     }
 }

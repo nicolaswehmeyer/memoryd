@@ -248,7 +248,7 @@ fn version_1_of_the_format_is_written_and_read_as_ever() {
     let store = store.unwrap();
     assert_eq!(String::from_utf8(export(&store)).unwrap(), golden);
     // The author is part of the index, also after an import.
-    let hits = store.search(&Query::new("Mira nest")).unwrap();
+    let hits = store.search(Query::new("Mira nest")).unwrap();
     assert_eq!(hits[0].reference.to_string(), "turn:chat#0");
 }
 

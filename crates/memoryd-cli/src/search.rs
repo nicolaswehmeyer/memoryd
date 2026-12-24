@@ -21,9 +21,12 @@ pub struct Search {
     /// Most characters of text to return, all hits together
     #[arg(long, value_name = "CHARS", default_value_t = Query::DEFAULT_BUDGET)]
     budget: usize,
-    /// Most hits to return
-    #[arg(long, value_name = "N", default_value_t = Query::DEFAULT_LIMIT)]
-    limit: usize,
+    /// Return every hit whole, however long; without --limit the first ten
+    #[arg(long, conflicts_with = "budget")]
+    no_budget: bool,
+    /// Most hits to return; without it as many as fit into the budget
+    #[arg(long, value_name = "N")]
+    limit: Option<usize>,
     /// Most passages of the same source
     #[arg(long, value_name = "N", default_value_t = Query::DEFAULT_PER_SOURCE)]
     per_source: usize,
@@ -56,7 +59,7 @@ impl Search {
     fn into_query(self) -> Query {
         Query {
             mode: self.mode,
-            budget: self.budget,
+            budget: (!self.no_budget).then_some(self.budget),
             limit: self.limit,
             per_source: self.per_source,
             min_evidence: self.min_evidence,
@@ -141,5 +144,8 @@ mod tests {
     fn the_defaults_are_those_of_the_library() {
         let arguments = Arguments::parse_from(["search", "heron"]);
         assert_eq!(arguments.search.into_query(), Query::new("heron"));
+        let arguments = Arguments::parse_from(["search", "heron", "--no-budget"]);
+        let expected = Query::new("heron").no_budget();
+        assert_eq!(arguments.search.into_query(), expected);
     }
 }

@@ -629,7 +629,7 @@ fn a_closed_store_is_one_complete_file() {
         for store in [&fixture.store, &other] {
             store.put_document(&long_document()).unwrap();
             // Opens a connection that can only read.
-            assert!(!store.search(&Query::new("herons")).unwrap().is_empty());
+            assert!(!store.search(Query::new("herons")).unwrap().is_empty());
         }
         let path = fixture.path();
         let copy = path.with_file_name("copy.db");

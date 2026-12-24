@@ -18,7 +18,7 @@ use rusqlite::Connection;
 
 use crate::db::meta;
 use crate::sources::Scope;
-use crate::vectors::VectorCache;
+use crate::vectors::{self, VectorCache};
 use crate::{ItemKind, Reference, Result, Timestamp, Tuning, sources};
 
 use candidates::{Candidate, Candidates};
@@ -60,7 +60,7 @@ struct Found {
 pub(crate) fn search(
     connection: &Connection,
     tuning: &Tuning,
-    vectors: &VectorCache,
+    cache: &VectorCache,
     query: &Query,
 ) -> Result<Vec<Hit>> {
     query.validate()?;
@@ -69,7 +69,9 @@ pub(crate) fn search(
     let scope = Scope::resolve(connection, &query.filter)?;
     let mut candidates = Candidates::new(connection, &scope);
 
-    let gate = Gate::new(query, tuning);
+    let depth = tuning.candidates.max(query.depth());
+    let per_source = tuning.candidates_per_source.max(query.per_source);
+    let gate = Gate::new(connection, query, tuning)?;
     let matches = if query.channels.lexical {
         Matches::find(
             connection,
@@ -82,22 +84,31 @@ pub(crate) fn search(
     } else {
         Matches::default()
     };
-    let lexical = candidates.best(
-        tuning.candidates,
-        tuning.candidates_per_source,
-        |limit, accept| take_best(matches.scored(), limit, accept),
-    )?;
+    let mut lexical = Vec::new();
+    for scored in candidates.best(depth, per_source, |limit, accept| {
+        take_best(matches.scored(), limit, accept)
+    })? {
+        if let Some(candidate) = candidates.get(scored.passage)?
+            // Without evidence only the name of the author matched, or words that are everywhere.
+            && matches
+                .evidence(candidate.id, candidate.author.as_deref(), &languages)
+                .is_some()
+        {
+            lexical.push((candidate, scored));
+        }
+    }
+    matches.refine(connection, &mut lexical, tuning)?;
 
-    let mut dense = Vec::new();
+    let (mut dense, mut average_similarity) = (Vec::new(), 0.0);
     if query.channels.dense
         && let Some(vector) = &query.vector
-        && let Some(index) = vectors.current(connection)?
+        && let Some(index) = cache.current(connection)?
     {
-        dense = candidates.best(
-            tuning.candidates,
-            tuning.candidates_per_source,
-            |limit, accept| index.nearest(vector, limit, &scope, accept),
-        )?;
+        dense = candidates.best(depth, per_source, |limit, accept| {
+            let (nearest, average) = index.nearest(vector, limit, &scope, accept)?;
+            average_similarity = average;
+            Ok(nearest)
+        })?;
     }
 
     let graph = if query.channels.graph {
@@ -117,18 +128,18 @@ pub(crate) fn search(
     let evidence_of =
         |passage: &Candidate| matches.evidence(passage.id, passage.author.as_deref(), &languages);
     let mut ranking = Ranking::new(query);
-    let best_score = lexical.first().map_or(1.0, |best| best.score);
-    for scored in lexical {
-        if let Some(candidate) = candidates.get(scored.passage)?
-            // Without evidence only the name of the author matched, which makes no turn a find.
-            && evidence_of(&candidate).is_some()
-        {
-            ranking.add_passage(candidate, Channel::Lexical, Some(scored.score / best_score));
-        }
+    let best_score = lexical.first().map_or(1.0, |(_, best)| best.score);
+    for (candidate, scored) in lexical {
+        ranking.add_passage(candidate, Channel::Lexical, Some(scored.score / best_score));
     }
+    let best_similarity = dense.first().map_or(1.0, |best| best.score);
     for scored in dense {
         if let Some(candidate) = candidates.get(scored.passage)? {
-            let found = ranking.add_passage(candidate, Channel::Dense, Some(scored.score.max(0.0)));
+            let above = (scored.score - average_similarity).max(0.0);
+            let most = best_similarity - average_similarity;
+            // When all are equally similar, every one is the best.
+            let score = if most > 0.0 { above / most } else { 1.0 };
+            let found = ranking.add_passage(candidate, Channel::Dense, Some(score));
             found.scores.similarity = Some(scored.score);
         }
     }
@@ -165,19 +176,17 @@ pub(crate) fn search(
             .then(b.scores.fused.total_cmp(&a.scores.fused))
     });
 
-    let mut packer = pack::Packer::new(connection, query.budget);
-    for group in pack::group(found, query.limit, query.per_source) {
-        packer.push(group)?;
-    }
-    for group in recent(connection, &mut candidates, query, packer.hits())? {
-        packer.push(group)?;
+    let mut packer = pack::Packer::new(connection, query.budget.unwrap_or(usize::MAX));
+    packer.fill(found, query.most_hits(), query.per_source)?;
+    for found in recent(connection, &mut candidates, query, &packer.sources())? {
+        packer.push(found)?;
     }
     Ok(packer.finish())
 }
 
-/// Decides what is good enough to return. Words in common are enough, or a similar vector where the caller has said what
-/// similar means. A fact that has to do with the query is enough when somebody asked; in a strict search the passage it
-/// was found in must also have words of the query.
+/// Decides what is good enough to return. Words in common are enough. A near vector and a fact that has to do with the
+/// query are enough when somebody asked. In a strict search the vector must be as similar as the caller or the store
+/// says, and the passage the fact was found in must also have words of the query.
 struct Gate<'a> {
     mode: Mode,
     min_evidence: f64,
@@ -187,16 +196,22 @@ struct Gate<'a> {
 }
 
 impl<'a> Gate<'a> {
-    fn new(query: &Query, tuning: &'a Tuning) -> Self {
+    fn new(connection: &Connection, query: &Query, tuning: &'a Tuning) -> Result<Self> {
         let (evidence, terms, similarity) = match query.mode {
-            Mode::Ask => (tuning.ask_gate, 1, tuning.ask_similarity),
+            Mode::Ask => {
+                let similarity = tuning.ask_similarity.unwrap_or(f64::NEG_INFINITY);
+                (tuning.ask_gate, 1, Some(similarity))
+            }
             Mode::Inject => (
                 tuning.inject_gate,
                 tuning.inject_min_terms,
-                tuning.inject_similarity,
+                match tuning.inject_similarity {
+                    None => vectors::min_similarity(connection)?,
+                    chosen => chosen,
+                },
             ),
         };
-        Self {
+        Ok(Self {
             mode: query.mode,
             min_evidence: query.min_evidence.unwrap_or(evidence),
             min_terms: match query.min_evidence {
@@ -205,7 +220,7 @@ impl<'a> Gate<'a> {
             },
             min_similarity: query.min_similarity.or(similarity),
             tuning,
-        }
+        })
     }
 
     /// The least evidence that makes a difference to any passage.
@@ -330,26 +345,22 @@ fn recent(
     connection: &Connection,
     candidates: &mut Candidates<'_>,
     query: &Query,
-    hits: &[Hit],
-) -> Result<Vec<pack::Group>> {
+    shown: &[String],
+) -> Result<Vec<Found>> {
     if query.recent == 0 {
         return Ok(Vec::new());
     }
-    let shown: Vec<&str> = hits
-        .iter()
-        .filter_map(|hit| hit.source.as_deref())
-        .collect();
     let sources = sources::list(
         connection,
         &query.filter,
         query.recent.saturating_add(shown.len()),
     )?;
-    let mut groups = Vec::new();
+    let mut recent = Vec::new();
     for source in sources {
-        if groups.len() == query.recent {
+        if recent.len() == query.recent {
             break;
         }
-        if shown.contains(&source.id.as_str()) {
+        if shown.contains(&source.id) {
             continue;
         }
         // The start of a document, the last turn of a conversation.
@@ -363,14 +374,14 @@ fn recent(
             .transpose()?;
         let Some(passage) = passage else { continue };
         if let Some(candidate) = candidates.get(passage)? {
-            groups.push(pack::Group::single(Found {
+            recent.push(Found {
                 item: Item::Passage(candidate),
                 channels: vec![Channel::Recency],
                 scores: Scores::default(),
-            }));
+            });
         }
     }
-    Ok(groups)
+    Ok(recent)
 }
 
 fn reference(item: &Item) -> Reference {

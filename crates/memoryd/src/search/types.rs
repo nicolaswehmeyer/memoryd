@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use crate::vectors::check_query;
 use crate::{Error, Filter, ItemKind, Reference, Result, Timestamp};
 
+/// A hit is rarely shorter, so a budget holds at most so many of this length.
+const SHORT_HIT_CHARS: usize = 50;
+
 /// How sure a search has to be before it returns something.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -75,8 +78,7 @@ impl Channels {
 pub struct ChannelWeights {
     /// Weight of [`Channel::Lexical`].
     pub lexical: f64,
-    /// Weight of [`Channel::Dense`]. The default lets vectors decide between passages whose words match about equally
-    /// well. On conversations of short turns more weight made the order worse with the small models that were tried.
+    /// Weight of [`Channel::Dense`]. The default takes the nearest passage as seriously as the one with the best words.
     pub dense: f64,
     /// Weight of [`Channel::Graph`]. The default lifts passages that also match in words and puts the others behind
     /// them.
@@ -89,7 +91,7 @@ impl ChannelWeights {
     /// The value of [`ChannelWeights::default`].
     pub const DEFAULT: Self = Self {
         lexical: 1.0,
-        dense: 0.25,
+        dense: 1.0,
         graph: 0.5,
         recency: 0.05,
     };
@@ -114,7 +116,8 @@ impl Default for ChannelWeights {
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum Fusion {
-    /// Reciprocal rank fusion: the sum of `weight / (k + rank)`. Needs no tuning, because it ignores the scores.
+    /// Reciprocal rank fusion: the sum of `weight / (k + rank)`. Looks at the order only, so the first two of a channel
+    /// are as far apart when one is much better as when they are nearly equal.
     Rrf {
         /// Larger values make the first ranks count less. [`Fusion::DEFAULT_K`] in JSON without it.
         #[serde(default = "default_k")]
@@ -123,8 +126,12 @@ pub enum Fusion {
         #[serde(default)]
         weights: ChannelWeights,
     },
-    /// The weighted sum of scores between 0 and 1: BM25 relative to the best hit, cosine similarity, and
-    /// `1 / rank` for graph and recency.
+    /// The weighted sum of scores between 0 and 1. The default.
+    ///
+    /// - Words: BM25 relative to the best passage.
+    /// - Vectors: how far the similarity is above the average of all passages that were searched, relative to the best
+    ///   one. That makes models comparable that put unrelated texts at 0.1 and at 0.7.
+    /// - Graph and recency, which only have an order: `1 / rank`.
     Weighted {
         /// Weight of each channel. The defaults in JSON without it.
         #[serde(default)]
@@ -138,13 +145,13 @@ fn default_k() -> f64 {
 
 impl Default for Fusion {
     fn default() -> Self {
-        Self::rrf()
+        Self::weighted()
     }
 }
 
 impl Fusion {
-    /// The `k` of reciprocal rank fusion where none is given. The paper that introduced it has 60, which suits rankings of
-    /// equal quality. Here the first ranks of the lexical channel are worth more than an agreement further down.
+    /// The `k` of reciprocal rank fusion where none is given. The paper that introduced it has 60. On the benchmarks of this
+    /// repository the first ranks deserve more weight than that.
     pub const DEFAULT_K: f64 = 5.0;
 
     /// Reciprocal rank fusion with the default `k` and weights.
@@ -190,7 +197,7 @@ impl Fusion {
 ///     .budget(1200)
 ///     .mode(Mode::Ask)
 ///     .filter(Filter::default().collections(["payments"]));
-/// # assert_eq!(query.budget, 1200);
+/// # assert_eq!(query.budget, Some(1200));
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -200,16 +207,17 @@ pub struct Query {
     /// The text as a vector from the model the stored vectors come from. Not compared with anything while the store has
     /// none.
     ///
-    /// By itself it changes the order of what words and the graph find. To also find passages that have no word in common
-    /// with the query, set [`min_similarity`](Self::min_similarity) or
-    /// [`Tuning::ask_similarity`](crate::Tuning::ask_similarity).
+    /// In [`Mode::Ask`] it finds passages that have no word in common with the query, in [`Mode::Inject`] only those that are
+    /// [similar enough](Self::min_similarity). In both it takes part in the order.
     pub vector: Option<Vec<f32>>,
     /// How sure the search has to be.
     pub mode: Mode,
-    /// The texts of all hits together are at most this long, in Unicode scalar values.
-    pub budget: usize,
-    /// At most this many hits.
-    pub limit: usize,
+    /// The texts of all hits together are at most this long, in Unicode scalar values. The search fills it with the next
+    /// best hits as far as there are any. `None`: no matter how long, every hit is whole.
+    pub budget: Option<usize>,
+    /// At most this many hits, up to [`MAX_LIMIT`](Self::MAX_LIMIT). `None`: as many as fit into the budget, and
+    /// [`DEFAULT_LIMIT`](Self::DEFAULT_LIMIT) without a budget.
+    pub limit: Option<usize>,
     /// At most this many passages of the same source.
     pub per_source: usize,
     /// Restricts what is searched.
@@ -225,8 +233,12 @@ pub struct Query {
     /// number of words [`Mode::Inject`] wants.
     pub min_evidence: Option<f64>,
     /// The cosine similarity from which a vector alone is enough. Depends on the embedding model: look at the similarity
-    /// of texts that have nothing to do with each other and stay above it. Without it, and without a value in
-    /// [`Tuning`](crate::Tuning), a vector alone is never enough.
+    /// of texts that have nothing to do with each other and stay above it. With a value above 1 vectors only take part in
+    /// the order.
+    ///
+    /// Without it every similarity is enough in [`Mode::Ask`], as the best hits come first anyway. [`Mode::Inject`] takes
+    /// the value [the store has for its model](crate::Store::set_min_similarity), and without one a vector alone is never
+    /// enough.
     pub min_similarity: Option<f64>,
     /// The time that decides which facts hold and how far they have faded; now if `None`.
     pub now: Option<Timestamp>,
@@ -238,8 +250,8 @@ impl Default for Query {
             text: String::new(),
             vector: None,
             mode: Mode::Ask,
-            budget: Self::DEFAULT_BUDGET,
-            limit: Self::DEFAULT_LIMIT,
+            budget: Some(Self::DEFAULT_BUDGET),
+            limit: None,
             per_source: Self::DEFAULT_PER_SOURCE,
             filter: Filter::default(),
             recent: 0,
@@ -255,11 +267,12 @@ impl Default for Query {
 impl Query {
     /// The [`budget`](Self::budget) of [`Query::default`].
     pub const DEFAULT_BUDGET: usize = 4000;
-    /// The [`limit`](Self::limit) of [`Query::default`].
+    /// The number of hits when a query has neither a [`limit`](Self::limit) nor a [`budget`](Self::budget).
     pub const DEFAULT_LIMIT: usize = 10;
+    /// The highest [`limit`](Self::limit).
+    pub const MAX_LIMIT: usize = 10_000;
     /// The [`per_source`](Self::per_source) of [`Query::default`]. The evidence for a question
-    /// is often in several turns of one conversation. Below [`DEFAULT_LIMIT`](Self::DEFAULT_LIMIT), so that no source
-    /// fills the whole result.
+    /// is often in several turns of one conversation, but no source should fill the whole result.
     pub const DEFAULT_PER_SOURCE: usize = 8;
 
     /// A search with default settings.
@@ -284,13 +297,19 @@ impl Query {
 
     /// Sets [`budget`](Self::budget).
     pub fn budget(mut self, budget: usize) -> Self {
-        self.budget = budget;
+        self.budget = Some(budget);
+        self
+    }
+
+    /// Lets the hits be as long as they are: no [`budget`](Self::budget).
+    pub fn no_budget(mut self) -> Self {
+        self.budget = None;
         self
     }
 
     /// Sets [`limit`](Self::limit).
     pub fn limit(mut self, limit: usize) -> Self {
-        self.limit = limit;
+        self.limit = Some(limit);
         self
     }
 
@@ -342,7 +361,28 @@ impl Query {
         self
     }
 
+    /// How many hits a result can have.
+    pub(super) fn most_hits(&self) -> usize {
+        match (self.limit, self.budget) {
+            (Some(limit), _) => limit,
+            (None, Some(_)) => Self::MAX_LIMIT,
+            (None, None) => Self::DEFAULT_LIMIT,
+        }
+    }
+
+    /// How many candidates the result can use.
+    pub(super) fn depth(&self) -> usize {
+        let fitting = self.budget.map_or(0, |budget| budget / SHORT_HIT_CHARS);
+        self.limit.unwrap_or(fitting).min(Self::MAX_LIMIT)
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
+        if self.limit.is_some_and(|limit| limit > Self::MAX_LIMIT) {
+            return Err(Error::invalid(
+                "query.limit",
+                format!("must not be more than {}", Self::MAX_LIMIT),
+            ));
+        }
         let (k, weights) = match self.fusion {
             Fusion::Rrf { k, weights } => (k, weights),
             Fusion::Weighted { weights } => (0.0, weights),
@@ -375,6 +415,24 @@ impl Query {
     }
 }
 
+impl From<&str> for Query {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<String> for Query {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&Self> for Query {
+    fn from(query: &Self) -> Self {
+        query.clone()
+    }
+}
+
 /// Why a hit was returned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -385,7 +443,7 @@ pub struct Scores {
     /// weight of the query's rarest words. Neither the length of the passage nor how often a word occurs matters.
     /// `None` when no word matched, or only the name of the turn's author.
     pub evidence: Option<f64>,
-    /// Cosine similarity, if the dense channel found it.
+    /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
 }
 

@@ -91,7 +91,7 @@ impl Server {
         self.run(context, move |store| {
             let query = Query {
                 mode: search.mode,
-                budget: search.budget,
+                budget: Some(search.budget),
                 limit: search.limit,
                 recent: search.recent,
                 filter: Filter {

@@ -63,8 +63,29 @@ pub struct PendingVector {
     pub title: Option<String>,
     /// Headings above the passage, joined by ` > `; empty if there are none.
     pub heading: String,
+    /// Role, for a turn.
+    pub role: Option<String>,
+    /// Author, for a turn that has one.
+    pub author: Option<String>,
     /// The passage.
     pub text: String,
+}
+
+impl PendingVector {
+    /// The text to embed: the passage with what it does not say itself. A turn has its author in front, as in
+    /// `Mira: I moved last week`, because questions name people and turns say "I". Any other passage has the title and
+    /// the headings above it, each on a line of its own.
+    ///
+    /// Models that want an instruction in front of a passage get it before this text.
+    pub fn text_to_embed(&self) -> String {
+        let text = self.text.trim();
+        if let Some(author) = &self.author {
+            return format!("{author}: {text}");
+        }
+        let heading = Some(self.heading.as_str()).filter(|heading| !heading.is_empty());
+        let above = self.title.as_deref().into_iter().chain(heading);
+        above.chain([text]).collect::<Vec<_>>().join("\n")
+    }
 }
 
 pub(crate) fn put(connection: &Connection, model: &str, vectors: &[PassageVector]) -> Result<()> {
@@ -155,7 +176,26 @@ pub(crate) fn forget_model_if_unused(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The similarity from which a vector of the stored model alone is enough in a strict search.
+pub(crate) fn min_similarity(connection: &Connection) -> Result<Option<f64>> {
+    meta::get(connection, meta::VECTOR_MIN_SIMILARITY)
+}
+
+pub(crate) fn set_min_similarity(connection: &Connection, similarity: Option<f64>) -> Result<()> {
+    if meta::get::<String>(connection, meta::VECTOR_MODEL)?.is_none() {
+        return Err(Error::invalid("similarity", "the store has no vectors yet"));
+    }
+    match similarity {
+        Some(similarity) if similarity.is_finite() => {
+            meta::set(connection, meta::VECTOR_MIN_SIMILARITY, similarity)
+        }
+        Some(_) => Err(Error::invalid("similarity", "must be a finite number")),
+        None => meta::remove(connection, meta::VECTOR_MIN_SIMILARITY),
+    }
+}
+
 fn forget_model(connection: &Connection) -> Result<()> {
+    meta::remove(connection, meta::VECTOR_MIN_SIMILARITY)?;
     meta::add(connection, meta::VECTOR_GENERATION, 1)?;
     meta::remove(connection, meta::VECTOR_MODEL)?;
     meta::remove(connection, meta::VECTOR_DIMENSION)
@@ -163,9 +203,10 @@ fn forget_model(connection: &Connection) -> Result<()> {
 
 pub(crate) fn pending(connection: &Connection, limit: usize) -> Result<Vec<PendingVector>> {
     let mut statement = connection.prepare_cached(
-        "SELECT s.kind, s.name, p.n, p.part, s.title, p.heading, p.text \
+        "SELECT s.kind, s.name, p.n, p.part, s.title, p.heading, t.role, t.author, p.text \
          FROM passages_without_vector w JOIN passages p ON p.id = w.passage_id \
-         JOIN sources s ON s.id = p.source_id ORDER BY w.passage_id LIMIT ?1",
+         JOIN sources s ON s.id = p.source_id \
+         LEFT JOIN turns t ON t.source_id = p.source_id AND t.n = p.n ORDER BY w.passage_id LIMIT ?1",
     )?;
     let mut rows = statement.query([i64::try_from(limit).unwrap_or(i64::MAX)])?;
     let mut pending = Vec::new();
@@ -176,7 +217,9 @@ pub(crate) fn pending(connection: &Connection, limit: usize) -> Result<Vec<Pendi
             part: row.get(3)?,
             title: row.get(4)?,
             heading: row.get(5)?,
-            text: row.get(6)?,
+            role: row.get(6)?,
+            author: row.get(7)?,
+            text: row.get(8)?,
         });
     }
     Ok(pending)
@@ -254,14 +297,15 @@ pub(crate) fn from_blob(blob: &[u8]) -> impl Iterator<Item = f32> {
 /// Finds the passages whose vectors point in the direction of a query. The exact scan is the only implementation; an
 /// approximate index can take its place here.
 pub(crate) trait VectorSearch {
-    /// Passages that `scope` lets through with their cosine similarity, best first, until `accept` has taken `limit`.
+    /// Passages that `scope` lets through with their cosine similarity, best first, until `accept` has taken `limit`, and
+    /// the mean similarity of all that `scope` lets through.
     fn nearest(
         &self,
         query: &[f32],
         limit: usize,
         scope: &Scope,
         accept: &mut dyn FnMut(&Scored) -> Result<bool>,
-    ) -> Result<Vec<Scored>>;
+    ) -> Result<(Vec<Scored>, f64)>;
 }
 
 /// Every vector of the store in memory. Reading them from the file for each query would cost more than comparing them.
@@ -486,10 +530,12 @@ impl VectorSearch for Matrix {
         limit: usize,
         scope: &Scope,
         accept: &mut dyn FnMut(&Scored) -> Result<bool>,
-    ) -> Result<Vec<Scored>> {
+    ) -> Result<(Vec<Scored>, f64)> {
         check_dimension(self.dimension, query)?;
-        let query = normalize(query);
-        take_best(self.scores(&query, scope), limit, accept)
+        let scores = self.scores(&normalize(query), scope);
+        let sum: f64 = scores.iter().map(|scored| scored.score).sum();
+        let mean = sum / scores.len().max(1) as f64;
+        Ok((take_best(scores, limit, accept)?, mean))
     }
 }
 

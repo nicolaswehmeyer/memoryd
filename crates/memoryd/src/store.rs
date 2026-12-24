@@ -46,9 +46,9 @@ const DELETION_PATIENCE: Duration = Duration::from_millis(50);
 /// ))?;
 /// store.put_turns("standup-12", &[Turn::new("user", "The invoice export is slow again.")])?;
 ///
-/// let hits = store.search(&Query::new("how often do we retry payments?"))?;
+/// let hits = store.search(Query::new("how often do we retry payments?"))?;
 /// assert_eq!(hits[0].reference.to_string(), "doc:notes/retries.md#0");
-/// assert!(store.search(&Query::new("holiday schedule"))?.is_empty());
+/// assert!(store.search(Query::new("holiday schedule"))?.is_empty());
 /// # Ok::<(), memoryd::Error>(())
 /// ```
 pub struct Store {
@@ -163,6 +163,7 @@ impl Store {
                 vectors: count("SELECT count(*) FROM vectors")?,
                 vector_model: meta::get(connection, meta::VECTOR_MODEL)?,
                 vector_dimension: vectors::dimension(connection)?,
+                vector_min_similarity: vectors::min_similarity(connection)?,
                 languages: meta::languages(connection)?,
                 passage_sizes: meta::passage_sizes(connection)?,
                 schema_version: db::SCHEMA_VERSION,
@@ -326,10 +327,22 @@ impl Store {
 impl Store {
     /// Searches documents, conversations and the graph together.
     ///
-    /// Returns the best hits first, never more text than [`Query::budget`], and nothing when nothing is good enough.
-    pub fn search(&self, query: &Query) -> Result<Vec<Hit>> {
+    /// Returns the best hits first, never more text than [`Query::budget`], and nothing when nothing is good enough. Takes
+    /// a [`Query`] or just its text:
+    ///
+    /// ```
+    /// # use memoryd::{Document, Options, Query, Store};
+    /// # let directory = tempfile::tempdir().unwrap();
+    /// # let store = Store::open(directory.path().join("memory.db"), Options::default())?;
+    /// # store.put_document(&Document::new("a", "The heron nests in March."))?;
+    /// let hits = store.search("heron")?;
+    /// assert_eq!(hits, store.search(Query::new("heron").limit(5))?);
+    /// # Ok::<(), memoryd::Error>(())
+    /// ```
+    pub fn search(&self, query: impl Into<Query>) -> Result<Vec<Hit>> {
+        let query = query.into();
         self.database.read(|connection| {
-            search::search(connection, &self.options.tuning, &self.vectors, query)
+            search::search(connection, &self.options.tuning, &self.vectors, &query)
         })
     }
 
@@ -347,8 +360,10 @@ impl Store {
     /// The first call decides model and dimension; [`clear_vectors`](Self::clear_vectors) allows others again. All
     /// vectors are kept in memory from the first search with a vector on, 4 bytes per dimension and passage.
     ///
-    /// A search finds a passage by its vector alone only when it says how similar is similar enough, see
-    /// [`Query::min_similarity`].
+    /// Embed [`PendingVector::text_to_embed`], which has the author of a turn in front of what they said. In
+    /// [`Mode::Ask`](crate::Mode::Ask) the nearest passages are then found without a word in common. A strict search finds
+    /// nothing by its vector alone until somebody says how similar is similar enough, see
+    /// [`set_min_similarity`](Self::set_min_similarity).
     ///
     /// ```
     /// # use memoryd::{Document, Options, PassageVector, Query, Store};
@@ -364,20 +379,35 @@ impl Store {
     ///     let vectors: Vec<_> = pending
     ///         .into_iter()
     ///         .map(|passage| {
-    ///             let vector = embed(&passage.text);
+    ///             let vector = embed(&passage.text_to_embed());
     ///             PassageVector::new(passage.reference, vector).part(passage.part)
     ///         })
     ///         .collect();
     ///     store.put_vectors("my-model", &vectors)?;
     /// }
     /// let query = "a bird in spring";
-    /// let hits = store.search(&Query::new(query).vector(embed(query)).min_similarity(0.8))?;
+    /// let hits = store.search(Query::new(query).vector(embed(query)))?;
     /// # assert_eq!(hits.len(), 1);
     /// # Ok::<(), memoryd::Error>(())
     /// ```
     pub fn put_vectors(&self, model: &str, vectors: &[PassageVector]) -> Result<()> {
         self.database
             .write(|transaction| vectors::put(transaction, model, vectors))
+    }
+
+    /// Records the cosine similarity from which a vector alone is enough in [`Mode::Inject`](crate::Mode::Inject), for
+    /// queries that do not say it themselves. `None` removes it; then only words and facts are enough there.
+    ///
+    /// The value belongs to the embedding model: unrelated texts have a similarity of 0.1 with one and 0.7 with another.
+    /// Choose it so that questions the store knows nothing about stay below it. It is kept with the vectors, exported with
+    /// them, and forgotten with the last one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidInput`](crate::Error::InvalidInput) for a value that is not finite, and in a store without vectors.
+    pub fn set_min_similarity(&self, similarity: Option<f64>) -> Result<()> {
+        self.database
+            .write(|transaction| vectors::set_min_similarity(transaction, similarity))
     }
 
     /// Passages that have no vector yet, oldest first.

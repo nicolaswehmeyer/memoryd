@@ -42,6 +42,8 @@ enum Record {
         passage_sizes: Sizes,
         first_n: u32,
         vector_model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vector_min_similarity: Option<f64>,
     },
     Source {
         id: String,
@@ -179,6 +181,7 @@ pub(crate) fn export(connection: &Connection, writer: &mut dyn Write) -> Result<
         passage_sizes: meta::passage_sizes(connection)?.into(),
         first_n: meta::get(connection, meta::FIRST_N)?.unwrap_or(0),
         vector_model: meta::get(connection, meta::VECTOR_MODEL)?,
+        vector_min_similarity: vectors::min_similarity(connection)?,
     })?;
     export_sources(connection, &mut output)?;
     for spec in graph::declared_specs(connection)? {
@@ -367,6 +370,7 @@ pub(crate) fn import(
     redaction: &Redaction,
     reader: &mut dyn BufRead,
 ) -> Result<()> {
+    let mut vector_threshold = None;
     let mut import = Import {
         connection,
         redaction,
@@ -404,6 +408,7 @@ pub(crate) fn import(
                 passage_sizes,
                 first_n,
                 vector_model,
+                vector_min_similarity,
             } if records == 0 => {
                 if version != FORMAT_VERSION {
                     let reason = format!("format version {version} is not supported");
@@ -415,6 +420,7 @@ pub(crate) fn import(
                 meta::set_passage_sizes(connection, &sizes)?;
                 meta::set(connection, meta::FIRST_N, first_n)?;
                 import.vector_model = vector_model;
+                vector_threshold = vector_min_similarity;
             }
             _ if records == 0 => {
                 return Err(at_line(malformed("the file does not start with a header")));
@@ -425,6 +431,9 @@ pub(crate) fn import(
                     return Err(at_line(malformed(reason)));
                 }
                 import.flush().map_err(at_line)?;
+                if vector_threshold.is_some() {
+                    vectors::set_min_similarity(connection, vector_threshold).map_err(at_line)?;
+                }
                 finished = true;
             }
             record => import.record(record).map_err(at_line)?,

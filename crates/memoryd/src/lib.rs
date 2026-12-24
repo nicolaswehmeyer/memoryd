@@ -20,13 +20,13 @@
 //! let fact = Observation::new("Mira", "reviews", Object::value("the payment retry limit"));
 //! store.observe(&[fact.source(Origin::Item(stored.references[0].clone()))])?;
 //!
-//! for hit in store.search(&Query::new("What does Mira want to review?").budget(1200))? {
+//! for hit in store.search(Query::new("What does Mira want to review?").budget(1200))? {
 //!     println!("{} {}", hit.reference, hit.text);
 //! }
 //!
 //! // Deleting a source also deletes the facts found in it.
 //! store.delete_source("decisions/0007")?;
-//! assert!(store.search(&Query::new("payments Mira"))?.is_empty());
+//! assert!(store.search(Query::new("payments Mira"))?.is_empty());
 //! # Ok::<(), memoryd::Error>(())
 //! ```
 //!

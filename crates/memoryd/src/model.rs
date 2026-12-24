@@ -359,7 +359,7 @@ impl Filter {
 }
 
 /// Sizes of a store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Stats {
     /// Documents.
@@ -382,6 +382,8 @@ pub struct Stats {
     pub vector_model: Option<String>,
     /// The dimension of the vectors.
     pub vector_dimension: Option<usize>,
+    /// The value of [`Store::set_min_similarity`](crate::Store::set_min_similarity).
+    pub vector_min_similarity: Option<f64>,
     /// Languages of the text index.
     pub languages: Vec<Language>,
     /// Sizes text is split into.

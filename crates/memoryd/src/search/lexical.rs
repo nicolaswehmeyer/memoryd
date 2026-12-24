@@ -12,7 +12,15 @@
 //! frequency      = f * (k1 + 1) / (f + k1 * (1 - b + b * length / average length))
 //! ```
 //!
-//! `f` counts the matches weighted by column, `k1` is [`Tuning::saturation`] and `b` is [`Tuning::length_penalty`].
+//! `f` counts the matches weighted by column and `k1` is [`Tuning::saturation`]. `b` follows from
+//! [`Tuning::length_prior`] words that are added to every length, because the length of a message of five words says
+//! nothing and that of a page does:
+//!
+//! ```text
+//! b = length_penalty * average length / (average length + length_prior)
+//! ```
+//!
+//! The best passages are then scored again as what they are part of, see [`Matches::refine`].
 //!
 //! # Evidence
 //!
@@ -28,20 +36,24 @@
 //! mostly about things the store has never heard of is not answered by the one word it knows.
 
 use std::cmp::Reverse;
+use std::rc::Rc;
 
 use rusqlite::{Connection, params};
 
-use super::candidates::Scored;
+use super::candidates::{Candidate, Scored};
 use crate::db::index;
 use crate::sources::Scope;
 use crate::text::{Term, index_words, query_terms};
-use crate::{Language, Result, Tuning};
+use crate::{Language, Result, SourceKind, Tuning};
 
 /// The parameters that are compiled into the `bm25()` of FTS5.
 const FTS5_K1: f64 = 1.2;
 const FTS5_B: f64 = 0.75;
 /// The lowest inverse document frequency it uses.
 const FTS5_MIN_IDF: f64 = 1e-6;
+
+/// The share of passages that makes a term common is taken of at least this many.
+const FEWEST_PASSAGES: f64 = 100.0;
 
 /// A set of terms of the query, one bit for each. A query has fewer terms than this has bits.
 type TermSet = u64;
@@ -71,6 +83,10 @@ pub(super) struct Matches {
     terms: Vec<Term>,
     /// Inverse document frequency of each term.
     weights: Vec<f64>,
+    /// The matches of each term, by passage.
+    found: Vec<Vec<Frequency>>,
+    /// Terms that only order: they are too common to say that a passage is about the query.
+    common: TermSet,
     /// Weight that makes an evidence of 1.
     asked: f64,
     prefix_weight: f64,
@@ -86,13 +102,7 @@ impl Matches {
         needed: f64,
         tuning: &Tuning,
     ) -> Result<Self> {
-        let totals = index::totals(connection)?;
-        let scoring = Scoring {
-            passages: totals.passages as f64,
-            average_length: totals.tokens as f64 / totals.passages.max(1) as f64,
-            collection: totals.passages.max(tuning.min_collection) as f64,
-            tuning,
-        };
+        let scoring = Scoring::new(connection, tuning)?;
         let terms = query_terms(text, languages, tuning.min_prefix_chars);
         let selected = scoring.select(connection, terms)?;
         if scoring.best_evidence(&selected) < needed {
@@ -105,16 +115,20 @@ impl Matches {
         for (index, (_, term)) in selected.terms.into_iter().enumerate() {
             let found = scoring.frequencies(connection, &term, index < selected.scored)?;
             let weight = scoring.idf(found.len() as f64);
-            matches.add(found, weight, scope);
+            matches.add(&found, weight, scope);
             matches.terms.push(term);
             matches.weights.push(weight);
+            matches.found.push(found);
+            if index >= selected.telling {
+                matches.common |= 1 << index;
+            }
         }
-        matches.asked = scoring.asked(&matches.weights, selected.unknown);
+        matches.asked = scoring.asked(&matches.weights[..selected.telling], selected.unknown);
         Ok(matches)
     }
 
     /// Merges the matches of the next term, which are in the order of the passages like the list.
-    fn add(&mut self, found: Vec<Frequency>, weight: f64, scope: &Scope) {
+    fn add(&mut self, found: &[Frequency], weight: f64, scope: &Scope) {
         let term: TermSet = 1 << self.terms.len();
         let mut merged = Vec::with_capacity(self.list.len() + found.len());
         let mut known = std::mem::take(&mut self.list).into_iter().peekable();
@@ -159,6 +173,58 @@ impl Matches {
             .collect()
     }
 
+    /// Scores the best passages again in what surrounds them, and brings them into the new order. Only conversations change:
+    ///
+    /// - A long turn is one text in several pieces. Its score is that of the whole turn, with the words of all pieces and
+    ///   their length, and its pieces keep their order. The best piece alone would favour the turns with many.
+    /// - A turn gets a part ([`Tuning::neighbour_weight`]) of the score of the better one of its two neighbours, because an
+    ///   answer often leaves out the words of the question before it.
+    pub(super) fn refine(
+        &self,
+        connection: &Connection,
+        best: &mut [(Rc<Candidate>, Scored)],
+        tuning: &Tuning,
+    ) -> Result<()> {
+        let scoring = Scoring::new(connection, tuning)?;
+        for (candidate, scored) in &mut *best {
+            if candidate.kind != SourceKind::Conversation {
+                continue;
+            }
+            let pieces = pieces_around(connection, scored.source, candidate.n)?;
+            let (mut turn, mut neighbour) = (scored.score, 0.0_f64);
+            for pieces in pieces.chunk_by(|a, b| a.n == b.n) {
+                let score = self.score_together(pieces, &scoring);
+                if pieces.iter().any(|piece| piece.passage == scored.passage) {
+                    let best = pieces.iter().map(|piece| self.score(piece.passage));
+                    turn = score * scored.score / best.fold(scored.score, f64::max);
+                } else {
+                    neighbour = neighbour.max(score);
+                }
+            }
+            scored.score = turn + tuning.neighbour_weight * neighbour;
+        }
+        best.sort_by_key(|(_, scored)| Reverse(*scored));
+        Ok(())
+    }
+
+    fn score_together(&self, pieces: &[Piece], scoring: &Scoring<'_>) -> f64 {
+        if let [piece] = pieces {
+            return self.score(piece.passage);
+        }
+        let tokens: u64 = pieces.iter().map(|piece| piece.tokens).sum();
+        let length = tokens as f64 / scoring.average_length;
+        let terms = self.found.iter().zip(&self.weights);
+        terms
+            .map(|(found, weight)| {
+                let mentions = pieces.iter().filter_map(|piece| {
+                    let at = found.binary_search_by_key(&piece.passage, |found| found.passage);
+                    Some(found.get(at.ok()?)?.mentions)
+                });
+                weight * scoring.saturated(mentions.sum(), length)
+            })
+            .sum()
+    }
+
     fn get(&self, passage: i64) -> Option<&Match> {
         let index = self
             .list
@@ -182,7 +248,8 @@ impl Matches {
     ) -> Option<Evidence> {
         let found = self.get(passage)?;
         let names = author.map_or(0, |author| self.terms_in(&index_words(author, languages)));
-        let (exact, longer) = (found.exact & !names, found.longer & !names);
+        let telling = !(names | self.common);
+        let (exact, longer) = (found.exact & telling, found.longer & telling);
         let terms = (exact | longer).count_ones();
         if terms == 0 {
             return None;
@@ -225,6 +292,8 @@ struct Scoring<'a> {
 struct Selected {
     /// With the sum of the matches of their variants, from the rarest on.
     terms: Vec<(i64, Term)>,
+    /// How many of them, from the first on, count as evidence.
+    telling: usize,
     /// How many of them, from the first on, are scored in full.
     scored: usize,
     /// Number of terms that occur nowhere in the store.
@@ -236,23 +305,39 @@ struct Frequency {
     passage: i64,
     /// `None` when the term only counts for passages that have a rarer one.
     source: Option<i64>,
+    /// Weighted by column, before saturation and length.
+    mentions: f64,
     /// Between 0 and `k1 + 1`.
     frequency: f64,
     /// Whether it has the term itself and not only a longer word.
     exact: bool,
 }
 
-impl Scoring<'_> {
-    /// Number of matches from which on a term is common.
-    fn common(&self) -> f64 {
-        (self.tuning.common_term_share * self.collection).clamp(0.0, self.collection)
+impl<'a> Scoring<'a> {
+    fn new(connection: &Connection, tuning: &'a Tuning) -> Result<Self> {
+        let totals = index::totals(connection)?;
+        Ok(Self {
+            passages: totals.passages as f64,
+            average_length: totals.tokens as f64 / totals.passages.max(1) as f64,
+            collection: totals.passages.max(tuning.min_collection) as f64,
+            tuning,
+        })
     }
 
-    /// The rarest terms, without those that are too common to say anything.
+    /// Number of matches from which on a term is common. In a store of a few passages a word that occurs in two of them
+    /// is not.
+    fn common(&self) -> f64 {
+        let passages = self.passages.max(FEWEST_PASSAGES);
+        (self.tuning.common_term_share * passages).clamp(0.0, passages)
+    }
+
+    /// The rarest terms. While a rarer one remains, a common one is dropped, or only helps with the order if it has so few
+    /// matches that reading them costs next to nothing.
     fn select(&self, connection: &Connection, terms: Vec<Term>) -> Result<Selected> {
         let common = self.common();
+        let cheap = i64::try_from(self.tuning.common_matches).unwrap_or(i64::MAX);
         // Counting a common term to the end would cost more than searching the rare ones.
-        let enough = common as i64 + 1;
+        let enough = (common as i64).max(cheap).saturating_add(1);
         let mut unknown = 0;
         let mut counted = Vec::with_capacity(terms.len());
         for term in terms {
@@ -262,8 +347,9 @@ impl Scoring<'_> {
             }
         }
         let is_rare = |matches: i64| matches as f64 <= common;
-        if counted.iter().any(|(matches, _)| is_rare(*matches)) {
-            counted.retain(|(matches, _)| is_rare(*matches));
+        let has_rare = counted.iter().any(|(matches, _)| is_rare(*matches));
+        if has_rare {
+            counted.retain(|(matches, _)| is_rare(*matches) || *matches <= cheap);
         } else {
             counted.truncate(self.tuning.max_query_terms);
             for (matches, term) in &mut counted {
@@ -280,8 +366,15 @@ impl Scoring<'_> {
             spent = spent.saturating_add(*matches);
             spent <= budget
         });
+        let scored = affordable.count().max(1);
+        let rare = counted.iter().filter(|(matches, _)| is_rare(*matches));
         Ok(Selected {
-            scored: affordable.count().max(1),
+            telling: if has_rare {
+                rare.count()
+            } else {
+                counted.len()
+            },
+            scored,
             terms: counted,
             unknown,
         })
@@ -290,8 +383,7 @@ impl Scoring<'_> {
     /// The evidence of a passage with every term, or a little more: variants can share matches, and a term has at least
     /// as many as the average of its variants.
     fn best_evidence(&self, selected: &Selected) -> f64 {
-        let weights: Vec<f64> = selected
-            .terms
+        let weights: Vec<f64> = selected.terms[..selected.telling]
             .iter()
             .map(|(matches, term)| self.idf(*matches as f64 / term.variants.len() as f64))
             .collect();
@@ -326,6 +418,7 @@ impl Scoring<'_> {
                 let mention = |passage| Frequency {
                     passage,
                     source: None,
+                    mentions: 1.0,
                     frequency: 1.0,
                     exact: true,
                 };
@@ -343,6 +436,7 @@ impl Scoring<'_> {
                 let is_same = later.passage == best.passage;
                 if is_same {
                     best.frequency = best.frequency.max(later.frequency);
+                    best.mentions = best.mentions.max(later.mentions);
                 }
                 is_same
             });
@@ -377,11 +471,15 @@ impl Scoring<'_> {
         let idf = self.fts5_idf(found.len() as f64);
         Ok(found
             .into_iter()
-            .map(|(passage, source, score, length)| Frequency {
-                passage,
-                source,
-                frequency: self.frequency(score / idf, length),
-                exact: true,
+            .map(|(passage, source, score, length)| {
+                let mentions = mentions(score / idf, length);
+                Frequency {
+                    passage,
+                    source,
+                    mentions,
+                    frequency: self.saturated(mentions, length),
+                    exact: true,
+                }
             })
             .collect())
     }
@@ -405,19 +503,22 @@ impl Scoring<'_> {
             if exact.peek() != Some(&found.passage) {
                 found.exact = false;
                 found.frequency *= self.tuning.prefix_weight;
+                found.mentions *= self.tuning.prefix_weight;
             }
         }
         Ok(())
     }
 
-    /// Replaces the parameters of FTS5 in the part of a score that comes from the passage.
-    fn frequency(&self, fts5: f64, length: f64) -> f64 {
-        // fts5 = f * (k1 + 1) / (f + k1 * norm), solved for the weighted number of matches f. It never reaches k1 + 1,
-        // but rounding can bring it there for a passage full of matches.
-        let ratio = fts5 / (FTS5_K1 + 1.0 - fts5).max(1e-9);
-        let matches = ratio * FTS5_K1 * (1.0 - FTS5_B + FTS5_B * length);
-        let (k1, b) = (self.tuning.saturation, self.tuning.length_penalty);
-        matches * (k1 + 1.0) / (matches + k1 * (1.0 - b + b * length))
+    /// The part of the score that comes from the passage: how much this many mentions count in a text of this length,
+    /// which is relative to the average.
+    fn saturated(&self, mentions: f64, length: f64) -> f64 {
+        let k1 = self.tuning.saturation;
+        let average = self.average_length;
+        let b = self.tuning.length_penalty * average / (average + self.tuning.length_prior);
+        if mentions == 0.0 {
+            return 0.0;
+        }
+        mentions * (k1 + 1.0) / (mentions + k1 * (1.0 - b + b * length))
     }
 
     fn idf(&self, matches: f64) -> f64 {
@@ -429,6 +530,40 @@ impl Scoring<'_> {
         let idf = ((self.passages - matches + 0.5) / (matches + 0.5)).ln();
         if idf <= 0.0 { FTS5_MIN_IDF } else { idf }
     }
+}
+
+/// The weighted number of matches behind a score of FTS5 without its inverse document frequency.
+fn mentions(fts5: f64, length: f64) -> f64 {
+    // fts5 = f * (k1 + 1) / (f + k1 * norm), solved for f. It never reaches k1 + 1, but rounding can bring it there for a
+    // passage full of matches.
+    let ratio = fts5 / (FTS5_K1 + 1.0 - fts5).max(1e-9);
+    ratio * FTS5_K1 * (1.0 - FTS5_B + FTS5_B * length)
+}
+
+/// A passage of a turn, with the number of its words.
+struct Piece {
+    passage: i64,
+    n: u32,
+    tokens: u64,
+}
+
+/// The pieces of a turn and of the turns before and after it, in order.
+fn pieces_around(connection: &Connection, source: i64, n: u32) -> Result<Vec<Piece>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT p.id, p.n, d.sz FROM passages p JOIN passages_fts_docsize d ON d.id = p.id \
+         WHERE p.source_id = ?1 AND p.n BETWEEN ?2 AND ?3 ORDER BY p.n, p.part",
+    )?;
+    let mut rows = statement.query(params![source, i64::from(n) - 1, i64::from(n) + 1])?;
+    let mut pieces = Vec::new();
+    while let Some(row) = rows.next()? {
+        let sizes = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
+        pieces.push(Piece {
+            passage: row.get(0)?,
+            n: row.get(1)?,
+            tokens: index::token_count(sizes),
+        });
+    }
+    Ok(pieces)
 }
 
 fn passages_with(connection: &Connection, expression: &str) -> Result<Vec<i64>> {
@@ -480,12 +615,13 @@ mod tests {
             let tuning = Tuning {
                 saturation: k1,
                 length_penalty: b,
+                length_prior: 0.0,
                 ..Tuning::default()
             };
             for (matches, length) in [(1.0, 1.0), (7.0, 0.1), (40.0, 5.0)] {
                 let given = bm25(matches, length, FTS5_K1, FTS5_B);
                 let expected = bm25(matches, length, k1, b);
-                let found = scoring(&tuning, 1000.0).frequency(given, length);
+                let found = scoring(&tuning, 1000.0).saturated(mentions(given, length), length);
                 assert!((found - expected).abs() < 1e-9, "{found} {expected}");
             }
         }
@@ -503,7 +639,7 @@ mod tests {
     #[test]
     fn one_term_is_asked_for_in_full_up_to_the_common_ones() {
         let tuning = Tuning::default();
-        for passages in [100.0, 10_000.0, 1_000_000.0] {
+        for passages in [1000.0, 10_000.0, 1_000_000.0] {
             let scoring = scoring(&tuning, passages);
             for share in [0.0001, 0.01, 0.25] {
                 let weight = scoring.idf((share * passages).max(1.0));

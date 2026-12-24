@@ -118,12 +118,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fact = Observation::new("Mira", "lives_in", Object::value("Quillhaven"));
     store.observe(&[fact.at(time).source(source)])?;
 
-    for hit in store.search(&Query::new("Where does Mira live?").budget(1200))? {
+    for hit in store.search(Query::new("Where does Mira live?").budget(1200))? {
         println!("{} | {}", hit.reference, hit.text);
     }
 
     store.delete_source("standup-12")?; // and the fact found in it
-    println!("{:?}", store.search(&Query::new("Where does Mira live?"))?);
+    println!("{:?}", store.search(Query::new("Where does Mira live?"))?);
     Ok(store.close()?)
 }
 ```

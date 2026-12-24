@@ -142,7 +142,7 @@ mod tests {
             store
                 .put_document(&Document::new("a", "The heron nests in March."))
                 .unwrap();
-            assert_eq!(store.search(&Query::new("heron")).unwrap().len(), 1);
+            assert_eq!(store.search(Query::new("heron")).unwrap().len(), 1);
             assert_eq!(store.stats().unwrap().documents, 1);
         }
     }
