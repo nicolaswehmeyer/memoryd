@@ -19,6 +19,7 @@ use runner::{LocalEmbedder, LocalReranker};
 
 use crate::failure::{Failure, warn};
 use crate::output::Output;
+use crate::render;
 use crate::store::Location;
 
 /// The passages a reranker reads. Looking further down finds more and takes longer in proportion.
@@ -185,12 +186,12 @@ pub enum Command {
 }
 
 #[derive(Serialize)]
-struct Listed {
-    name: &'static str,
-    origin: &'static str,
-    bytes: u64,
-    downloaded: bool,
-    folder: String,
+pub struct Listed {
+    pub name: &'static str,
+    pub origin: &'static str,
+    pub bytes: u64,
+    pub downloaded: bool,
+    pub folder: String,
 }
 
 impl Command {
@@ -218,19 +219,6 @@ impl Command {
             .into_iter()
             .map(list)
             .collect::<Result<Vec<_>, _>>()?;
-        output.list(&listed, |models| models.iter().map(render).collect())
+        output.list(&listed, render::models)
     }
-}
-
-fn render(model: &Listed) -> String {
-    let place = if model.downloaded {
-        model.folder.as_str()
-    } else {
-        "not downloaded"
-    };
-    let megabytes = model.bytes.div_ceil(1_000_000);
-    format!(
-        "{}  {megabytes} MB  {}  {place}\n",
-        model.name, model.origin
-    )
 }

@@ -63,8 +63,8 @@ Stores conversations from JSON Lines, one turn per line, from a file or from std
 ```
 
 `conversation`, `role` and `text` are required. Other fields than these are an error, and a malformed line stores
-nothing. A turn with a `time` that is already stored is skipped, so a growing log can be imported again; a turn without
-a time is added every time.
+nothing. `metadata` can hold any JSON to keep with the turn. A turn with a `time` that is already stored is skipped, so
+a growing log can be imported again; a turn without a time is added every time.
 
 The corpus has one file per conversation without the field `conversation`, so it is added here:
 
@@ -100,6 +100,8 @@ $ echo '{"subject": "Mira", "relation": "lives_in", "object": {"value": "Quillha
 
 `object` is `{"value": "…"}` or `{"entity": "<id>"}`. `at`, `weight` and `source` are optional; `source` is
 `{"item": "<reference>"}` or `{"source": "<id>"}`.
+
+`--remove` deletes the fact with exactly these values instead, `--at` included. `entity history` shows them.
 
 ### relation
 
@@ -138,7 +140,8 @@ doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00
 ```
 
 Prints the best hits first, and nothing when nothing is good enough. `--budget` limits the text of all hits together,
-`--limit` their number and `--per-source` the passages of one source. The defaults are those of the library:
+and without `--limit` there are as many hits as fit. `--no-budget` cuts nothing and returns ten hits unless `--limit`
+says otherwise. `--per-source` limits the passages of one source. The defaults are those of the library:
 
 ```console
 $ memoryd search -h
@@ -150,19 +153,22 @@ Arguments:
   <QUERY>  A question or keywords
 
 Options:
-      --mode <MODE>           ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for [default: ask]
-      --budget <CHARS>        Most characters of text to return, all hits together [default: 4000]
-      --limit <N>             Most hits to return [default: 10]
-      --per-source <N>        Most passages of the same source [default: 8]
-      --min-evidence <SHARE>  How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
-      --kind <KIND>           Only this kind; can be repeated [possible values: document, turn, entity]
-      --collection <NAME>     Only this collection; can be repeated
-      --after <TIME>          Only items from this time on: a date or an RFC 3339 time
-      --before <TIME>         Only items from before this time
-      --recent <N>            Add up to N of the most recently updated sources, whatever they are about
-      --store <FILE>          The store file [env: MEMORYD_STORE] [default: ./memory.db]
-      --json                  Print JSON: one document, or one per line for lists
-  -h, --help                  Print help (see more with '--help')
+      --mode <MODE>               ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for [default: ask]
+      --budget <CHARS>            Most characters of text to return, all hits together [default: 4000]
+      --no-budget                 Cut no hit, however long they are together; without --limit the first ten
+      --limit <N>                 Most hits to return; without it as many as fit into the budget
+      --per-source <N>            Most passages of the same source [default: 8]
+      --min-evidence <SHARE>      How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
+      --kind <KIND>               Only this kind; can be repeated [possible values: document, turn, entity]
+      --collection <NAME>         Only this collection; can be repeated
+      --collection-prefix <NAME>  Only this collection and those below it, as in mira and mira/planner; can be repeated
+      --metadata <KEY=VALUE>      Only sources and turns with this value in their metadata; can be repeated, then all must match
+      --after <TIME>              Only items from this time on: a date or an RFC 3339 time
+      --before <TIME>             Only items from before this time
+      --recent <N>                Add up to N of the most recently updated sources, whatever they are about
+      --store <FILE>              The store file [env: MEMORYD_STORE] [default: ./memory.db]
+      --json                      Print JSON: one document, or one per line for lists
+  -h, --help                      Print help (see more with '--help')
 ```
 
 `--mode ask` is lenient, for a question somebody asked: a hit needs a good part of what the query says. `--mode inject`
@@ -174,7 +180,13 @@ when the query is long. `--min-evidence <SHARE>` replaces the threshold of the m
 $ memoryd search "card charge refunds" --min-evidence 0.9
 ```
 
+A time in the question, such as `in March` or `two weeks ago`, is no filter: what is from then or from shortly after
+comes earlier.
+
 Filters: `--kind document|turn|entity` and `--collection` can be repeated; `--after` and `--before` limit the time.
+`--collection-prefix mira` lets the collections `mira` and `mira/planner` through and not `mirabel`.
+`--metadata KEY=VALUE` lets sources and turns through that have this value in their metadata; the value is JSON, or a
+text without quotes.
 
 ```console
 $ memoryd search "dishwasher" --kind turn --before 2026-05-01
@@ -265,8 +277,8 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         1
-size           192 KiB
+schema         2
+size           196 KiB
 ```
 
 ## Entities
@@ -369,8 +381,8 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         1
-size           192 KiB
+schema         2
+size           196 KiB
 ```
 
 ### import
@@ -389,8 +401,8 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         1
-size           192 KiB
+schema         2
+size           196 KiB
 ```
 
 ### backup
@@ -409,13 +421,14 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         1
-size           192 KiB
+schema         2
+size           196 KiB
 ```
 
 ### delete
 
-Deletes a document or conversation with every fact found in it. The text is overwritten in the file.
+Deletes a document or conversation with every fact found in it. The text is overwritten in the file. `--turn
+<REF>` deletes a single turn instead, such as `--turn turn:leak#1`; the others keep their references.
 
 ```console
 $ memoryd delete leak
@@ -431,6 +444,64 @@ The text of a deletion can stay in the log of the store while another process is
 $ memoryd purge
 deleted text is in none of the store's files
 ```
+
+## Search by meaning
+
+A question that shares no word with the stored text finds nothing by words. A build with the feature `models` can also
+search by meaning, and let a model put the best hits into a better order. The models run on this machine.
+
+```sh
+cargo install --locked --git https://github.com/nicolaswehmeyer/memoryd memoryd-cli --features models
+```
+
+The default build has neither these commands nor any network code. In a build with the feature, `models download` is the
+only command that uses the network: it gets the files from huggingface.co, each at a fixed revision, and compares their
+checksums. Everything else works offline, and a command that needs a missing model says so and downloads nothing.
+
+```console
+$ memoryd models list
+english       35 MB   BAAI/bge-small-en-v1.5, MIT                      not downloaded
+multilingual  136 MB  intfloat/multilingual-e5-small, MIT              not downloaded
+reranker      24 MB   cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0  not downloaded
+```
+
+`multilingual` is for text in other languages than English and is about four times as large. The models are kept in the
+cache folder of the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
+
+```console
+$ memoryd models download english
+english  35 MB  BAAI/bge-small-en-v1.5, MIT  models/english
+```
+
+`embed` gives every passage of a store a vector. From then on every command that stores text, and the MCP server, do it
+for what is new, and every search looks for both words and meaning. Here with the notes of the corpus in a new store,
+and a strict search:
+
+```console
+$ memoryd search "paying again when the card was declined" --limit 1 --mode inject
+```
+
+```console
+$ memoryd embed
+42 passages embedded with bge-small-en-v1.5@int8-ea104dac
+```
+
+```console
+$ memoryd search "paying again when the card was declined" --limit 1 --mode inject
+doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00
+  # Payment retry policy
+
+  Failed card charges are retried three times: after one minute, after ten minutes and after two hours. A decline with the code `DO_NOT_HONOR` is never retried, because the bank will not change its mind.
+
+  The delay lives in `charge_backoff` in `billing/config.toml`. Raising the number of attempts above three needs a word with Tess first, since the processor charges us per attempt.
+```
+
+`embed --model multilingual --replace` changes the model. On a machine without the model of a store, its text is
+searched by words and new text gets no vectors, with a warning; `embed` catches up later.
+
+`search --rerank` and `mcp --rerank` let the model `reranker` read the first fifty passages together with the question.
+It is made for English, finds the answer in first place more often, and takes a fraction of a second longer;
+[decisions.md](decisions.md#a-reranker-is-a-hook-and-an-option) has the numbers.
 
 ## mcp
 
@@ -458,6 +529,8 @@ The shapes are the types of the library, whose documentation describes every fie
 | `sources` | one line per source | `SourceInfo` |
 | `purge` | one document | `{"purged": true}` |
 | `stats`, `import`, `backup`, `export <FILE>` | one document | `Stats` |
+| `embed` | one document | `{"model", "embedded"}` |
+| `models list`, `models download` | one line per model | `{"name", "origin", "bytes", "downloaded", "folder"}` |
 
 `export` without a file always prints the export itself. One example of each type:
 
@@ -468,22 +541,22 @@ $ memoryd --json add notes/work/pricing.md
 
 ```console
 $ memoryd --json search "price of a seat" --limit 1 --budget 60 --kind document
-{"reference":"doc:work/pricing.md#0","merged":[],"kind":"document","source":"work/pricing.md","title":"Pricing","heading":"Pricing","collection":null,"time":"2026-03-01T09:00:00.000Z","role":null,"author":null,"text":"# Pricing\n\nA seat costs 29 crowns a month.","truncated":true,"channels":["lexical"],"scores":{"fused":0.175,"evidence":1.0,"similarity":null}}
+{"reference":"doc:work/pricing.md#0","merged":[],"kind":"document","source":"work/pricing.md","title":"Pricing","heading":"Pricing","collection":null,"time":"2026-03-01T09:00:00.000Z","role":null,"author":null,"text":"# Pricing\n\nA seat costs 29 crowns a month.","truncated":true,"channels":["lexical"],"scores":{"fused":1.05,"evidence":1.0,"similarity":null,"confidence":0.5,"reranked":null}}
 ```
 
 ```console
 $ memoryd --json open doc:work/pricing.md#0
-{"kind":"document","source":{"id":"work/pricing.md","kind":"document","title":"Pricing","collection":null,"created":"2026-03-01T09:00:00.000Z","updated":"2026-03-01T09:00:00.000Z","meta":null},"passage":{"reference":"doc:work/pricing.md#0","heading":"Pricing","text":"# Pricing\n\nA seat costs 29 crowns a month. Harbours with more than a hundred seats get a fifth off. Museums and rescue stations use Heron for free; ask Mira before promising that to anybody else.\n\nWe tried a price per ship in the spring and gave it up. Customers could not predict their bill.\n"},"before":null,"after":null}
+{"kind":"document","source":{"id":"work/pricing.md","kind":"document","title":"Pricing","collection":null,"created":"2026-03-01T09:00:00.000Z","updated":"2026-03-01T09:00:00.000Z","metadata":null},"passage":{"reference":"doc:work/pricing.md#0","heading":"Pricing","text":"# Pricing\n\nA seat costs 29 crowns a month. Harbours with more than a hundred seats get a fifth off. Museums and rescue stations use Heron for free; ask Mira before promising that to anybody else.\n\nWe tried a price per ship in the spring and gave it up. Customers could not predict their bill.\n"},"before":null,"after":null}
 ```
 
 ```console
 $ memoryd --json show work/pricing.md
-{"id":"work/pricing.md","title":"Pricing","text":"# Pricing\n\nA seat costs 29 crowns a month. Harbours with more than a hundred seats get a fifth off. Museums and rescue stations use Heron for free; ask Mira before promising that to anybody else.\n\nWe tried a price per ship in the spring and gave it up. Customers could not predict their bill.\n","collection":null,"time":"2026-03-01T09:00:00.000Z","meta":null}
+{"id":"work/pricing.md","title":"Pricing","text":"# Pricing\n\nA seat costs 29 crowns a month. Harbours with more than a hundred seats get a fifth off. Museums and rescue stations use Heron for free; ask Mira before promising that to anybody else.\n\nWe tried a price per ship in the spring and gave it up. Customers could not predict their bill.\n","collection":null,"time":"2026-03-01T09:00:00.000Z","metadata":null}
 ```
 
 ```console
 $ memoryd --json open entity:Mira
-{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999865704933,"valid_from":"2026-12-24T10:24:33.798Z","last_seen":"2026-12-24T10:24:33.798Z","valid_to":null}]}
+{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999937797865,"valid_from":"2026-12-24T14:38:35.284Z","last_seen":"2026-12-24T14:38:35.284Z","valid_to":null}]}
 ```
 
 ```console
@@ -509,7 +582,7 @@ $ memoryd --json entity neighbors Mira --relation met --at 2026-03-02
 
 ```console
 $ memoryd --json entity history Mira met
-{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10119295437947415,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
+{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10105556874266769,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
 ```
 
 ```console
@@ -519,12 +592,12 @@ $ memoryd --json link "Mira"
 
 ```console
 $ memoryd --json sources --limit 1
-{"id":"pricing.md","kind":"document","title":"Pricing","collection":null,"created":"2026-03-01T09:00:00.000Z","updated":"2026-03-01T09:00:00.000Z","meta":null}
+{"id":"pricing.md","kind":"document","title":"Pricing","collection":null,"created":"2026-03-01T09:00:00.000Z","updated":"2026-03-01T09:00:00.000Z","metadata":null}
 ```
 
 ```console
 $ memoryd --json stats
-{"documents":41,"conversations":0,"turns":0,"passages":43,"entities":4,"observations":3,"edges":3,"vectors":0,"vector_model":null,"vector_dimension":null,"languages":["en"],"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"schema_version":1,"file_bytes":200704}
+{"documents":41,"conversations":0,"turns":0,"passages":43,"entities":4,"observations":3,"edges":3,"vectors":0,"vector_model":null,"vector_dimension":null,"vector_min_similarity":null,"languages":["en"],"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"schema_version":2,"file_bytes":204800}
 ```
 
 ```console

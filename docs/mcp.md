@@ -11,6 +11,8 @@ $ memoryd --store /absolute/path/memory.db mcp
 - **Store.** Give an absolute path with `--store`. Clients start the server in a directory of their choice, and some do
   not pass on `MEMORYD_STORE`. The server prints the path it uses to stderr. It creates the store if it does not exist.
 - **`--read-only`** offers only `memory_search`, `memory_open` and `memory_entity`. The store must exist.
+- **Models.** In a [build with the feature `models`](cli.md#search-by-meaning) the server searches a store that has
+  vectors by meaning too and gives new text vectors. `--rerank` lets a model order the best hits of every search.
 - **Several clients** can use one store together, each with a server of its own.
 - **Shutdown.** The server ends when stdin is closed, after completing the calls that are running.
 
@@ -66,14 +68,14 @@ how one relation changed over time and where each fact was found.
 
 ### memory_forget
 
-Delete a document or conversation with every fact found in it, or an entity with every fact about it. This cannot be
-undone. Use it only when the user asked to forget something. Text that merely names a deleted entity stays until its
-source is deleted. Returns how much was deleted.
+Delete a document, a conversation or a single turn with every fact found in it, or an entity with every fact about it.
+This cannot be undone. Use it only when the user asked to forget something. Text that merely names a deleted entity
+stays until its source is deleted. Returns how much was deleted.
 
 | Parameter | Type | Default | Description |
 |:--|:--|:--|:--|
-| `id` | string | required | Id of the source or entity, without "doc:", "turn:" or "entity:" and without "#\<n>". |
-| `kind` | `"source"` or `"entity"` | required | "source" for a document or conversation, "entity" for an entity. |
+| `id` | string | required | Id of the source or entity, without "doc:", "turn:" or "entity:" and without "#\<n>". For a turn its complete reference, turn:\<source>#\<n>. |
+| `kind` | `"source"` or `"turn"` or `"entity"` | required | "source" for a document or conversation, "turn" for a single turn, "entity" for an entity. |
 
 ### memory_observe
 
@@ -105,9 +107,9 @@ conversation, for example before you store a changed version of it.
 
 Search long-term memory: stored documents, earlier conversations and entities of the knowledge graph. Use it when the
 answer may depend on something from before this conversation. Returns the best hits first, each with its reference,
-title, time and text, and no hits when nothing fits; then try other words, because the search matches words and not
-meanings. The text of all hits together stays within the budget. Pass a reference to memory_open to read what surrounds
-a hit.
+title, time and text, and no hits when nothing fits; then try other words, because most stores are searched by words and
+not by meaning. The text of all hits together stays within the budget. Pass a reference to memory_open to read what
+surrounds a hit.
 
 | Parameter | Type | Default | Description |
 |:--|:--|:--|:--|
@@ -115,9 +117,11 @@ a hit.
 | `after` | string |  | Only items from this time on: a date (2026-03-01) or an RFC 3339 time. |
 | `before` | string |  | Only items from before this time: a date or an RFC 3339 time. |
 | `budget` | integer | `4000` | Most characters of text to return, all hits together. |
+| `collection_prefixes` | array of string | `[]` | Only these collections and those below them: "mira" stands for "mira" and "mira/planner". |
 | `collections` | array of string | `[]` | Only these collections. All collections when empty. |
 | `kinds` | array of `"document"` or `"turn"` or `"entity"` | `[]` | Only these kinds of items. All kinds when empty. |
-| `limit` | integer | `10` | Most hits to return. |
+| `limit` | integer |  | Most hits to return. As many as fit into the budget when left out. |
+| `metadata` | object | `{}` | Only sources and turns whose metadata has all of these keys with exactly these values. |
 | `mode` | `"ask"` or `"inject"` | `"ask"` | "ask" is lenient, for a question somebody asked: a hit needs a good part of what the query says. "inject" is strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words when it is long. |
 | `recent` | integer | `0` | Add up to this many of the most recently updated sources, whatever they are about. |
 

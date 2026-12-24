@@ -378,6 +378,26 @@ fn heading<const N: usize>(reference: &Reference, details: [Option<String>; N]) 
     line + "\n"
 }
 
+#[cfg(feature = "models")]
+pub fn models(models: &[crate::models::Listed]) -> String {
+    table(models.iter().map(|model| {
+        let place = if model.downloaded {
+            model.folder.as_str()
+        } else {
+            "not downloaded"
+        };
+        [
+            (STRONG, model.name.to_owned()),
+            (
+                Style::new(),
+                format!("{} MB", model.bytes.div_ceil(1_000_000)),
+            ),
+            (Style::new(), model.origin.to_owned()),
+            (FAINT, place.to_owned()),
+        ]
+    }))
+}
+
 /// Rows with aligned columns, two spaces apart.
 fn table<const N: usize>(rows: impl IntoIterator<Item = [(Style, String); N]>) -> String {
     let rows: Vec<[(Style, String); N]> = rows

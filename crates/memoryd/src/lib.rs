@@ -3,7 +3,8 @@
 //! A [`Store`] keeps documents, conversations and a temporal knowledge graph and searches them together. Text is stored
 //! verbatim and nothing calls a model. A search returns at most as much text as asked for, and nothing at all when no item
 //! contains enough of the query's words. The default threshold is lenient: one matching word can be enough. [`Mode`] and
-//! [`Query::min_evidence`] choose a stricter one.
+//! [`Query::min_evidence`] choose a stricter one. With [vectors](Store::embed_pending) a search also finds what shares no
+//! word with the query, and then returns the nearest passages to every question unless it is strict.
 //!
 //! ```
 //! use memoryd::{Document, Object, Observation, Options, Origin, Query, Store};

@@ -83,8 +83,8 @@ impl Server {
 impl Server {
     /// Search long-term memory: stored documents, earlier conversations and entities of the knowledge graph. Use it
     /// when the answer may depend on something from before this conversation. Returns the best hits first, each with
-    /// its reference, title, time and text, and no hits when nothing fits; then try other words, because the search
-    /// matches words and not meanings. The text of all hits together stays within the budget. Pass a reference to
+    /// its reference, title, time and text, and no hits when nothing fits; then try other words, because most
+    /// stores are searched by words and not by meaning. The text of all hits together stays within the budget. Pass a reference to
     /// memory_open to read what surrounds a hit.
     #[tool(annotations(
         title = "Search memory",

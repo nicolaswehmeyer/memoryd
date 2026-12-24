@@ -5,6 +5,10 @@ the alternatives and the reason. The measurements are from the corpora in `tests
 Mac with 30 cores. The fixtures are small and were written for this library: they catch mistakes, they do not
 prove quality. That is what the public benchmarks are for.
 
+Where an entry has numbers of LongMemEval and LoCoMo, they are from the development halves, on which the choice was
+made. Four numbers in a row are: all evidence sessions among the first five, share of the evidence turns among the first
+ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vectors" means those of `bge-small-en-v1.5`.
+
 ## The library and its storage
 
 ### Opening an item is `open_item`
@@ -13,13 +17,24 @@ prove quality. That is what the public benchmarks are for.
 - **Alternatives:** the name `open` for both, which Rust does not allow on one type; another name for the constructor.
 - **Reason:** a constructor called `open` is what Rust developers expect for a file.
 
-### Vectors are passed as plain data, not through a trait
+### Vectors are plain data, and a model is an argument
 
-- **Decision:** `put_vectors(model, &[PassageVector])`, `pending_vectors(limit)` and `Query::vector`. A
-  `PassageVector` has a reference, the piece of a long turn, and the numbers.
-- **Alternatives:** a trait for an embedding model that the caller implements; pairs of a reference and a slice.
-- **Reason:** a trait would make the library call a model while it writes. A pair cannot say which piece of a long turn
-  a vector belongs to.
+- **Decision:** `put_vectors(model, &[PassageVector])`, `pending_vectors(limit)` and `Query::vector` take and give
+  numbers. On top of them, `embed_pending(&embedder)` runs a model of the caller behind the trait `Embedder`. The
+  library has no model and never calls one by itself. A `PassageVector` has a reference, the piece of a long turn, and
+  the numbers.
+- **Alternatives:** a model in `Options` that is called while writing and searching; a pair of a reference and a slice.
+- **Reason:** a model behind every write would make a write as slow and as unreliable as the model, inside a
+  transaction. `embed_pending` runs it outside of any, and what was done before a failure stays. A pair cannot say which
+  piece of a long turn a vector belongs to.
+
+### The author is part of what is embedded
+
+- **Decision:** `PendingVector::text_to_embed` puts the author in front of a turn, as in `Mira: I moved last week`, and
+  title and headings above a passage of a document.
+- **Alternatives:** the bare text, which is what `pending_vectors` gave out before.
+- **Reason:** questions name people and turns say "I". With vectors alone, LoCoMo rises from 0.657 / 0.411 / 0.269 /
+  0.598 to 0.716 / 0.593 / 0.427 / 0.742. LongMemEval has no names and stays the same.
 
 ### `import` takes options
 
@@ -148,18 +163,23 @@ prove quality. That is what the public benchmarks are for.
   | long notes among short turns, ask | 0.409 / 0.318 / 0.750 | 1.000 / 0.864 / 0.500 | 1.000 / 0.864 / 0.500 |
   | long notes among short turns, inject | 0.000 / 0.000 / 1.000 | 0.545 / 0.545 / 1.000 | 0.773 / 0.773 / 1.000 |
 
-  The second corpus has 8 unanswerable questions, so one of them is 0.125.
+  The second corpus has 8 unanswerable questions, so one of them is 0.125. With everything that has changed in the order
+  since, the four rows are 0.925 / 0.738 / 0.333, 0.475 / 0.475 / 1.000, 1.000 / 0.909 / 0.500 and 0.773 / 0.773 /
+  1.000.
 - **The trade in the ask gate:** at 0.35 the main corpus leaves 97% of the unanswerable questions without a hit and
   finds 83% of the others instead of 93%. An agent that asked can judge a poor hit but not a missing one, so the default
   is lenient. A caller who wants the other end sets `Query::min_evidence`.
 
-### Queries of nothing but common words
+### Common words order, but are no evidence
 
-- **Decision:** the denominator of the evidence is at least the weight of a term in a quarter of the passages. When even
-  a passage with every term could not pass the gate, the terms are not searched at all.
-- **Alternatives:** search them anyway and let the gate drop every hit.
-- **Reason:** a word in 95% of the passages selects nothing, and reading 190,000 matches to find that out takes most of
-  the time of such a query.
+- **Decision:** a term in more than a quarter of the passages is no evidence while a rarer one remains. It still counts
+  for the order while it has at most 2,000 matches (`Tuning::common_matches`), and is dropped beyond that. When a query
+  has nothing but common terms, the denominator of the evidence is at least the weight of a term in a quarter of the
+  passages, and terms with which no passage could pass the gate are not searched at all.
+- **Alternatives:** drop common terms always, as before; never drop them.
+- **Reason:** in a small store they cost nothing and help a little: LoCoMo without vectors 0.778 / 0.638 / 0.501 / 0.690
+  without them and 0.786 / 0.644 / 0.509 / 0.695 with them, LongMemEval the same. In a large store a word in 95% of the
+  passages selects nothing, and reading 190,000 matches to find that out takes most of the time of such a query.
 
 ### The work of a search is bounded
 
@@ -170,6 +190,127 @@ prove quality. That is what the public benchmarks are for.
   difference between one mention and several of a common word.
 - **Measured** with 200,000 passages: a question of five words that are each in 84% of them takes 152 ms instead of 274
   ms.
+
+### A long turn is scored as a whole
+
+- **Decision:** the best passages by words are scored again. One that is a piece of a long turn gets the BM25 score of
+  the whole turn, with the words of all pieces and their length. The pieces keep their order among themselves, and those
+  with words of the query are returned.
+- **Alternatives:** the score of the best piece, as before; whole turns as passages.
+- **Reason:** the best of many pieces is often good by chance, so long turns came first too often. That was the reason
+  why a plain BM25 over whole turns was ahead of memoryd on LongMemEval. Storing whole turns fixes the order and returns
+  too much text.
+- **Measured** on LongMemEval without vectors, with the length prior below: best piece 0.806 / 0.787 / 0.619 / 0.689,
+  whole turns as passages, without the prior, 0.819 / 0.797 / 0.630 / 0.646, scored as a whole and returned in pieces
+  0.806 / 0.818 / 0.674 / 0.726. LoCoMo has no long turns.
+- **Not adopted:** counting the length of a long turn as 1.25 or 1.5 times what it is. It gives 0.814 / 0.842 / 0.704 /
+  0.794 at 1.5, more than anything else without vectors. But only LongMemEval supports it, where the evidence is mostly
+  in short messages of the user among long answers of an assistant. That is a property of the dataset.
+
+### A turn profits from its neighbours
+
+- **Decision:** a turn gets 0.2 (`Tuning::neighbour_weight`) of the score by words of the turn before or after it,
+  whichever is better. Only turns that have a word of the query themselves are looked at.
+- **Alternatives:** none; more or less of it.
+- **Reason:** an answer leaves out what its question said.
+- **Measured** without vectors: LoCoMo 0.769 / 0.616 / 0.480 / 0.682 without and 0.778 / 0.638 / 0.501 / 0.690 with it,
+  LongMemEval 0.806 / 0.818 / 0.674 / 0.726 and 0.827 / 0.818 / 0.674 / 0.729. With 0.35, nDCG@10 falls a little on
+  LongMemEval.
+
+### Lengths are compared with twenty words added
+
+- **Decision:** the `b` of BM25 is the average length of a passage, divided by that length and 20 more words
+  (`Tuning::length_prior`). It is 0.6 in a store of messages of 30 words and 0.9 in one with passages of 150.
+- **Alternatives:** a fixed `b`; 10, 30 or 40 words.
+- **Reason:** LongMemEval, with long turns, prefers a `b` of 1 and LoCoMo, with short ones, one of 0.4, so any fixed
+  value is a compromise. That a message has five words instead of ten says nothing; that a passage has 200 instead of
+  100 does.
+
+### The channels are merged by a weighted sum
+
+- **Decision:** `Fusion::weighted()` with the weight 1 for words and for vectors is the default. BM25 is taken relative
+  to the best passage. A similarity is taken as its distance to the mean of all that were compared, relative to the
+  nearest one.
+- **Alternatives:** reciprocal rank fusion with different `k` and weights, which is still there as `Fusion::rrf()`;
+  other ways to bring the scores to one scale, such as the lowest of the candidates as zero, standard deviations, or
+  BM25 relative to the best possible score; looking up the similarity of what only words found, and the other way round.
+- **Reason:** the order alone does not say by how much the first is better than the second. Relative scores do, and do
+  not depend on the scale of the model.
+- **Measured** with vectors, weighted sum and then RRF with `k = 5` and equal weights: LongMemEval 0.916 / 0.861 / 0.702
+  / 0.781 and 0.907 / 0.871 / 0.691 / 0.789, LoCoMo 0.815 / 0.698 / 0.548 / 0.805 and 0.805 / 0.704 / 0.536 / 0.815. The
+  weighted sum is better at putting evidence first and at finding every session. **RRF is slightly better at how much
+  comes back**, so it is the choice for a caller who reranks or passes everything on. `k = 60` was behind `k = 5` in
+  nDCG@10 on both with equal weights.
+- **On documents** the choice makes little difference. Of the 59 questions of the main corpus that a document answers,
+  58 are found among the first five and 54 in first place with the weighted sum, 58 and 53 with RRF. Of 20 questions
+  about short memories, 18 and 15 are answered in first place. Without vectors both give the same.
+- None of the other ways to scale was better on both benchmarks, and looking up the missing scores changed nothing
+  beyond noise.
+
+### A time in the question is a preference
+
+- **Decision:** days, months and years that the query names, and in English also `yesterday`, `last month` or `two weeks
+  ago`, raise what is from then (`Channel::Dates`, weight 0.3). The preference fades within some weeks after the time,
+  and what is from before gets none. A fixed set of rules reads them, without a model.
+- **Alternatives:** none; a filter, which loses everything told at another time; weights from 0.1 to 0.5.
+- **Reason:** 13% of the questions of LoCoMo and 9% of those of LongMemEval name a time, and people tell things on the
+  day they happen or a little later.
+- **Measured** with vectors on the 101 questions of LoCoMo that name a time: 0.780 / 0.661 / 0.475 / 0.741 without and
+  0.870 / 0.736 / 0.535 / 0.841 with it. The 21 of LongMemEval do not change beyond one question. 0.5 gains more on
+  LoCoMo and loses a session on LongMemEval.
+- **Limit:** times counted from now are only understood in English.
+
+### No second search
+
+- **Decision:** a search looks once.
+- **Alternatives:** a second search with the rarest words of the first hits, or with a vector moved towards them, merged
+  with the first one, as in relevance feedback.
+- **Reason:** it was tried for questions that need several pieces and does not pay. Without vectors the best variant
+  changes LoCoMo from 0.643 to 0.654 and LongMemEval from 0.812 to 0.810 in the evidence among the first ten. With
+  vectors no variant changes either by more than 0.005, or the questions that need several pieces by more than 0.01. It
+  doubles the time.
+
+### Limit and budget
+
+- **Decision:** `Query::budget` and `Query::limit` are optional. Without a limit there are as many hits as fit into the
+  budget, without a budget ten, and no hit is cut then. A limit above 10,000 is an error, and the number of candidates
+  follows the limit. The budget is spent in the order of the ranking.
+- **Alternatives:** a default limit of ten, as before; to add neighbours of hits until the budget is full.
+- **Reason:** ten short turns have 1,400 characters, so a caller who gave 4,000 got a third of it. LoCoMo without
+  vectors has 0.614 of the evidence in a default call with the old search and 0.698 now, with vectors 0.805. A passage
+  that continues an earlier hit was added to it at once, before better finds of other sources; now it waits for its
+  turn. With small budgets that matters most: with vectors, 1,000 characters hold 0.568 of the evidence instead of 0.505
+  on LongMemEval, together with the better order.
+
+### A reranker is a hook and an option
+
+- **Decision:** `Store::search_reranked` takes a model of the caller behind the trait `Reranker`. It gets the first
+  passages that passed the gate, and its scores alone decide their order. The command line tool has one in the feature
+  `models`, `ms-marco-MiniLM-L6-v2` with eight-bit weights, and uses it with `--rerank` on the first 50.
+- **Alternatives:** the reranker in `Options`; a mix of its score with the one of the fusion, which had a lower nDCG@10
+  at every weight and depth tried; larger models.
+- **Reason:** it is the largest gain there is for the order, at a cost that depends on the machine. So the caller
+  decides.
+- **Measured** with vectors, and the time of a search on this machine while other work was running:
+
+  | passages read | LongMemEval | LoCoMo | median time, long and short turns |
+  |---:|---|---|---:|
+  | 0 | 0.916 / 0.861 / 0.702 / 0.781 | 0.804 / 0.688 / 0.540 / 0.792 | 0.7 ms |
+  | 20 | 0.932 / 0.881 / 0.726 / 0.797 | 0.812 / 0.725 / 0.626 / 0.793 | 34 and 12 ms |
+  | 50 | 0.941 / 0.895 / 0.735 / 0.819 | 0.806 / 0.748 / 0.639 / 0.819 | 54 and 22 ms |
+
+  LoCoMo is without the preference for dates here. `bge-reranker-v2-m3`, about 25 times as large, reaches 0.844 / 0.799
+  / 0.690 / 0.836 on LoCoMo, and with 0.920 / 0.855 / 0.682 / 0.733 loses on LongMemEval.
+
+### Confidence is a scale and no gate
+
+- **Decision:** `Scores::confidence` is a logistic function of evidence and similarity, limited to 0.5. Nothing is
+  dropped because of it, and the gate of `Mode::Ask` stays at 0.15.
+- **Alternatives:** no such number; a gate on it; the score of a reranker.
+- **Reason:** its factors were fitted on one benchmark and compared with the other. Up to one half it says about what is
+  true, above that it promises 0.7 where 0.45 are true. It tells unrelated questions apart (AUC 0.92 and 0.96), but not
+  the unanswerable ones (0.75 on LongMemEval, 0.54 on LoCoMo). A reranker does no better there (0.58 and 0.62). A gate
+  that keeps out half of the unanswerable questions would lose a fifth to a half of the others.
 
 ### Document frequencies come from `count(*)`, not from `fts5vocab`
 
@@ -188,17 +329,26 @@ prove quality. That is what the public benchmarks are for.
   200,000 passages a common term with such a filter takes 100 ms, and 303 ms when each candidate is loaded; a dense
   search over 100,000 vectors takes 0.5 ms instead of 160 ms.
 
-### A vector alone is not enough by default
+### Vectors find on their own when somebody asked
 
-- **Decision:** `Tuning::ask_similarity` and `inject_similarity` are `None`. Without a value there or in
-  `Query::min_similarity`, the dense channel changes the order of what words and the graph found and adds nothing.
-- **Alternatives:** a fixed cosine, for example 0.35 for asking and 0.6 for injection; a threshold from the distribution
-  of the similarities in the store, such as the mean and three standard deviations.
-- **Reason:** with common models two unrelated texts have a cosine above 0.35, sometimes above 0.6, so a fixed value
-  lets everything through. A distribution tells which passage stands out, and some passage always does: the nearest
-  neighbour of a question about something the store has never heard of is as far from the mean as that of any other. It
-  would also mean nothing in a store of ten passages. A caller who knows the model can measure what unrelated texts
-  have.
+- **Decision:** in `Mode::Ask` the nearest passages are candidates and pass the gate, however similar they are. In
+  `Mode::Inject` a vector alone is enough only from a threshold: `Query::min_similarity`, then
+  `Tuning::inject_similarity`, then the value the store has for its model (`set_min_similarity`). Without one, vectors
+  only take part in the order there. A value above 1 for `min_similarity` brings that about in `Mode::Ask` as well.
+- **Alternatives:** vectors only change the order of what words found, which was the default before; a fixed cosine; a
+  threshold from the distribution of the similarities in the store, such as the mean and three standard deviations.
+- **Reason:** 22% of the evidence turns of LoCoMo share no content word with their question. With vectors that only
+  reorder, LoCoMo has 0.772 / 0.631 / 0.490 / 0.695 and LongMemEval 0.831 / 0.808 / 0.636 / 0.722; when they find on
+  their own, with the fusion of that time and equal weights, 0.791 / 0.678 / 0.513 / 0.806 and 0.907 / 0.847 / 0.651 /
+  0.750. Who asked can judge a poor hit but not a missing one.
+- **Why no threshold from the distribution:** some passage always stands out. Whether a question is about the store or
+  about another one can be told from the highest similarity with an AUC of 0.99 on LoCoMo and 0.88 on LongMemEval, but
+  from its distance to the mean in standard deviations only with 0.59 and 0.86. A fixed cosine works for one model only:
+  the value that keeps 95% of the unrelated questions out is 0.71 for one of the models tried and 0.87 for another. So
+  it is recorded with the vectors.
+- **Measured** in `Mode::Inject` with the threshold 0.72: some evidence comes back for 0.540 instead of 0.367 of the
+  questions of LongMemEval and for 0.347 instead of 0.228 of those of LoCoMo. Unrelated questions stay silent in 0.962
+  instead of 0.983 of the cases on LongMemEval, and in all on LoCoMo.
 
 ### A name does not bring everything known about it
 
@@ -226,12 +376,15 @@ prove quality. That is what the public benchmarks are for.
 - **Reason:** "what did Tess say about retries" should prefer her turns, but her name alone must not return all of them.
   The role is `user` or `assistant` nearly everywhere and says nothing.
 
-### Small stores are scored as if they had 100 passages
+### Small stores count as part of a larger one
 
-- **Decision:** `Tuning::min_collection` is 100. It applies to the inverse document frequency and to the rule that drops
-  terms in more than a quarter of the passages.
-- **Alternatives:** the real number of passages in stores of every size.
-- **Reason:** in a store with four passages, a word that occurs in two of them is not a common word.
+- **Decision:** for the order, and for the rule that a term in more than a quarter of the passages is common, a store
+  counts as if it had at least 100 passages. For the evidence it is 1,000 (`Tuning::min_collection`).
+- **Alternatives:** the real number of passages; 100 for everything, as before; 1,000 for everything.
+- **Reason:** in a store with four passages, a word that occurs in two of them is not a common word. And in a store with
+  150 memories about one person, their name is in all of them. "What hobbies does Lina have?" then found nothing,
+  because the name weighed nothing against a word nobody had written. 1,000 for the order as well loses two of the 80
+  questions of the main corpus, because words like "take" and "go" get too much weight next to the ones that matter.
 
 ### Edges have no separate "first seen"
 
@@ -244,6 +397,47 @@ prove quality. That is what the public benchmarks are for.
 
 Smaller choices.
 
+### Models of the command line tool
+
+- **Off by default.** The feature `models` brings about 85 more crates and doubles the program from 11 to 21 MB. The
+  default build stays without network code, and a test compares what is compiled in.
+- **One command downloads.** `models download` is asked for by name, from pinned revisions with checksums. A search or
+  an import never starts a download, and a missing model is an error or a warning that names the command.
+- **The runtime is `rten`,** which is written in Rust, reads the published ONNX files and builds wherever the rest does.
+  Passages per second and thread for `bge-small-en-v1.5`, measured on a busy machine and only good for comparing: `rten`
+  8 and with eight-bit weights 9 to 16, ONNX Runtime 11, `candle` 4 and with Apple's Accelerate 22. `candle` on the GPU
+  of a Mac reaches 241 in all, `rten` with eight-bit weights on 16 threads about 500. ONNX Runtime is a C++ library that
+  its Rust wrapper downloads while it is built, has no prebuilt version for musl, and the wrapper changes its interface
+  between release candidates. `rten` is at 0.24, the last version that builds with Rust 1.89.
+- **Eight-bit weights** are a quarter of the size and find the same: LoCoMo 0.804 / 0.688 / 0.540 / 0.792 instead of
+  0.801 / 0.687 / 0.541 / 0.801, LongMemEval 0.916 / 0.861 / 0.702 / 0.781 instead of 0.911 / 0.855 / 0.694 / 0.786. The
+  files use only half of the range, which older x86 processors need for exact sums.
+- **The English model** is `bge-small-en-v1.5`. Share of the evidence among the first ten, merged with words, on
+  LongMemEval and LoCoMo, with the size of the unquantised weights:
+
+  | model | LongMemEval | LoCoMo | MB | licence |
+  |---|---:|---:|---:|---|
+  | bge-small-en-v1.5 | 0.857 | 0.694 | 133 | MIT |
+  | bekko-embedding-v1-a25m, multilingual | 0.841 | 0.717 | 493 | MIT |
+  | nomic-embed-text-v1.5 | 0.833 | 0.727 | 547 | Apache-2.0 |
+  | snowflake-arctic-embed-s | 0.808 | 0.727 | 133 | Apache-2.0 |
+  | multilingual-e5-small, multilingual | 0.845 | 0.689 | 471 | MIT |
+  | bekko-embedding-v1-a8m, multilingual | 0.830 | 0.701 | 212 | MIT |
+  | snowflake-arctic-embed-xs | 0.805 | 0.686 | 90 | Apache-2.0 |
+  | gte-small | 0.783 | 0.704 | 67 | MIT |
+  | all-MiniLM-L6-v2 | 0.800 | 0.669 | 91 | Apache-2.0 |
+  | granite-embedding-30m-english | 0.775 | 0.656 | 61 | Apache-2.0 |
+
+  The first five are too close to call. `bge-small-en-v1.5` is small, widely used, and a plain BERT that one small
+  runtime can run together with the other two.
+- **The multilingual model** is `multilingual-e5-small`, for the same reason. On the German and Spanish notes in
+  `tests/fixtures/languages`, 16 questions share no word with their answer. The search by words finds none of these
+  answers among the first three, with the English model it is 7, with the multilingual one all 16. The 12 questions that
+  repeat words are answered in first place by all three. These are 24 notes, written for this test.
+- **No client for an embeddings service.** It would be a second way to do what `put_vectors` allows in a few lines, with
+  keys, retries and rate limits, and it would send the content of a memory to a server. Who wants that writes it with
+  the library or a binding, where it is visible.
+
 ### References
 
 - **Numbers are never reused.** `#<n>` is a number given once, not a position. Replacing a document keeps the numbers of
@@ -253,6 +447,25 @@ Smaller choices.
 - **Entities are different.** Their ids come from the caller. A merged id leads to the entity that was kept, and a
   deleted one can be given again. Making them unique would take the choice of the id away from the caller.
 - **Ids are unique across documents and conversations**, because `delete_source` and `source` take only an id.
+- **A single turn can be deleted**, and its number is not given again. A conversation without turns stays, because it
+  can go on. A passage cannot be deleted, because a document is what was stored as a whole.
+- **An observation has no id** and is deleted by its content, which already makes it unique. It needs its time, so that
+  no call can delete more than one.
+- **What was deleted is not recorded.** A list of deleted ids with their times would allow an audit, but ids are chosen
+  by the caller and often say what a text was about, as in `notes/therapy`. After a deletion nothing should. The numbers
+  of deleted sources are remembered only as the highest one. A layer that needs a history of changes keeps one of its
+  own, outside of the store or as a document in it.
+
+### Collections and metadata
+
+- **Prefixes stop at a `/`.** `mira` stands for `mira` and `mira/planner` and not for `mirabel`. With plain prefixes the
+  scope of one user would contain those of others whose name begins alike. It is a range in the index over the label.
+- **Metadata is compared in a scan** of the sources that pass the other filters, by equality of top-level keys. An index
+  would need one row for every key of every source, for keys nobody may ever ask for. With a collection the scan is as
+  short as the collection.
+- **A turn has metadata of its own.** A filter looks there first and then at the conversation, key by key.
+- **The field is called `metadata`** and not `meta`, as everywhere else. Exports have format version 2 with that name;
+  version 1 is still read.
 
 ### Documents
 
@@ -367,19 +580,18 @@ Smaller choices.
 The procedure, every value tried and the results are in `benchmarks.md`. These are the choices it does not make by
 itself.
 
-### The cap per source stays below the limit
+### A cap per source
 
-- **Decision:** `Query::DEFAULT_PER_SOURCE` is 8, with a limit of 10.
-- **Alternatives:** 2, which keeps more sources apart; 10, which found a little more evidence in one of the tuning runs.
+- **Decision:** `Query::DEFAULT_PER_SOURCE` is 8 passages.
+- **Alternatives:** 2, which keeps more sources apart; 6, 10 and 12; no cap.
 - **Reason:** the evidence for a question is often in several turns of one conversation, and a cap of 2 loses a tenth of
-  it. With a cap as high as the limit one long document could fill the whole result. The benchmarks have no documents
-  and would not show that.
+  it. Without a cap one long document could fill the whole result. Between 6 and 12 the benchmarks show no consistent
+  difference. They have no documents and would not show what a long one does.
 
 ### Values the fixtures cannot confirm
 
-- `per_source` and the `k` of the fusion come from two conversational benchmarks only. On the fixtures, which have
-  documents, the untuned values (2 and 60) and the tuned ones (8 and 5) give the same numbers. They are the first to
-  check again when a benchmark with many documents is added.
+- `per_source` comes from two conversational benchmarks only. On the fixtures, which have documents, 2 and 8 gave the
+  same numbers. It is the first to check again when a benchmark with many documents is added.
 
 ### Injection has a stricter rule than asking
 
@@ -401,5 +613,6 @@ itself.
 
 - **Decision:** the grid of the tuning ends at 0.4. The default is 0.25.
 - **Alternatives:** 1, which keeps all terms.
-- **Reason:** the constant does two things: it drops common terms, and it is the floor of the evidence. Keeping all
-  terms improved the order a little, but a word in most passages would then count as full evidence.
+- **Reason:** the constant says which terms are no evidence, and it is the floor of the evidence. With 1 a word in most
+  passages would count as full evidence. Common terms can still help with the order, see
+  [above](#common-words-order-but-are-no-evidence).

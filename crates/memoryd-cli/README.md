@@ -22,6 +22,10 @@ turn:standup-12#0  user  2026-03-02 09:00
 deletes a source with the facts found in it. The store is `./memory.db` unless `--store` or `MEMORYD_STORE` names
 another file.
 
+By default it searches by words and has no network code. With `--features models` it can download small models once, by an
+explicit command, and then also search by meaning on your machine, see
+[Search by meaning](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/cli.md#search-by-meaning).
+
 As an MCP server for Claude Code:
 
 ```sh

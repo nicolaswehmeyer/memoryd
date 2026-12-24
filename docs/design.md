@@ -13,8 +13,9 @@ together:
 - **A temporal knowledge graph**: entities and relations, each backed by observations that name their source and
   time, with validity intervals and decay.
 
-It is a library with a small API, a command line tool and an MCP server. Nothing runs in the cloud, nothing calls a
-model when you write, and there is no separate vector database.
+It is a library with a small API, a command line tool and an MCP server. Nothing runs in the cloud, no model is needed,
+and there is no separate vector database. Who wants search by meaning brings vectors, or builds the command line tool
+with small models that run on the same machine.
 
 ## What it is not
 
@@ -35,9 +36,10 @@ Consequences we accept:
 
 - The graph is filled by the caller (an agent that states a fact, an importer that knows the structure of its
   source) or by an optional pass the caller runs. memoryd does not invent entities from prose.
-- Dense retrieval is optional. The caller supplies vectors as plain numbers; without them everything works.
-- Where a channel does not beat plain FTS5 over raw text on the public benchmarks, the README says so. The graph and the
-  dense channel add little there, see `benchmarks.md`.
+- Dense retrieval is optional. The caller supplies vectors as plain numbers, or a model behind a small trait; without
+  them everything works, but a question that shares no word with the stored text finds nothing.
+- Where a channel does not beat plain FTS5 over raw text on the public benchmarks, the README says so. The graph adds
+  little there, see `benchmarks.md`.
 
 ## Principles
 
@@ -52,21 +54,24 @@ Consequences we accept:
    nothing good enough returns nothing.
 5. **Stored text is untrusted.** memoryd returns it as data with its origin. It never executes, follows or
    interprets it.
-6. **No network.** The library, the command line tool and the bindings have no network code. The MCP server speaks over
-   stdin and stdout, and the runtime of its SDK is built without socket support. `cargo deny` refuses the crates that
-   would bring it back.
+6. **No network.** The library, the command line tool as it is built by default, and the bindings have no network code.
+   The MCP server speaks over stdin and stdout, and the runtime of its SDK is built without socket support. A test looks
+   at what is compiled in, and `cargo deny` refuses the crates that would bring an asynchronous network stack back. The
+   feature `models` of the command line tool is the exception: it can download a model, once, and only in the command
+   that says so.
 
 ## Data model
 
 A **store** is a file. A store has **sources**; a source has a `kind` (`document` or `conversation`), a stable
 caller-chosen `id`, optional `title`, `collection` (a free label for filtering, for example a project), `created`
-and `updated` times, and free `meta` (JSON).
+and `updated` times, and free `metadata` (JSON).
 
 - A document source is split into **passages** at headings and blocks, to a target size. Which blocks end up together
   is decided by their content and not by their distance from the start, so an edit changes the passages around it and
   leaves the references, vectors and facts of the others alone.
 - A conversation source holds **turns**: `role` (`user`, `assistant`, `tool`, `system` or a caller string),
-  `author` (free string, optional), `time`, `text`. Turns are split into passages the same way when long.
+  `author` (free string, optional), `time`, `text`, and free `metadata`. Turns are split into passages the same way when
+  long. A single turn can be deleted; a document is stored and deleted as a whole.
 - **Entities** have a `kind` (free string), a display `name`, `aliases`, and `attrs` (JSON).
 - **Observations** are the only way facts enter the graph: `(subject, relation, object, at, weight, source?)`.
   The object is an entity or a literal value.
@@ -80,9 +85,9 @@ References are stable strings: `doc:<source>#<n>`, `turn:<source>#<n>`, `entity:
 turn that is gone returns `NotFound`, never a different item. An entity has the id its caller chose: after a merge the
 id leads to the entity that was kept, and after a deletion it can be given again.
 
-Isolation between tenants or privacy levels is by file: open a different store. Within a store `collection`
-filters. This keeps term statistics from leaking between scopes and makes deletion of a scope the deletion of a
-file.
+Isolation between tenants or privacy levels is by file: open a different store. This keeps term statistics from leaking
+between scopes and makes deletion of a scope the deletion of a file. Within a store `collection` filters, by name or by
+prefix, where `/` separates the levels.
 
 ## Storage
 
@@ -100,11 +105,11 @@ file.
   `exact` holds them unsplit (paths, symbols, version numbers, error codes), so `parse_config` or `E0502` match as
   typed.
 - Text is stored once. The FTS table is an external-content index over a view of the passages.
-- Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model
-  name and dimension recorded per store. Search is an exact scan with SIMD-friendly loops, parallel over chunks.
-  Embedded vector indexes for SQLite are pre-1.0 (December 2026), and an exact scan of a million vectors with 384
-  dimensions has a median of 12 ms on the machine of `benchmarks.md`. The scan sits behind an internal trait so an index
-  can replace it.
+- Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model name,
+  dimension and the similarity that means something for this model recorded per store. Search is an exact scan with
+  SIMD-friendly loops, parallel over chunks. Embedded vector indexes for SQLite are pre-1.0 (December 2026), and an
+  exact scan of a million vectors with 384 dimensions has a median of 12 ms on the machine of `benchmarks.md`. The scan
+  sits behind an internal trait so an index can replace it.
 - A `meta` table records the schema version, the languages, the passage sizes and which text analysis wrote the index. A
   build with another analysis, for example with newer Unicode tables, builds the index again before it writes.
   Migrations are forward-only SQL steps run inside a transaction; opening a file from a newer version fails with a clear
@@ -118,29 +123,52 @@ file.
   unstemmed.
 - Stop words per language from a small built-in list; a query that consists only of stop words is searched by their
   stems.
-- Query terms that occur in more than a quarter of all passages are dropped while a rarer term remains.
+- Query terms that occur in more than a quarter of all passages are no evidence while a rarer term remains. They still
+  help with the order when they have at most 2,000 matches; beyond that they are dropped.
 
 ## Retrieval
 
-`search` runs up to four channels and fuses them:
+`search` runs up to three channels, fuses them, and applies two weak preferences:
 
 1. **Lexical**: BM25 over the FTS index with column weights. The author of a turn is searched too, but the name alone is
-   no evidence for the turn.
-2. **Dense** (if the store has vectors and the caller passes a query vector): cosine similarity.
+   no evidence for the turn. The best passages of conversations are scored again in what surrounds them:
+   - A long turn is one text in several pieces. It gets the score of the whole turn, with the words of all pieces and
+     their length, and the pieces with the words are returned.
+   - A turn gets a fifth of the score of the better one of its two neighbours, because an answer often leaves out the
+     words of its question.
+2. **Dense** (if the store has vectors and the caller passes a query vector): cosine similarity. The nearest passages
+   are candidates of their own, whether or not they share a word with the query.
 3. **Graph**: entities named in the query are linked through aliases without a model. Their current facts count when the
    query names more of them than the entity: the entity at the other end, or a word of the relation or the object. The
    passages these facts were found in are candidates, and the entities are hits with these facts as text. When the
    query is nothing but names, every fact about them counts.
 4. **Recency**: the most recently updated sources, as a weak prior and, on request, as separate rows.
+5. **Dates**: when the query names a time, as in `on 8 June 2026`, `in March` or `two weeks ago`, passages from these
+   days are preferred, and those of the following weeks a little, because things are told later than they happen. Names
+   of months are known in the languages of the store, times counted from now only in English. Nothing is left out for
+   its date; that is what the filter is for.
 
-Fusion is reciprocal rank fusion by default (`k = 5`); a weighted sum is available for callers who tune. An entity comes
-before the passages when the query asks for nothing else, and after them otherwise. After fusion:
+The length of a passage counts less in a store of short messages than in one of long texts: 20 words are added to every
+length before lengths are compared.
+
+Fusion is a weighted sum of relative scores: BM25 relative to the best passage, and how far a similarity is above the
+average of everything searched, relative to the nearest passage. So the scale of the embedding model does not matter.
+Words and vectors have the same weight. Reciprocal rank fusion is available as `Fusion::rrf()`; `decisions.md` says when
+it is the better choice. An entity comes before the passages when the query asks for nothing else, and after them
+otherwise. After fusion:
 
 - **Gates**, described below. What passes none of them is dropped.
-- **Diversity**: at most `per_source` hits per source (default 8), adjacent passages merged.
-- **Budget**: hits are packed into `budget` Unicode scalar values. A merged hit that does not fit loses its weakest
-  passages first; the best passage stays and is cut at a sentence end when it does not fit alone.
+- **Reranking**, if the caller supplies a model for it: the first passages in the order of its scores, the rest behind
+  them.
+- **Diversity**: at most `per_source` passages per source (default 8), adjacent passages merged.
+- **Budget**: hits are packed into `budget` Unicode scalar values (default 4000), as many as fit unless the caller sets
+  a `limit`. The budget is spent in the order of the ranking: a passage that continues an earlier hit joins it in its
+  own turn. The last hit is cut at a sentence end when it does not fit. Without a budget nothing is cut.
 - Each hit carries its reference, source, title, time, author or role, the channels that found it and its scores.
+
+What to embed is part of the design: `pending_vectors` hands out the text with the author of a turn in front, or the
+title and the headings of a document (`text_to_embed`). A question names people and a turn says "I", so a vector of the
+bare text misses it.
 
 ### What is good enough
 
@@ -149,7 +177,7 @@ length of a passage compared with the others in the store, and the weight of a w
 falls with the size of the store. So the gate has a measure of its own, **evidence**:
 
 ```text
-idf(t)      = ln(1 + (N - df(t) + 0.5) / (df(t) + 0.5)),  N = max(passages, 100)
+idf(t)      = ln(1 + (N - df(t) + 0.5) / (df(t) + 0.5)),  N = max(passages, 1000)
 evidence(p) = sum of idf(t) over the query terms p contains
               / max(sum of idf(t) over the 6 heaviest query terms, idf of a term in a quarter of all passages)
 ```
@@ -158,6 +186,8 @@ evidence(p) = sum of idf(t) over the query terms p contains
   starts with the stem counts half, and terms that name the author of the turn do not count.
 - It is a share of what the query asks for, from 0 to 1. A query of one term gives 1 for every passage with it, in a
   store of a hundred passages and in one of a million, unless the term is in more than a quarter of them.
+- A small store is treated as part of a larger one. In a new store about one person their name is in every memory; it is
+  still something to go by when a question has nothing else that is known.
 - A term that occurs nowhere counts below the line like one that occurs once. A question mostly about things the store
   has never heard of is not answered by the one word it knows.
 - Only the heaviest terms count below the line, so a pasted page does not have to be matched in full.
@@ -168,19 +198,57 @@ evidence(p) = sum of idf(t) over the query terms p contains
 nobody asked for costs more when it is wrong than when it is missing. It can also ask for a number of different terms
 (`Tuning::inject_min_terms`), which is 1 by default.
 
-The other channels have gates of their own. A vector alone is enough only from a similarity the caller has set, for the
-query or the store: how similar unrelated texts are differs so much between embedding models that no default would hold.
-Without it a vector changes the order of what the other channels find. A passage from the graph channel has passed its
-gate with the fact that supports it; for injection it also needs the evidence `Mode::Ask` wants.
+The other channels have gates of their own. In `Mode::Ask` the nearest vectors are always good enough: who asked can
+judge a poor hit but not a missing one, and the best come first anyway. In `Mode::Inject` a vector alone is enough only
+from a similarity that somebody has set: in the query, in the options, or once for the store with `set_min_similarity`.
+How similar unrelated texts are differs so much between embedding models that no default would hold. Without it a vector
+takes part in the order and brings nothing up. A passage from the graph channel has passed its gate with the fact that
+supports it; for injection it also needs the evidence `Mode::Ask` wants.
+
+**Finding the threshold of a model.** The scale belongs to the model, so this is done once for each:
+
+1. Take a store with real content and its vectors, and at least a hundred questions about something else, for example
+   questions meant for another store.
+2. Search each of them with `limit(1)` and only the channel `dense`, and note `scores.similarity` of the hit.
+3. Take the value that 95% of them stay below, and record it with `set_min_similarity`.
+4. Search the same questions with `Mode::Inject`. At least 95% should return nothing, for every kind of content the
+   store is meant for. If not, raise the value.
+
+The models of the command line tool come with theirs: 0.72 for `english`, 0.875 for `multilingual`. Of the values tried,
+each is the lowest that keeps 95% of the unrelated questions silent on both benchmarks. The unanswerable questions of
+the fixtures stay below them too.
+
+### How sure a hit is
+
+Each passage has a `confidence` between 0.005 and 0.5, a function of its evidence and, where the store has a threshold,
+of its similarity. It was fitted on the development halves of the two benchmarks, and each fit also describes the other
+benchmark: of the hits with a confidence between 0.1 and 0.2, 14 to 19% held what was asked for, of those between 0.2
+and 0.4, 26 to 45%. Above one half it promised more than it kept, so it ends there.
+
+The highest confidence of a result says how well the store knows the subject. The table has the share of questions whose
+result stays below a value, with vectors, on the development halves:
+
+| highest confidence below | LongMemEval: answerable / unanswerable / unrelated | LoCoMo: answerable / adversarial / unrelated |
+|---:|---|---|
+| 0.05 | 0.06 / 0.20 / 0.62 | 0.14 / 0.15 / 0.94 |
+| 0.10 | 0.18 / 0.47 / 0.86 | 0.31 / 0.35 / 0.99 |
+| 0.20 | 0.38 / 0.80 / 0.95 | 0.53 / 0.63 / 1.00 |
+
+It tells questions about something else apart. It hardly helps with questions that are nearly about something in the
+store, such as the adversarial ones of LoCoMo, which attribute what was said to the wrong person: these find the right
+passage, and only a reader can notice. So nothing is dropped for a low confidence. The caller decides what to do then.
 
 `open_item(reference)` returns the item with its neighbours (the turn before and after, the surrounding passages).
 
-Filters: `kinds`, `collections`, `after`, `before`, `exclude_sources`.
+Filters: `kinds`, `collections`, `collection_prefixes`, `metadata`, `after`, `before`, `exclude_sources`. They are
+worked out before the search. Collections and their prefixes are looked up in an index. Metadata is compared one by one
+for the sources the other filters let through: equality of top-level keys, where a turn is judged by its own metadata
+first and then by that of its conversation.
 
 **What is tuned and what is not.** The defaults were chosen on the development halves of the benchmarks below;
-`docs/benchmarks.md` has every value that was tried. The weights of titles and headings are starting values that no
-measurement supports or contradicts, because neither benchmark has any. `Tuning` stays experimental and is not covered
-by the promise of semantic versioning.
+`docs/benchmarks.md` and `decisions.md` have the values that were tried. The weights of titles and headings are starting
+values that no measurement supports or contradicts, because neither benchmark has any. `Tuning` stays experimental and
+is not covered by the promise of semantic versioning.
 
 ## Graph queries
 
@@ -198,18 +266,24 @@ One Rust crate, `memoryd`, is the API. The bindings and the CLI call it and add 
 ```rust
 let store = Store::open("memory.db", Options::default())?;
 
-store.put_document(&Document::new(id, text).title(title).collection(label).time(time).meta(meta))?;   // -> Stored
+store.put_document(&Document::new(id, text).title(title).collection(label).time(time).metadata(json))?;  // -> Stored
 store.put_documents(&documents)?;                                        // all or none, in one transaction
 store.put_turns(id, &[Turn::new(role, text).author(author).time(time)])?;                             // -> Stored
 store.observe(&[Observation::new(subject, relation, object).at(time).weight(1.0).source(origin)])?;
 store.declare_relation(&RelationSpec::event("met", half_life_days))?;    // or RelationSpec::state(name)
 store.put_vectors(model, &[PassageVector::new(reference, vector)])?;
+store.embed_pending(&embedder)?;                                         // or let a model of yours do it
+store.set_min_similarity(Some(0.72))?;                                   // what similar means for this model
 
-let hits = store.search(Query::new("what did we decide about retries").budget(1200).mode(Mode::Ask))?;
+let hits = store.search("what did we decide about retries")?;            // or a Query
+let hits = store.search(Query::new(question).vector(vector).budget(1200).mode(Mode::Ask))?;
+let hits = store.search_reranked(question, &reranker, 50)?;
 let item = store.open_item(&hits[0].reference)?;
 let whole = store.document(id)?;           // or store.turns(id)
 
 store.delete_source(id)?;                  // and everything derived from it
+store.delete_turn(&reference)?;            // likewise for a single turn
+store.delete_observation(&observation)?;   // one of those `history` returns
 store.purge()?;                            // when a reader kept the deletion from emptying the log
 store.backup(path)?;                       // a complete copy while the store is in use
 store.export(writer)?;                     // JSON Lines, complete and re-importable
@@ -220,7 +294,8 @@ store.close()?;                            // like dropping it, but reports erro
 
 Rules for the API:
 
-- Every type is plain data with `serde` support, except `Options` and `Redaction`, which can hold the caller's code.
+- Every type is plain data with `serde` support, except `Options` and `Redaction`, which can hold the caller's code. The
+  traits `Embedder` and `Reranker` are the caller's code too, and only ever arguments of a call.
 - Inputs that belong to the call are borrowed. Input types have a constructor and a method for every field, so no struct
   literal is needed and a new field is a minor change. Output types and enums are `#[non_exhaustive]`.
 - In JSON, types that say what to do (`Query`, `Filter`, `NeighborQuery`, `Tuning`) reject unknown fields, so a misspelt
@@ -246,9 +321,13 @@ Rules for the API:
 - **Moving and deleting:** `export`, `import`, `backup`, `delete <source>`, `purge`.
 
 `--json` works on every command that prints a result. The store path comes from `--store`, `MEMORYD_STORE`, or
-`./memory.db`. Commands that write new data create the store; the others fail if it does not exist. Vectors and the
-options of a store, such as its languages, are available in the library and the bindings only. `cli.md` describes every
-command.
+`./memory.db`. Commands that write new data create the store; the others fail if it does not exist. The options of a
+store, such as its languages, are available in the library and the bindings only. `cli.md` describes every command.
+
+A build with the feature `models` adds `models download`, `embed` and `search --rerank`. It has two embedding models,
+for English and for about a hundred languages, and a reranker, all with eight-bit weights and run on the CPU by a
+runtime written in Rust. The first `embed` is the decision for a store: from then on its vectors are kept up to date and
+used.
 
 `memoryd mcp` is a Model Context Protocol server over stdio with the tools `memory_search`, `memory_open`,
 `memory_entity`, `memory_add`, `memory_observe` and `memory_forget`. Results with stored text state that it is data and
@@ -284,12 +363,13 @@ and the README says so next to its numbers. There is no harness for question ans
 - A redaction hook runs before storage; the default redacts common secret formats (private key blocks, key prefixes,
   JWTs, bearer tokens, basic authorization, credentials in URLs, values after names like `api_key`). The documentation
   of `Redaction::Default` lists them. Callers can replace or disable it; a hook that fails rejects the write.
-- `delete_source` removes rows, index entries and vectors, with `secure_delete` and a WAL checkpoint. A reader can keep
-  the log in use; the deletion then says so instead of waiting, and `purge` finishes the job.
+- `delete_source` and `delete_turn` remove rows, index entries and vectors, with `secure_delete` and a WAL checkpoint. A
+  reader can keep the log in use; the deletion then says so instead of waiting, and `purge` finishes the job.
 - A store file from somewhere else is data as well: its schema is not trusted to call functions with side effects, and
   impossible values in it are errors. Its text can still say anything.
-- No telemetry and no network code, as said under the principles. Only the benchmark harness, which is not published as
-  a package, downloads anything.
+- No telemetry, and no network code except what the principles say about the feature `models`. A downloaded model is
+  compared with a checksum in the source before it is used. Besides that, only the benchmark harness, which is not
+  published as a package, downloads anything.
 
 ## Repository layout
 
