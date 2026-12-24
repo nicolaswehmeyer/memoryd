@@ -80,8 +80,10 @@ impl Options {
 /// **Experimental.** Fields, their meaning and their defaults may change in any release; the promise of semantic
 /// versioning does not cover them. Start from [`Tuning::default`] and assign single fields.
 ///
-/// The defaults are interim values from a small synthetic corpus and are meant to be tuned on public benchmarks. Apart
-/// from the passage sizes nothing here is stored in the file.
+/// The defaults were tuned on the development halves of LongMemEval and LoCoMo and on the fixtures of this repository;
+/// `docs/benchmarks.md` has every value that was tried. The weights of titles and headings, `max_matches`,
+/// `min_collection`, `candidates`, `candidates_per_source` and `graph_edges` were not part of that. Apart from the passage
+/// sizes nothing here is stored in the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
@@ -122,8 +124,9 @@ pub struct Tuning {
     pub ask_gate: f64,
     /// The same threshold for [`Mode::Inject`](crate::Mode::Inject).
     pub inject_gate: f64,
-    /// How many different terms of the query a passage must contain in [`Mode::Inject`](crate::Mode::Inject). A single
-    /// word in common is no reason to add text nobody asked for.
+    /// How many different terms of the query a passage must contain in [`Mode::Inject`](crate::Mode::Inject). The default
+    /// is 1, because the gate already keeps out unrelated questions and 2 loses answers to short ones. Raise it where
+    /// messages of a single word reach the search and should not bring anything up.
     pub inject_min_terms: usize,
     /// Cosine similarity from which a vector alone is enough in [`Mode::Ask`](crate::Mode::Ask). `None`: never, a
     /// similar vector then only changes the order of what words or the graph found. Unrelated texts have a similarity
@@ -146,18 +149,18 @@ impl Default for Tuning {
         Self {
             passages: PassageSizes::default(),
             columns: ColumnWeights::default(),
-            saturation: 1.2,
+            saturation: 0.9,
             length_penalty: 0.75,
             common_term_share: 0.25,
             max_query_terms: 12,
             max_matches: 200_000,
-            min_prefix_chars: Some(4),
+            min_prefix_chars: Some(6),
             prefix_weight: 0.5,
             min_collection: 100,
-            evidence_terms: 3,
-            ask_gate: 0.25,
-            inject_gate: 0.6,
-            inject_min_terms: 2,
+            evidence_terms: 6,
+            ask_gate: 0.15,
+            inject_gate: 0.75,
+            inject_min_terms: 1,
             ask_similarity: None,
             inject_similarity: None,
             candidates: 100,

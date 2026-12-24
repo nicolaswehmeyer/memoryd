@@ -170,12 +170,13 @@ fn evidence_does_not_depend_on_the_size_of_the_store_or_the_passage() {
 #[test]
 fn unknown_words_lower_the_evidence() {
     let fixture = small_store();
+    let mut tuning = Tuning::default();
+    tuning.evidence_terms = 3;
+    let options = Options::default().tuning(tuning);
+    let store = memoryd::Store::open(fixture.path(), options).unwrap();
     let evidence = |text: &str| {
         let query = Query::new(text).min_evidence(0.0);
-        fixture.store.search(&query).unwrap()[0]
-            .scores
-            .evidence
-            .unwrap()
+        store.search(&query).unwrap()[0].scores.evidence.unwrap()
     };
     assert_eq!(evidence("trellis"), 1.0);
     let half = evidence("trellis submarine");
@@ -647,7 +648,9 @@ fn a_cut_keeps_the_best_passage() {
 
 #[test]
 fn the_stem_itself_beats_a_longer_word() {
-    let fixture = store();
+    let mut tuning = Tuning::default();
+    tuning.min_prefix_chars = Some(4);
+    let fixture = common::store_with(Options::default().tuning(tuning));
     let notes = [
         ("longer", "The retrieval is slow."),
         ("same", "The retry is slow."),
@@ -679,8 +682,9 @@ fn the_author_of_a_turn_is_searched_but_is_no_evidence() {
         say("Olin", "Tess is late."),
     ];
     fixture.store.put_turns("chat", &turns).unwrap();
+    let query = Query::new("What did Tess say about retries?").per_source(2);
     assert_eq!(
-        fixture.references("What did Tess say about retries?"),
+        references(&fixture.store.search(&query).unwrap()),
         ["turn:chat#0", "turn:chat#1"]
     );
     assert_eq!(fixture.references("Marlow"), Vec::<String>::new());

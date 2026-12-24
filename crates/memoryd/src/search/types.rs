@@ -75,13 +75,13 @@ impl Channels {
 pub struct ChannelWeights {
     /// Weight of [`Channel::Lexical`].
     pub lexical: f64,
-    /// Weight of [`Channel::Dense`].
+    /// Weight of [`Channel::Dense`]. The default lets vectors decide between passages whose words match about equally
+    /// well. On conversations of short turns more weight made the order worse with the small models that were tried.
     pub dense: f64,
     /// Weight of [`Channel::Graph`]. The default lifts passages that also match in words and puts the others behind
     /// them.
     pub graph: f64,
-    /// Weight of [`Channel::Recency`]. The default decides between equals and moves a hit near the top by a
-    /// rank or two.
+    /// Weight of [`Channel::Recency`]. The default decides between equals and between hits further down.
     pub recency: f64,
 }
 
@@ -89,7 +89,7 @@ impl ChannelWeights {
     /// The value of [`ChannelWeights::default`].
     pub const DEFAULT: Self = Self {
         lexical: 1.0,
-        dense: 1.0,
+        dense: 0.25,
         graph: 0.5,
         recency: 0.05,
     };
@@ -143,8 +143,9 @@ impl Default for Fusion {
 }
 
 impl Fusion {
-    /// The `k` of reciprocal rank fusion where none is given: the value of the paper that introduced it.
-    pub const DEFAULT_K: f64 = 60.0;
+    /// The `k` of reciprocal rank fusion where none is given. The paper that introduced it has 60, which suits rankings of
+    /// equal quality. Here the first ranks of the lexical channel are worth more than an agreement further down.
+    pub const DEFAULT_K: f64 = 5.0;
 
     /// Reciprocal rank fusion with the default `k` and weights.
     pub const fn rrf() -> Self {
@@ -256,8 +257,10 @@ impl Query {
     pub const DEFAULT_BUDGET: usize = 4000;
     /// The [`limit`](Self::limit) of [`Query::default`].
     pub const DEFAULT_LIMIT: usize = 10;
-    /// The [`per_source`](Self::per_source) of [`Query::default`].
-    pub const DEFAULT_PER_SOURCE: usize = 2;
+    /// The [`per_source`](Self::per_source) of [`Query::default`]. The evidence for a question
+    /// is often in several turns of one conversation. Below [`DEFAULT_LIMIT`](Self::DEFAULT_LIMIT), so that no source
+    /// fills the whole result.
+    pub const DEFAULT_PER_SOURCE: usize = 8;
 
     /// A search with default settings.
     pub fn new(text: impl Into<String>) -> Self {

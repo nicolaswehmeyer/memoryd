@@ -199,18 +199,18 @@ fn measure(fixture: &Fixture, questions: &str, mode: Mode, channels: Channels) -
 }
 
 // The floors below are a little under what was measured when the defaults were set; the numbers are in
-// `docs/decisions.md`.
+// `docs/benchmarks.md`.
 
 #[test]
 fn quality_does_not_fall() {
     let fixture = main_corpus();
     let measure = |mode| measure(&fixture, "questions.jsonl", mode, Channels::default());
     let ask = measure(Mode::Ask);
-    assert!(ask.recall >= 0.87);
+    assert!(ask.recall >= 0.9);
     assert!(ask.first >= 0.71);
-    assert!(ask.abstention >= 0.36);
+    assert!(ask.abstention >= 0.29);
     let inject = measure(Mode::Inject);
-    assert!(inject.recall >= 0.65);
+    assert!(inject.recall >= 0.45);
     assert!(inject.abstention >= 0.96);
 }
 
@@ -223,8 +223,8 @@ fn long_notes_are_found_among_short_turns() {
     assert!(ask.first >= 0.8);
     assert!(ask.abstention >= 0.37);
     let inject = measure(Mode::Inject);
-    assert!(inject.recall >= 0.5);
-    assert!(inject.abstention >= 0.9);
+    assert!(inject.recall >= 0.72);
+    assert!(inject.abstention >= 0.95);
 }
 
 #[test]
