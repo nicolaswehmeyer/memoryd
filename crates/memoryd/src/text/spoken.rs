@@ -545,6 +545,11 @@ impl Reader<'_> {
 
     /// The number of words of the phrase, if it stands this many words further on.
     fn phrase(&self, distance: usize, phrase: &str) -> Option<usize> {
+        // Asked for every word of every turn, and nearly always the answer is no.
+        let first = self.words.get(self.place + distance);
+        if !phrase.is_empty() && !phrase.starts_with(&first?.text) {
+            return None;
+        }
         let mut count = 0;
         for expected in phrase.split_ascii_whitespace() {
             if self.words.get(self.place + distance + count)?.text != expected {
@@ -584,9 +589,6 @@ impl Reader<'_> {
 
     /// `last week`, `la semana pasada`.
     fn beside(&self, phrases: &Phrases) -> Read {
-        if self.follows(phrases.not_behind) {
-            return None;
-        }
         for (before, behind, direction) in [
             (phrases.last, phrases.last_behind, -1),
             (phrases.next, phrases.next_behind, 1),
@@ -594,12 +596,15 @@ impl Reader<'_> {
             if let Some(count) = self.any(0, before)
                 && let Some((more, unit)) = self.unit(count, phrases)
                 && !self.is_qualified(count + more)
+                && !self.follows(phrases.not_behind)
             {
                 let (first, last) = self.neighbour(unit, direction)?;
                 return Some((count + more, first, last));
             }
-            if let Some((count, unit)) = self.unit(0, phrases)
+            if !behind.is_empty()
+                && let Some((count, unit)) = self.unit(0, phrases)
                 && let Some(more) = self.any(count, behind)
+                && !self.follows(phrases.not_behind)
             {
                 let (first, last) = self.neighbour(unit, direction)?;
                 return Some((count + more, first, last));
