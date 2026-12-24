@@ -252,9 +252,17 @@ fn first_heading(text: &str) -> Option<&str> {
 }
 
 fn without_front_matter(text: &str) -> &str {
-    text.strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .map_or(text, |(_, body)| body)
+    let is_mark = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
+    let mut end = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        end += line.len();
+        match (index, is_mark(line)) {
+            (0, false) => return text,
+            (1.., true) => return &text[end..],
+            _ => {}
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -267,6 +275,8 @@ mod tests {
             ("# Bread\n\nFlour.", Some("Bread")),
             ("Intro\n\n## C#\n# Later", Some("C#")),
             ("---\n# comment\ntags: a\n---\n# Bread", Some("Bread")),
+            ("---\r\n# comment\r\n---\r\n# Bread\r\n", Some("Bread")),
+            ("---\n# comment\n---", None),
             ("---\n\n# Bread", Some("Bread")),
             ("```sh\n# comment\n```\n# Bread", Some("Bread")),
             ("#hashtag\n#\n####### seven", None),
