@@ -132,7 +132,7 @@ pub struct Observation {
     /// When the fact was true. Without it, the time of the call.
     #[napi(ts_type = "Date")]
     pub at: Option<Date>,
-    /// How much the observation counts, more than zero and at most 1e12; 1 by default.
+    /// How much the observation counts, more than zero and at most 1e12. Without it, all count the same.
     pub weight: Option<f64>,
     /// Where it was found.
     pub source: Option<Origin>,
@@ -199,7 +199,8 @@ pub struct RelationSpec {
     /// State or event.
     #[napi(ts_type = "RelationKind")]
     pub kind: String,
-    /// For events: the number of days after which an observation counts half. One year by default. States do not fade.
+    /// For events: the number of days after which an observation counts half. What is left out has the default of the
+    /// library. States do not fade.
     pub half_life_days: Option<f64>,
 }
 
@@ -289,7 +290,7 @@ impl From<memoryd::HistoryEntry> for HistoryEntry {
     }
 }
 
-/// Restricts `neighbors`.
+/// Restricts `neighbors`. What is left out has the default of the library.
 #[napi(object, object_to_js = false)]
 pub struct NeighborQuery {
     /// Only this relation.
@@ -297,7 +298,7 @@ pub struct NeighborQuery {
     /// The facts and weights as of this time; now by default.
     #[napi(ts_type = "Date")]
     pub at: Option<Date>,
-    /// At most this many edges; 20 by default.
+    /// At most this many edges.
     pub limit: Option<f64>,
 }
 

@@ -42,7 +42,7 @@
     "build:debug": "napi build --platform --js binding.js --dts index.d.ts",
     "test": "node --test \"test/*.test.{js,mjs}\"",
     "typecheck": "tsc --project test",
-    "create-npm-dirs": "napi create-npm-dirs",
+    "create-npm-dirs": "napi create-npm-dirs && node scripts/add-licenses.js",
     "artifacts": "napi artifacts"
   },
   "napi": {

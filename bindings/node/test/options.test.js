@@ -113,7 +113,7 @@ test('prefixes can be turned off', async (t) => {
     await store.putDocument({ id: 'a', text: 'The heronry is full.' })
     return (await store.search({ text: 'heron' })).length
   }
-  assert.equal(await found(undefined), 1)
+  assert.equal(await found(5), 1)
   assert.equal(await found(null), 0)
 })
 

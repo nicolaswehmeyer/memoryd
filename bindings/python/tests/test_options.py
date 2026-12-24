@@ -77,7 +77,7 @@ def test_the_tuning_reaches_the_library(path: Path) -> None:
         assert store.search(Query("heron")) == []
 
 
-@pytest.mark.parametrize(("tuning", "found"), [(Tuning(), 1), (Tuning(min_prefix_chars=None), 0)])
+@pytest.mark.parametrize(("tuning", "found"), [(Tuning(min_prefix_chars=5), 1), (Tuning(min_prefix_chars=None), 0)])
 def test_prefixes_can_be_turned_off(path: Path, tuning: Tuning, found: int) -> None:
     with Store.open(path, Options(tuning=tuning)) as store:
         store.put_document(Document("a", "The heronry is full."))

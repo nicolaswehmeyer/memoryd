@@ -299,7 +299,7 @@ impl Store {
 
     /// Declares what a relation means. Applies to existing observations too.
     ///
-    /// A relation that was never declared is an event with a half-life of one year.
+    /// A relation that was never declared is an event with the default half-life of the library.
     fn declare_relation<'py>(&self, py: Python<'py>, spec: Arg<RelationSpec>) -> Returned<'py> {
         self.call(py, |store| store.declare_relation(&spec.0))
     }

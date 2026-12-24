@@ -8,12 +8,12 @@ use napi_derive::napi;
 use super::{parse, set, set_whole, whole};
 use crate::redactor::{JsRedactor, RedactFunction};
 
-/// How a store is opened. Everything left out has the default of the library.
+/// How a store is opened. What is left out has the default of the library.
 #[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct Options {
-    /// Languages whose stemming and stop words apply; `['en']` by default. Used when the file is created; an existing
-    /// store keeps its own, see `setLanguages`.
+    /// Languages whose stemming and stop words apply. Used when the file is created; an existing store keeps its own,
+    /// see `setLanguages`.
     #[napi(ts_type = "Array<Language>")]
     pub languages: Option<Vec<String>>,
     /// What happens to secrets in text before it is stored. `'default'` replaces common secret formats: provider key
@@ -25,7 +25,7 @@ pub struct Options {
     /// form of every write. What the function throws rejects the promise of the write, and nothing is stored.
     #[napi(ts_type = "'default' | 'off' | ((text: string) => string)")]
     pub redaction: Option<Either<String, RedactFunction>>,
-    /// How long a call waits for another process that is writing, in milliseconds; 10000 by default.
+    /// How long a call waits for another process that is writing, in milliseconds.
     pub busy_timeout: Option<f64>,
     /// Sizes, weights and thresholds. Experimental.
     pub tuning: Option<Tuning>,
@@ -72,7 +72,9 @@ pub fn languages(codes: Vec<String>) -> Result<Vec<Language>> {
         .collect()
 }
 
-/// Every constant that shapes splitting and ranking.
+/// Every constant that shapes splitting and ranking. What is left out has the default of the library. The values and
+/// how they were chosen are in
+/// [docs/benchmarks.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md).
 ///
 /// Experimental: fields, their meaning and their defaults may change in any release. Apart from the passage sizes
 /// nothing here is stored in the file.
@@ -82,46 +84,44 @@ pub struct Tuning {
     pub passages: Option<PassageSizes>,
     /// Weight of a match by the column it is in.
     pub columns: Option<ColumnWeights>,
-    /// How much repeating a word adds: the `k1` of BM25. 1.2 by default.
+    /// How much repeating a word adds: the `k1` of BM25.
     pub saturation: Option<f64>,
-    /// How much a match in a long passage counts less, from 0 to 1: the `b` of BM25. 0.75 by default.
+    /// How much a match in a long passage counts less, from 0 to 1: the `b` of BM25.
     pub length_penalty: Option<f64>,
-    /// A query term that occurs in more than this share of all passages is dropped while a rarer one remains. 0.25 by
-    /// default.
+    /// A query term that occurs in more than this share of all passages is dropped while a rarer one remains.
     pub common_term_share: Option<f64>,
-    /// At most this many query terms are scored; the rarest are kept. 12 by default.
+    /// At most this many query terms are scored; the rarest are kept.
     pub max_query_terms: Option<f64>,
     /// Bounds the work of one search in a large store: terms are scored from the rarest on until their matches add up
-    /// to this many. 200000 by default.
+    /// to this many.
     pub max_matches: Option<f64>,
-    /// A stem with at least this many characters also matches longer words that start with it. 4 by default; `null`
-    /// turns prefixes off.
+    /// A stem with at least this many characters also matches longer words that start with it. `null` turns prefixes
+    /// off.
     #[napi(ts_type = "number | null")]
     pub min_prefix_chars: Option<Either<f64, Null>>,
     /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
-    /// 0.5 by default.
     pub prefix_weight: Option<f64>,
-    /// A store with fewer passages is scored as if it had this many. 100 by default.
+    /// A store with fewer passages is scored as if it had this many.
     pub min_collection: Option<f64>,
-    /// The evidence a query can ask for: as much as this many of its rarest terms. 3 by default.
+    /// The evidence a query can ask for: as much as this many of its rarest terms.
     pub evidence_terms: Option<f64>,
-    /// Evidence from 0 to 1 a hit needs in mode `'ask'`, see `Scores.evidence`. 0.25 by default.
+    /// Evidence from 0 to 1 a hit needs in mode `'ask'`, see `Scores.evidence`.
     pub ask_gate: Option<f64>,
-    /// The same threshold for mode `'inject'`. 0.6 by default.
+    /// The same threshold for mode `'inject'`.
     pub inject_gate: Option<f64>,
-    /// How many different terms of the query a passage must contain in mode `'inject'`. 2 by default.
+    /// How many different terms of the query a passage must contain in mode `'inject'`.
     pub inject_min_terms: Option<f64>,
-    /// Cosine similarity from which a vector alone is enough in mode `'ask'`. Never by default, because it depends on
-    /// the embedding model.
+    /// Cosine similarity from which a vector alone is enough in mode `'ask'`. Without it never. It depends on the
+    /// embedding model.
     pub ask_similarity: Option<f64>,
     /// The same threshold for mode `'inject'`.
     pub inject_similarity: Option<f64>,
-    /// How many candidates each channel hands to the fusion. 100 by default.
+    /// How many candidates each channel hands to the fusion.
     pub candidates: Option<f64>,
-    /// How many candidates of one channel may come from the same source. 10 by default.
+    /// How many candidates of one channel may come from the same source.
     pub candidates_per_source: Option<f64>,
     /// How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
-    /// in the text of an entity hit. 8 by default.
+    /// in the text of an entity hit.
     pub graph_edges: Option<f64>,
 }
 
@@ -187,15 +187,13 @@ impl TryFrom<Tuning> for memoryd::Tuning {
 /// `targetMax > 0`. Experimental like `Tuning`.
 #[napi(object)]
 pub struct PassageSizes {
-    /// A section shorter than this shares a passage with a neighbour, and no split leaves less than this on a side. 200
-    /// by default.
+    /// A section shorter than this shares a passage with a neighbour, and no split leaves less than this on a side.
     pub tail: Option<f64>,
-    /// A split between two blocks leaves at least this much on both sides, unless `max` leaves no choice. 400 by
-    /// default.
+    /// A split between two blocks leaves at least this much on both sides, unless `max` leaves no choice.
     pub target_min: Option<f64>,
-    /// A longer stretch is split between blocks where that is possible. 900 by default.
+    /// A longer stretch is split between blocks where that is possible.
     pub target_max: Option<f64>,
-    /// No passage is longer. Longer paragraphs are split at sentences. 1300 by default.
+    /// No passage is longer. Longer paragraphs are split at sentences.
     pub max: Option<f64>,
 }
 
@@ -234,15 +232,15 @@ impl TryFrom<PassageSizes> for memoryd::PassageSizes {
 /// Weight of a match by the column of the text index it is in.
 #[napi(object, object_to_js = false)]
 pub struct ColumnWeights {
-    /// The title of the source. 4 by default.
+    /// The title of the source.
     pub title: Option<f64>,
-    /// The headings above the passage. 3 by default.
+    /// The headings above the passage.
     pub heading: Option<f64>,
-    /// The passage itself. 1 by default.
+    /// The passage itself.
     pub body: Option<f64>,
-    /// Identifiers as typed: paths, symbols, version numbers, error codes. 2 by default.
+    /// Identifiers as typed: paths, symbols, version numbers, error codes.
     pub exact: Option<f64>,
-    /// The author of the turn. Only the order depends on it. 1 by default.
+    /// The author of the turn. Only the order depends on it.
     pub author: Option<f64>,
 }
 

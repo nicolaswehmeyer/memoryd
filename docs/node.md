@@ -113,9 +113,11 @@ interface Stats {
 }
 ```
 
-What is left out has the default of the library, which the comments of `index.d.ts` give. `Tuning`, `PassageSizes` and
-`ColumnWeights` are experimental and can change in any release. The passage sizes belong to the store: the option is
-used when the file is created, `setPassageSizes` changes them later. `minPrefixChars: null` turns prefixes off.
+What is left out has the default of the library. The values are not repeated here: those of `Tuning`, `Query.perSource`,
+`Fusion` and `ChannelWeights`, and how they were chosen, are in [benchmarks.md](benchmarks.md); the others are constants
+of the Rust types with the same names. `Tuning`, `PassageSizes` and `ColumnWeights` are experimental and can change in
+any release. The passage sizes belong to the store: the option is used when the file is created, `setPassageSizes`
+changes them later. `minPrefixChars: null` turns prefixes off.
 
 A **redaction function** gets every text before it is stored and returns what to store. It is called on the event loop
 while the write waits for it on another thread. That has two consequences:
@@ -172,7 +174,7 @@ while the write waits for it on another thread. That has two consequences:
 
 | Method | Result | |
 |---|---|---|
-| `declareRelation(spec)` | | Declares what a relation means. Undeclared relations are events with a half-life of one year. |
+| `declareRelation(spec)` | | Declares what a relation means. Undeclared relations are events with the default half-life. |
 | `relations()` | `RelationSpec[]` | The declared relations by name. |
 | `observe(observations)` | `Observed` | Stores facts, all or none. |
 | `putEntity(entity)` | | Stores an entity, replacing the one with the same id. |
@@ -342,8 +344,8 @@ interface StoredTurn {
 }
 ```
 
-- **Evidence.** `scores.evidence` says how much of the query a passage contains, from 0 to 1. Mode `ask` wants 0.25,
-  mode `inject` 0.6 and two different words. `minEvidence` replaces both.
+- **Evidence.** `scores.evidence` says how much of the query a passage contains, from 0 to 1. Mode `ask` wants less of
+  it than mode `inject`. `minEvidence` replaces the limit of the mode.
 - **Vectors.** A vector by itself only changes the order of what words and the graph find. To also find passages without
   a common word, set `minSimilarity`. The right value depends on the embedding model: look at the similarity of texts
   that have nothing to do with each other and stay above it. A query vector of zeros is an error.

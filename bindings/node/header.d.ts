@@ -13,7 +13,7 @@ export type ItemKind = 'document' | 'turn' | 'entity'
 
 /**
  * How sure a search has to be before it returns something. `'ask'` is lenient: the agent or the user asked, and a good
- * part of what the query says is enough. `'inject'` is strict, for context nobody asked for: two words in common that
+ * part of what the query says is enough. `'inject'` is strict, for context nobody asked for: words in common that
  * make up most of the query, or of its rarest words when it is long.
  */
 export type Mode = 'ask' | 'inject'

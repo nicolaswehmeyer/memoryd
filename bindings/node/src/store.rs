@@ -514,7 +514,7 @@ impl Store {
     }
 
     /// Declares what a relation means. Applies to existing observations too. A relation that was never declared is an
-    /// event with a half-life of one year.
+    /// event with the default half-life of the library.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn declare_relation(&self, spec: RelationSpec) -> Promised<()> {
         self.later(move |store| store.declare_relation(&spec.try_into()?))
