@@ -56,7 +56,8 @@ impl Mcp {
 }
 
 async fn serve(server: Server) -> Result<(), Box<dyn Error>> {
-    let running = match server.serve(rmcp::transport::stdio()).await {
+    let stdio = (tokio::io::stdin(), tokio::io::stdout());
+    let running = match server.serve(stdio).await {
         Ok(running) => running,
         // The client left before it sent a request.
         Err(ServerInitializeError::ConnectionClosed(_)) => return Ok(()),

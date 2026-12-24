@@ -29,6 +29,8 @@ multiple-versions = "allow"
 # A path without a version cannot be published. The bindings are not published to crates.io.
 wildcards = "deny"
 allow-wildcard-paths = true
+# memoryd has no network code. These would bring sockets into the program through an optional feature of tokio.
+deny = ["mio", "socket2"]
 
 [sources]
 unknown-registry = "deny"
