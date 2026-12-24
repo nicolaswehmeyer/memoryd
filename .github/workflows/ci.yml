@@ -106,6 +106,41 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
+  models:
+    name: Local models (${{ matrix.os }}, Rust ${{ matrix.rust }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        rust: [stable]
+        include:
+          - os: ubuntu-latest
+            rust: minimum
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        env:
+          RUST: ${{ matrix.rust }}
+        run: |
+          version=$RUST
+          if [ "$version" = minimum ]; then
+            version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          fi
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: matrix.rust == 'stable'
+        run: cargo clippy -p memoryd-cli --features models --all-targets --locked -- -D warnings
+      # The tests download no model.
+      - run: cargo test -p memoryd-cli --features models --locked
+
   minimum-rust:
     name: Minimum Rust version
     runs-on: ubuntu-latest

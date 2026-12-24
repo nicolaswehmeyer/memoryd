@@ -10,6 +10,8 @@ The library and the command line tool need Rust 1.89 or later and a C compiler, 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p memoryd-cli --features models --all-targets -- -D warnings
+cargo test -p memoryd-cli --features models
 cargo fmt --all --check
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 scripts/check-tree.sh
@@ -32,7 +34,8 @@ of its own. When a `Cargo.lock` changes, write them again with `scripts/notices.
 [cargo-about](https://github.com/EmbarkStudios/cargo-about), and commit them. CI fails if one is not current, also for
 the pull requests of Dependabot.
 
-CI runs the tests of the library and the command line tool on Linux, macOS and Windows, and those of the bindings too.
+CI runs the tests of the library and the command line tool on Linux, macOS and Windows, also with the feature `models`,
+and those of the bindings too.
 Everything else runs on Linux only: formatting, clippy, rustdoc, the checks of the tree, the versions and the notices,
 the minimum Rust version, the benchmark harness and cargo-deny. actionlint does not run in CI.
 

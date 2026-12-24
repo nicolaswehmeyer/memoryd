@@ -112,8 +112,8 @@ The npm workflow publishes under the tag `latest`, and a prerelease under `next`
    ```
 
    `release.yml` compares the tag with the manifests, builds the program for seven targets and creates the release with
-   the archives, `SHA256SUMS` and generated notes. Every archive has the two licences and `THIRD-PARTY-NOTICES`. A
-   version with a hyphen, such as `v1.2.3-rc.1`, becomes a prerelease.
+   the archives, `SHA256SUMS` and generated notes. The programs are built without the feature `models`. Every archive
+   has the two licences and `THIRD-PARTY-NOTICES`. A version with a hyphen, such as `v1.2.3-rc.1`, becomes a prerelease.
 5. Read the notes and correct them.
 6. Start **Publish to crates.io**, **Publish to npm** and **Publish to PyPI** with the option to upload. Choose the tag
    under "Use workflow from"; on a branch the upload is refused.
@@ -121,6 +121,21 @@ The npm workflow publishes under the tag `latest`, and a prerelease under `next`
 A version that is published cannot be replaced on any of the registries. If it is broken, use `cargo yank`,
 `npm deprecate` or "Yank" on PyPI, and release the next version. If the npm workflow stops halfway, start it again: it
 leaves out what is already published.
+
+## Why the archives have no models
+
+The archives contain the default build, which searches by words only and has no network code. Search by meaning needs a
+build from source with `--features models`. A second set of archives with that feature was considered for 0.1 and left
+out:
+
+- **Notices.** `about.toml` does not accept the licences of three crates the feature brings: `aws-lc-sys` and `subtle`
+  (BSD-3-Clause) and `webpki-roots` (CDLA-Permissive-2.0). `THIRD-PARTY-NOTICES` covers the default build only, so an
+  archive with the feature would need a file of its own.
+- **Targets.** CI builds the feature on x86_64 Linux and Windows and on arm64 macOS. It has not been built for musl, for
+  macOS on Intel, for arm64 Linux, or with the C runtime linked statically on Windows, which `release.yml` does.
+
+Size is no obstacle: with the settings of `release.yml` the program for macOS on arm64 has 15.0 MB with the feature and
+8.0 MB without, and its archive 6.9 MB and 3.7 MB.
 
 ## Check a download
 
