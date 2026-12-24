@@ -48,7 +48,7 @@ fn storing_the_same_again_changes_nothing() {
     let fixture = store();
     let document = Document {
         time: None,
-        meta: json!({"path": "a.md"}),
+        metadata: json!({"path": "a.md"}),
         ..long_document()
     };
     let first = fixture.store.put_document(&document).unwrap();
@@ -58,7 +58,7 @@ fn storing_the_same_again_changes_nothing() {
     assert!(!second.created);
     assert_eq!(first.references, second.references);
     assert_eq!(fixture.store.source("nature").unwrap(), before);
-    assert_eq!(before.meta, json!({"path": "a.md"}));
+    assert_eq!(before.metadata, json!({"path": "a.md"}));
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn deleted_text_is_in_none_of_the_files() {
     }
     let secret = "xylophonequartz";
     let document = Document {
-        meta: json!({ "note": secret }),
+        metadata: json!({ "note": secret }),
         ..document(&format!("doc-{secret}"), secret, &paragraph(secret, 3000))
     };
     fixture.store.put_document(&document).unwrap();
@@ -370,7 +370,7 @@ fn secrets_are_replaced_before_they_are_stored() {
     let key = format!("sk-{}", "a1B2".repeat(8));
     let secret = Document {
         title: Some(format!("Key {key}")),
-        meta: json!({"env": [key]}),
+        metadata: json!({"env": [key]}),
         ..Document::new("setup", format!("The key is {key}, keep it safe."))
     };
     let fixture = store();
@@ -380,7 +380,7 @@ fn secrets_are_replaced_before_they_are_stored() {
     assert_eq!(hits[0].text, "The key is [redacted:key], keep it safe.");
     assert_eq!(hits[0].title.as_deref(), Some("Key [redacted:key]"));
     let source = fixture.store.source("setup").unwrap();
-    assert_eq!(source.meta, json!({"env": ["[redacted:key]"]}));
+    assert_eq!(source.metadata, json!({"env": ["[redacted:key]"]}));
 
     let open = store_with(Options {
         redaction: memoryd::Redaction::Off,
@@ -456,7 +456,9 @@ fn a_paragraph_at_the_top_leaves_the_other_passages_alone() {
 #[test]
 fn a_document_can_be_read_back_and_stored_again() {
     let fixture = store();
-    let document = long_document().collection("birds").meta(json!({"a": 1}));
+    let document = long_document()
+        .collection("birds")
+        .metadata(json!({"a": 1}));
     fixture.store.put_document(&document).unwrap();
     let back = fixture.store.document("nature").unwrap();
     assert_eq!(back, document);
@@ -492,7 +494,7 @@ fn a_change_of_labels_is_reported() {
     let changes = [
         document.clone().collection("x"),
         document.clone().title("T"),
-        document.clone().meta(json!({"k": 1})),
+        document.clone().metadata(json!({"k": 1})),
         document.clone().time(day(3)),
     ];
     for changed in changes {

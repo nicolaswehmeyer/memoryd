@@ -34,6 +34,12 @@ pub struct Search {
     /// Only these collections. All collections when empty.
     #[serde(default)]
     pub collections: Vec<String>,
+    /// Only these collections and those below them: "mira" stands for "mira" and "mira/planner".
+    #[serde(default)]
+    pub collection_prefixes: Vec<String>,
+    /// Only sources and turns whose metadata has all of these keys with exactly these values.
+    #[serde(default)]
+    pub metadata: Map<String, Value>,
     /// Only items from this time on: a date (2026-03-01) or an RFC 3339 time.
     #[serde(default, deserialize_with = "time")]
     #[schemars(with = "Option<String>")]
@@ -209,9 +215,10 @@ fn default_facts() -> usize {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forget {
-    /// "source" for a document or conversation, "entity" for an entity.
+    /// "source" for a document or conversation, "turn" for a single turn, "entity" for an entity.
     pub kind: ForgetKind,
-    /// Id of the source or entity, without "doc:", "turn:" or "entity:" and without "#<n>".
+    /// Id of the source or entity, without "doc:", "turn:" or "entity:" and without "#<n>". For a turn its complete
+    /// reference, turn:<source>#<n>.
     pub id: String,
 }
 
@@ -220,6 +227,7 @@ pub struct Forget {
 #[schemars(inline)]
 pub enum ForgetKind {
     Source,
+    Turn,
     Entity,
 }
 

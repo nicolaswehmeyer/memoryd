@@ -1,7 +1,11 @@
 mod common;
 
 use common::{day, paragraph, store, turn};
-use memoryd::{Conversation, Error, Item, Object, Observation, Origin, SourceKind, Turn};
+use memoryd::{
+    Conversation, Document, Error, Item, Object, Observation, Origin, PassageVector, SourceKind,
+    Turn,
+};
+use serde_json::json;
 
 #[test]
 fn turns_are_numbered_and_kept_verbatim() {
@@ -133,4 +137,83 @@ fn a_document_id_is_not_a_conversation() {
         Err(Error::InvalidInput { field, .. }) if field == "turn.role"
     ));
     assert!(matches!(fixture.store.source("b"), Err(Error::NotFound(_))));
+}
+
+#[test]
+fn a_single_turn_can_be_deleted_with_everything_found_in_it() {
+    let fixture = store();
+    let store = &fixture.store;
+    let long = common::paragraph("herons", 3000);
+    let turns = [
+        turn("user", day(1), "Where is the ferry?"),
+        turn("user", day(2), &long),
+        turn("assistant", day(3), "At the pier."),
+    ];
+    let stored = store.put_turns("chat", &turns).unwrap();
+    let [first, second, third] = &stored.references[..] else {
+        panic!("three turns")
+    };
+    let fact = Observation::new("Mira", "saw", Object::value("herons")).at(day(2));
+    store
+        .observe(&[fact.source(Origin::Item(second.clone()))])
+        .unwrap();
+    let vectors: Vec<_> = store
+        .pending_vectors(10)
+        .unwrap()
+        .into_iter()
+        .map(|p| PassageVector::new(p.reference, vec![1.0, 0.0]).part(p.part))
+        .collect();
+    store.put_vectors("m", &vectors).unwrap();
+
+    let deleted = store.delete_turn(second).unwrap();
+    assert_eq!(
+        (deleted.turns, deleted.observations, deleted.entities),
+        (1, 1, 1)
+    );
+    assert_eq!(deleted.passages, vectors.len() - 2);
+    assert_eq!(deleted.vectors, deleted.passages);
+    assert_eq!(fixture.rows(), (2, 2, 2));
+    assert!(fixture.search("herons").is_empty());
+    assert!(store.open_item(second).is_err() && store.delete_turn(second).is_err());
+
+    // The others keep their references, and the number is not given again, not even at the end.
+    assert_eq!(store.turns("chat").unwrap().len(), 2);
+    store.delete_turn(third).unwrap();
+    assert_eq!(store.source("chat").unwrap().updated, day(1));
+    let again = store.put_turns("chat", &turns[2..]).unwrap();
+    assert_eq!(again.references[0].to_string(), "turn:chat#3");
+    assert!(store.open_item(first).is_ok());
+
+    store
+        .put_document(&Document::new("note", "A note."))
+        .unwrap();
+    let passage = "doc:note#0".parse().unwrap();
+    assert!(matches!(
+        store.delete_turn(&passage),
+        Err(Error::InvalidInput { .. })
+    ));
+}
+
+#[test]
+fn a_turn_keeps_metadata_of_its_own() {
+    let fixture = store();
+    let store = &fixture.store;
+    let call = turn("tool", day(1), "Twelve degrees.").metadata(json!({"call": "c-1"}));
+    let plain = turn("user", day(2), "Is that warm?");
+    store
+        .put_turns("chat", &[call.clone(), plain.clone()])
+        .unwrap();
+    let turns = store.turns("chat").unwrap();
+    assert_eq!(turns[0].turn, call);
+    assert_eq!(turns[1].turn, plain);
+    // The same turn with other metadata is the same turn. Without any, what is stored stays.
+    let changed = store.put_turns("chat", &[call.clone().metadata(json!({"call": "c-2"}))]);
+    let changed = changed.unwrap();
+    assert_eq!((changed.unchanged, changed.metadata_changed), (1, true));
+    let same = store.put_turns("chat", &[turn("tool", day(1), "Twelve degrees.")]);
+    assert!(!same.unwrap().metadata_changed);
+    assert_eq!(
+        store.turns("chat").unwrap()[0].turn.metadata,
+        json!({"call": "c-2"})
+    );
 }

@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use crate::sources::{self, item_text, timestamp};
+use crate::sources::{self, item_text, parse_meta, timestamp};
 use crate::{
     Document, Edge, EntityInfo, Error, NeighborQuery, Reference, Result, SourceInfo, SourceKind,
     Turn, graph,
@@ -15,6 +15,10 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "returned one at a time, and a box would be in every caller's way"
+)]
 pub enum Item {
     /// A passage of a document.
     Document(PassageItem),
@@ -114,15 +118,15 @@ pub(crate) fn open(connection: &Connection, reference: &Reference) -> Result<Ite
             let near = |sql| near_turn(connection, sql, source_id, id, n);
             Ok(Item::Turn(TurnItem {
                 turn: near(
-                    "SELECT n, role, author, time FROM turns WHERE source_id = ?1 AND n = ?2",
+                    "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 AND n = ?2",
                 )?
                 .ok_or_else(|| Error::missing(reference))?,
                 before: near(
-                    "SELECT n, role, author, time FROM turns WHERE source_id = ?1 AND n < ?2 \
+                    "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 AND n < ?2 \
                      ORDER BY n DESC LIMIT 1",
                 )?,
                 after: near(
-                    "SELECT n, role, author, time FROM turns WHERE source_id = ?1 AND n > ?2 \
+                    "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 AND n > ?2 \
                      ORDER BY n LIMIT 1",
                 )?,
                 source,
@@ -145,7 +149,7 @@ pub(crate) fn document(connection: &Connection, id: &str) -> Result<Document> {
         text,
         collection: source.collection,
         time: Some(source.updated),
-        meta: source.meta,
+        metadata: source.metadata,
     })
 }
 
@@ -153,7 +157,7 @@ pub(crate) fn document(connection: &Connection, id: &str) -> Result<Document> {
 pub(crate) fn turns(connection: &Connection, id: &str) -> Result<Vec<StoredTurn>> {
     let (source_id, _) = sources::info_of_kind(connection, id, SourceKind::Conversation)?;
     let mut statement = connection.prepare_cached(
-        "SELECT n, role, author, time FROM turns WHERE source_id = ?1 ORDER BY n",
+        "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 ORDER BY n",
     )?;
     let mut rows = statement.query([source_id])?;
     let mut turns = Vec::new();
@@ -198,7 +202,7 @@ fn near_turn(
         .transpose()
 }
 
-/// Reads a row of number, role, author and time and adds the text.
+/// Reads a row of number, role, author, time and metadata and adds the text.
 fn stored_turn(
     connection: &Connection,
     source_id: i64,
@@ -213,6 +217,7 @@ fn stored_turn(
             author: row.get(2)?,
             time: Some(timestamp(row, 3)?),
             text: item_text(connection, source_id, n)?,
+            metadata: parse_meta(row.get(4)?)?,
         },
     })
 }

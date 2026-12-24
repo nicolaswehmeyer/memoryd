@@ -2,6 +2,7 @@
 //!
 //! - The main corpus has notes and conversations of similar length.
 //! - `mixed` has notes of about a thousand characters among short chat turns, as real stores do.
+//! - `memories` has a hundred and fifty short sentences about one person, as memory layers store them.
 //! - `graph` adds facts to the main corpus, with questions whose words are in a fact and not in the text.
 
 mod common;
@@ -225,6 +226,42 @@ fn long_notes_are_found_among_short_turns() {
     let inject = measure(Mode::Inject);
     assert!(inject.recall >= 0.72);
     assert!(inject.abstention >= 0.95);
+}
+
+/// What a memory layer stores: a hundred and fifty sentences that all begin with the name of the user.
+fn memories() -> Fixture {
+    let fixture = store();
+    let documents: Vec<Document> = lines("memories/memories.jsonl");
+    fixture.store.put_documents(&documents).unwrap();
+    fixture
+}
+
+#[test]
+fn short_memories_about_one_person_are_found() {
+    let fixture = memories();
+    let measure = |mode| {
+        measure(
+            &fixture,
+            "memories/questions.jsonl",
+            mode,
+            Channels::default(),
+        )
+    };
+    let ask = measure(Mode::Ask);
+    assert!(ask.recall >= 0.95);
+    assert!(ask.first >= 0.7);
+
+    // The name is in every memory. Alone, or with a word nobody has written, it is all there is to go by.
+    for question in ["Lina", "Tell me about Lina", "What hobbies does Lina have?"] {
+        assert!(!fixture.search(question).is_empty(), "{question}");
+        let unasked = Query::new(question).mode(Mode::Inject);
+        assert!(
+            fixture.store.search(unasked).unwrap().is_empty(),
+            "{question}"
+        );
+    }
+    // Next to a rarer word it does not count.
+    assert_eq!(fixture.search("Lina hazelnuts").len(), 1);
 }
 
 #[test]

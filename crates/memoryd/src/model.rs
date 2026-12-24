@@ -3,7 +3,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::{Error, Language, PassageSizes, Reference, Result, Timestamp};
 
@@ -82,7 +82,7 @@ pub struct Document {
     pub time: Option<Timestamp>,
     /// Anything the caller wants to keep with the source. Not searched.
     #[serde(default)]
-    pub meta: Value,
+    pub metadata: Value,
 }
 
 impl Document {
@@ -94,7 +94,7 @@ impl Document {
             text: text.into(),
             collection: None,
             time: None,
-            meta: Value::Null,
+            metadata: Value::Null,
         }
     }
 
@@ -116,9 +116,9 @@ impl Document {
         self
     }
 
-    /// Sets [`meta`](Self::meta).
-    pub fn meta(mut self, meta: impl Into<Value>) -> Self {
-        self.meta = meta.into();
+    /// Sets [`metadata`](Self::metadata).
+    pub fn metadata(mut self, metadata: impl Into<Value>) -> Self {
+        self.metadata = metadata.into();
         self
     }
 }
@@ -135,7 +135,7 @@ pub struct Conversation {
     /// A label to filter by, for example a project.
     pub collection: Option<String>,
     /// Anything the caller wants to keep with the source. Not searched.
-    pub meta: Option<Value>,
+    pub metadata: Option<Value>,
 }
 
 impl<T: Into<String>> From<T> for Conversation {
@@ -144,7 +144,7 @@ impl<T: Into<String>> From<T> for Conversation {
             id: id.into(),
             title: None,
             collection: None,
-            meta: None,
+            metadata: None,
         }
     }
 }
@@ -167,9 +167,9 @@ impl Conversation {
         self
     }
 
-    /// Sets [`meta`](Self::meta).
-    pub fn meta(mut self, meta: impl Into<Value>) -> Self {
-        self.meta = Some(meta.into());
+    /// Sets [`metadata`](Self::metadata).
+    pub fn metadata(mut self, metadata: impl Into<Value>) -> Self {
+        self.metadata = Some(metadata.into());
         self
     }
 }
@@ -185,6 +185,9 @@ pub struct Turn {
     pub time: Option<Timestamp>,
     /// Kept byte for byte, apart from redaction. At most 16 MiB.
     pub text: String,
+    /// Anything the caller wants to keep with the turn, for example the id of a tool call. Not searched.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub metadata: Value,
 }
 
 impl Turn {
@@ -195,6 +198,7 @@ impl Turn {
             author: None,
             time: None,
             text: text.into(),
+            metadata: Value::Null,
         }
     }
 
@@ -207,6 +211,12 @@ impl Turn {
     /// Sets [`time`](Self::time).
     pub fn time(mut self, time: Timestamp) -> Self {
         self.time = Some(time);
+        self
+    }
+
+    /// Sets [`metadata`](Self::metadata).
+    pub fn metadata(mut self, metadata: impl Into<Value>) -> Self {
+        self.metadata = metadata.into();
         self
     }
 }
@@ -232,7 +242,7 @@ pub struct Stored {
     pub removed: usize,
     /// Observations that were derived from removed passages and are gone with them.
     pub observations_removed: usize,
-    /// True when the source existed and its title, collection or `meta` is another one now, or a document got another
+    /// True when the source existed and its title, collection or metadata is another one now, or a document got another
     /// time from the caller.
     pub metadata_changed: bool,
     /// Texts the redaction changed.
@@ -277,7 +287,17 @@ pub struct SourceInfo {
     pub updated: Timestamp,
     /// What the caller stored with it.
     #[serde(default)]
-    pub meta: Value,
+    pub metadata: Value,
+}
+
+/// A collection in use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CollectionInfo {
+    /// The label.
+    pub name: String,
+    /// Documents and conversations with it.
+    pub sources: usize,
 }
 
 /// The kinds of items a search can return.
@@ -301,8 +321,17 @@ pub enum ItemKind {
 pub struct Filter {
     /// Only these kinds; empty for all.
     pub kinds: Vec<ItemKind>,
-    /// Only sources in one of these collections; empty for all.
+    /// Only sources in one of these collections; empty for all, unless there are
+    /// [`collection_prefixes`](Self::collection_prefixes).
     pub collections: Vec<String>,
+    /// Only sources in one of these collections or below it, where `/` separates the levels: `mira` stands for `mira` and
+    /// `mira/planner`, but not for `mirabel`. Together with [`collections`](Self::collections), either is enough. Looked
+    /// up in an index.
+    pub collection_prefixes: Vec<String>,
+    /// Only sources whose metadata is an object with all of these keys and exactly these values. A turn is judged by its
+    /// own metadata, and by that of its conversation for the keys it does not have. Compared one by one for the sources
+    /// the other conditions let through, so a collection keeps this fast in a large store.
+    pub metadata: Map<String, Value>,
     /// Only items from this time on.
     pub after: Option<Timestamp>,
     /// Only items from before this time.
@@ -321,6 +350,21 @@ impl Filter {
     /// Sets [`collections`](Self::collections).
     pub fn collections<T: Into<String>>(mut self, labels: impl IntoIterator<Item = T>) -> Self {
         self.collections = labels.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sets [`collection_prefixes`](Self::collection_prefixes).
+    pub fn collection_prefixes<T: Into<String>>(
+        mut self,
+        labels: impl IntoIterator<Item = T>,
+    ) -> Self {
+        self.collection_prefixes = labels.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Adds a key to [`metadata`](Self::metadata).
+    pub fn metadata(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.metadata.insert(key.into(), value.into());
         self
     }
 
@@ -352,9 +396,22 @@ impl Filter {
     }
 
     pub(crate) fn allows_source(&self, id: &str, collection: Option<&str>) -> bool {
-        let in_collection = self.collections.is_empty()
-            || collection.is_some_and(|label| self.collections.iter().any(|c| c == label));
+        let is_below = |label: &str, prefix: &str| {
+            let rest = label.strip_prefix(prefix.trim_end_matches('/'));
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let in_collection = self.collections.is_empty() && self.collection_prefixes.is_empty()
+            || collection.is_some_and(|label| {
+                self.collections.iter().any(|c| c == label)
+                    || self.collection_prefixes.iter().any(|p| is_below(label, p))
+            });
         in_collection && !self.exclude_sources.iter().any(|excluded| excluded == id)
+    }
+
+    /// `turn` is the metadata of a turn, and null for a document or a source as a whole.
+    pub(crate) fn allows_metadata(&self, source: &Value, turn: &Value) -> bool {
+        let mut asked = self.metadata.iter();
+        asked.all(|(key, value)| turn.get(key).or_else(|| source.get(key)) == Some(value))
     }
 }
 

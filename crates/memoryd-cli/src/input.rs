@@ -7,6 +7,7 @@ use std::path::Path;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use memoryd::{Origin, Reference, Timestamp};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::failure::{Failure, describe};
 
@@ -99,6 +100,15 @@ pub fn origin(text: &str) -> Origin {
     }
 }
 
+/// `KEY=VALUE`, where the value is JSON, or a text that needs no quotes when it is not.
+pub fn metadata(text: &str) -> Result<(String, Value), String> {
+    let (key, value) = text
+        .split_once('=')
+        .ok_or_else(|| format!("{text:?} is not of the form KEY=VALUE"))?;
+    let value = serde_json::from_str(value).unwrap_or_else(|_| value.into());
+    Ok((key.to_owned(), value))
+}
+
 /// Parses one of the names a library enum has in JSON.
 pub fn one_of<T>(names: &'static [&'static str]) -> impl TypedValueParser<Value = T>
 where
@@ -119,6 +129,16 @@ mod tests {
         );
         assert!(time("2026-13-01").is_err());
         assert!(time("yesterday!").is_err());
+    }
+
+    #[test]
+    fn metadata_is_json_or_a_plain_text() {
+        let parsed = |text| metadata(text).unwrap().1;
+        assert_eq!(parsed("n=7"), 7);
+        assert_eq!(parsed("a=b=c"), "b=c");
+        assert_eq!(parsed("a=\"7\""), "7");
+        assert_eq!(parsed("done=true"), true);
+        assert!(metadata("a").is_err());
     }
 
     #[test]

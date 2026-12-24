@@ -20,7 +20,7 @@ fn full_store() -> Fixture {
         paragraph("owls", 600)
     );
     s.put_document(&Document {
-        meta: json!({"tags": ["a", 1, null]}),
+        metadata: json!({"tags": ["a", 1, null]}),
         collection: Some("birds".into()),
         ..document("birds", "Birds", &long)
     })
@@ -172,7 +172,7 @@ fn a_damaged_export_leaves_an_empty_store() {
     let mut twice = lines.clone();
     twice.insert(1, lines[1]);
     let garbage = text.replacen("{\"type\":\"turn\"", "{\"type\":\"trun\"", 1);
-    let future = text.replacen("\"version\":1", "\"version\":2", 1);
+    let future = text.replacen("\"version\":2", "\"version\":3", 1);
     let after = format!("{text}{}\n", lines[1]);
     for (name, damaged) in [
         ("cut", cut),
@@ -204,11 +204,11 @@ fn small_store() -> Fixture {
     let s = &fixture.store;
     let note = document("note", "Note", "The heron nests in March.")
         .collection("birds")
-        .meta(json!({"tags": ["a", 1]}));
+        .metadata(json!({"tags": ["a", 1]}));
     let reference = s.put_document(&note).unwrap().references.remove(0);
     let turns = [
         turn("user", day(2), "Where does it nest?").author("Mira"),
-        turn("assistant", day(3), "By the weir."),
+        turn("assistant", day(3), "By the weir.").metadata(json!({"model": "m-1"})),
     ];
     s.put_turns("chat", &turns).unwrap();
     s.declare_relation(&RelationSpec::state("nests_in"))
@@ -234,14 +234,32 @@ fn small_store() -> Fixture {
     s.merge("mira", "miri").unwrap();
     s.put_vectors("toy", &[PassageVector::new(reference, vec![0.6, 0.8])])
         .unwrap();
+    s.set_min_similarity(Some(0.7)).unwrap();
     fixture
 }
 
-/// The file must never change: exports of released versions have this format. A new format gets a new version number, a
-/// second file, and an import that still reads this one.
+/// The files must never change: exports of released versions have these formats. A new format gets a new version number,
+/// another file, and an import that still reads the older ones.
 #[test]
-fn version_1_of_the_format_is_written_and_read_as_ever() {
+fn version_1_of_the_format_is_still_read() {
     let golden = include_str!("../../../tests/fixtures/export/version-1.jsonl");
+    let (_directory, store) = import(golden.as_bytes());
+    let store = store.unwrap();
+    let note = store.document("note").unwrap();
+    assert_eq!(note.metadata, json!({"tags": ["a", 1]}));
+    // Everything else is the same as in the current version.
+    let current = small_store().store;
+    let turns = |store: &Store| store.turns("chat").unwrap();
+    assert_eq!(turns(&store)[0], turns(&current)[0]);
+    assert_eq!(
+        store.history("heron", "nests_in").unwrap(),
+        current.history("heron", "nests_in").unwrap()
+    );
+}
+
+#[test]
+fn version_2_of_the_format_is_written_and_read_as_ever() {
+    let golden = include_str!("../../../tests/fixtures/export/version-2.jsonl");
     let written = String::from_utf8(export(&small_store().store)).unwrap();
     assert_eq!(written, golden);
     let (_directory, store) = import(golden.as_bytes());

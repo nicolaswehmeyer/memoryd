@@ -39,6 +39,12 @@ pub struct Search {
     /// Only this collection; can be repeated
     #[arg(long = "collection", value_name = "NAME")]
     collections: Vec<String>,
+    /// Only this collection and those below it, as in mira and mira/planner; can be repeated
+    #[arg(long = "collection-prefix", value_name = "NAME")]
+    collection_prefixes: Vec<String>,
+    /// Only sources and turns with this value in their metadata; can be repeated, then all must match
+    #[arg(long = "metadata", value_name = "KEY=VALUE", value_parser = input::metadata)]
+    metadata: Vec<(String, serde_json::Value)>,
     /// Only items from this time on: a date or an RFC 3339 time
     #[arg(long, value_name = "TIME", value_parser = input::time)]
     after: Option<Timestamp>,
@@ -78,6 +84,8 @@ impl Search {
             filter: Filter {
                 kinds: self.kinds,
                 collections: self.collections,
+                collection_prefixes: self.collection_prefixes,
+                metadata: self.metadata.into_iter().collect(),
                 after: self.after,
                 before: self.before,
                 ..Filter::default()

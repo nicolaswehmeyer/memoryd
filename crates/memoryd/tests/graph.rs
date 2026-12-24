@@ -2,8 +2,8 @@ mod common;
 
 use common::{Fixture, day, document, store, turn};
 use memoryd::{
-    Edge, Entity, Error, Item, NeighborQuery, Object, Observation, Origin, Reference, RelationKind,
-    RelationSpec, Timestamp,
+    Edge, Entity, Error, Item, Missing, NeighborQuery, Object, Observation, Origin, Reference,
+    RelationKind, RelationSpec, Timestamp,
 };
 use serde_json::json;
 
@@ -629,5 +629,40 @@ fn a_file_with_a_circle_of_merges_is_an_error() {
     assert!(matches!(
         fixture.store.link("a and b"),
         Err(Error::Storage(_))
+    ));
+}
+
+#[test]
+fn a_single_observation_can_be_deleted() {
+    let fixture = store();
+    let store = &fixture.store;
+    store
+        .declare_relation(&RelationSpec::state("lives_in"))
+        .unwrap();
+    let lives =
+        |place: &str, at| Observation::new("Mira", "lives_in", Object::entity(place)).at(at);
+    let (first, second) = (lives("Ellery", day(1)), lives("Quillhaven", day(5)));
+    store.observe(&[first.clone(), second.clone()]).unwrap();
+    let entry = &store.history("Mira", "lives_in").unwrap()[1];
+    assert_eq!(entry.observations, std::slice::from_ref(&second));
+
+    let deleted = store.delete_observation(&entry.observations[0]).unwrap();
+    assert_eq!((deleted.observations, deleted.entities), (1, 1));
+    let history = store.history("Mira", "lives_in").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].edge.valid_to, None);
+
+    // Nothing is stored exactly like these.
+    for other in [second, lives("Ellery", day(2)), first.clone().weight(2.0)] {
+        let failed = store.delete_observation(&other);
+        assert!(matches!(
+            failed,
+            Err(Error::NotFound(Missing::Observation { .. }))
+        ));
+    }
+    let timeless = Observation { at: None, ..first };
+    assert!(matches!(
+        store.delete_observation(&timeless),
+        Err(Error::InvalidInput { field, .. }) if field == "observation.at"
     ));
 }

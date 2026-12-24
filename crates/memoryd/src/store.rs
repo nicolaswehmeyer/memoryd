@@ -8,10 +8,10 @@ use crate::db::{self, Database, index, meta};
 use crate::sources::{CheckedDocument, CheckedTurns};
 use crate::vectors::{self, VectorCache};
 use crate::{
-    Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error, Filter, HistoryEntry, Hit,
-    Item, Language, Mention, NeighborQuery, Observation, Observed, Options, PassageSizes,
-    PassageVector, PendingVector, Query, Reference, RelationSpec, Reranker, Result, SourceInfo,
-    Stats, Stored, StoredTurn, Turn, graph, item, search, sources, transfer,
+    CollectionInfo, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error, Filter,
+    HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Observation, Observed, Options,
+    PassageSizes, PassageVector, PendingVector, Query, Reference, RelationSpec, Reranker, Result,
+    SourceInfo, Stats, Stored, StoredTurn, Turn, graph, item, search, sources, transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -290,6 +290,21 @@ impl Store {
         self.purge_after(deleted)
     }
 
+    /// Deletes a single turn with everything derived from it, as [`delete_source`](Self::delete_source) does for a whole
+    /// conversation. The other turns keep their references, and no later turn gets that of the deleted one. A
+    /// conversation without turns stays until it is deleted itself.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidInput`](crate::Error::InvalidInput) for a reference that is not that of a turn. A passage cannot be
+    /// deleted, because a document is stored as a whole.
+    pub fn delete_turn(&self, reference: &Reference) -> Result<Deleted> {
+        let deleted = self
+            .database
+            .write(|transaction| sources::delete_turn(transaction, reference))?;
+        self.purge_after(deleted)
+    }
+
     /// A whole document as it is stored, with [`Document::time`] set to its last change. Storing it again changes
     /// nothing.
     pub fn document(&self, id: &str) -> Result<Document> {
@@ -307,6 +322,12 @@ impl Store {
     pub fn source(&self, id: &str) -> Result<SourceInfo> {
         self.database
             .read(|connection| sources::info(connection, id))
+    }
+
+    /// The collections in use and how many documents and conversations each has, by name.
+    pub fn collections(&self, filter: &Filter) -> Result<Vec<CollectionInfo>> {
+        self.database
+            .read(|connection| sources::collections(connection, filter))
     }
 
     /// Documents and conversations that pass the filter, most recently updated first. The time limits apply to
@@ -554,6 +575,28 @@ impl Store {
     pub fn unmerge(&self, duplicate: &str) -> Result<()> {
         self.database
             .write(|transaction| graph::unmerge(transaction, duplicate))
+    }
+
+    /// Deletes one observation, and with it the entities that only existed because of it. What the others say about the
+    /// same fact stays, and a state that this one had ended goes on.
+    ///
+    /// The observation has to be the stored one in every field, as [`history`](Self::history) returns it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`](crate::Error::NotFound) when none is stored exactly like this, and
+    /// [`Error::InvalidInput`](crate::Error::InvalidInput) when it has no time.
+    pub fn delete_observation(&self, observation: &Observation) -> Result<Deleted> {
+        let deleted = self.database.write(|transaction| {
+            let redaction = &self.options.redaction;
+            let facts = graph::delete_observation(transaction, redaction, observation)?;
+            Ok(Deleted {
+                observations: facts.observations,
+                entities: facts.entities,
+                ..Deleted::default()
+            })
+        })?;
+        self.purge_after(deleted)
     }
 
     /// Deletes an entity, everything merged into it and every observation about them. Text that names it stays; delete

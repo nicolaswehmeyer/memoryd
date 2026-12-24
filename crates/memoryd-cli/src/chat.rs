@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use clap::Args;
 use memoryd::{Conversation, Timestamp, Turn};
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::failure::Failure;
 use crate::input::Input;
@@ -14,7 +15,7 @@ use crate::store::Location;
 /// Store conversation turns from JSON Lines
 ///
 /// Each line is one turn: {"conversation", "role", "text"} and optionally "author", "time" (RFC 3339), "title" and
-/// "collection". Turns with a time that are already stored are skipped, so a growing log can be imported again. Nothing
+/// "collection" of the conversation and "metadata" of the turn. Turns with a time that are already stored are skipped, so a growing log can be imported again. Nothing
 /// is stored when a line is malformed.
 #[derive(Args)]
 pub struct ImportChat {
@@ -32,6 +33,8 @@ struct Line {
     time: Option<Timestamp>,
     title: Option<String>,
     collection: Option<String>,
+    #[serde(default)]
+    metadata: Value,
 }
 
 impl ImportChat {
@@ -64,6 +67,7 @@ fn group(lines: Vec<Line>) -> Vec<(Conversation, Vec<Turn>)> {
         turns.push(Turn {
             author: line.author,
             time: line.time,
+            metadata: line.metadata,
             ..Turn::new(line.role, line.text)
         });
     }

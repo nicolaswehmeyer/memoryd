@@ -90,7 +90,8 @@ pub use graph::{
 pub use hooks::{Embedder, ModelError, Reranker};
 pub use item::{EntityItem, Item, Passage, PassageItem, StoredTurn, TurnItem};
 pub use model::{
-    Conversation, Deleted, Document, Filter, ItemKind, SourceInfo, SourceKind, Stats, Stored, Turn,
+    CollectionInfo, Conversation, Deleted, Document, Filter, ItemKind, SourceInfo, SourceKind,
+    Stats, Stored, Turn,
 };
 pub use options::{ColumnWeights, Options, PassageSizes, Tuning};
 pub use redact::{RedactError, Redacted, Redaction, Redactor};

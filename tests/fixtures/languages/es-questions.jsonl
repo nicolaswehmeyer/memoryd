@@ -1,0 +1,14 @@
+{"question": "¿Cuándo viene el fontanero por la caldera?", "gold": ["doc:caldera#0"], "paraphrase": false}
+{"question": "¿Dónde está la bicicleta?", "gold": ["doc:bicicleta#0"], "paraphrase": false}
+{"question": "¿Cuándo ensaya el coro?", "gold": ["doc:coro#0"], "paraphrase": false}
+{"question": "¿Hasta cuándo dura el contrato de alquiler?", "gold": ["doc:contrato#0"], "paraphrase": false}
+{"question": "¿Quién tiene la llave de repuesto?", "gold": ["doc:llaves#0"], "paraphrase": false}
+{"question": "¿Cuándo se entrega la declaración de la renta?", "gold": ["doc:impuestos#0"], "paraphrase": false}
+{"question": "¿Adónde viajamos en verano?", "gold": ["doc:vacaciones#0"], "paraphrase": true}
+{"question": "¿Qué medicina recibe nuestra mascota?", "gold": ["doc:gato#0"], "paraphrase": true}
+{"question": "¿Cómo se conecta mi amigo a internet?", "gold": ["doc:wifi#0"], "paraphrase": true}
+{"question": "¿Con qué frecuencia riego las plantas?", "gold": ["doc:huerto#0"], "paraphrase": true}
+{"question": "¿Cuándo recogemos a la yaya en la estación?", "gold": ["doc:visita#0"], "paraphrase": true}
+{"question": "¿Quién me puede abrir si me quedo fuera de casa?", "gold": ["doc:llaves#0"], "paraphrase": true}
+{"question": "¿Con cuánta antelación puedo dejar el piso?", "gold": ["doc:contrato#0"], "paraphrase": true}
+{"question": "¿Cuánto tiempo pasa la hogaza en el horno?", "gold": ["doc:pan#0"], "paraphrase": true}

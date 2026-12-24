@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use memoryd::{Filter, Options, Store};
+use memoryd::{Filter, Options, Reference, Store};
 use serde::Serialize;
 
 use crate::failure::Failure;
+use crate::input;
 use crate::models::Models;
 use crate::output::Output;
 use crate::render;
@@ -94,16 +95,26 @@ pub fn close<T>(store: Store, result: Result<T, Failure>) -> Result<T, Failure> 
     }
 }
 
-/// Delete a document or conversation and every fact found in it
+/// Delete a document, a conversation or a single turn, and every fact found in it
 #[derive(Args)]
 pub struct Delete {
     /// Id of the source, as `memoryd sources` lists it
-    source: String,
+    #[arg(required_unless_present = "turn")]
+    source: Option<String>,
+    /// A single turn instead, as turn:<source>#<n>
+    #[arg(long, value_name = "REF", value_parser = input::reference, conflicts_with = "source")]
+    turn: Option<Reference>,
 }
 
 impl Delete {
     pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
-        location.with(|store| output.one(&store.delete_source(&self.source)?, render::deleted))
+        location.with(|store| {
+            let deleted = match (&self.turn, &self.source) {
+                (Some(turn), _) => store.delete_turn(turn)?,
+                (None, source) => store.delete_source(source.as_deref().unwrap_or_default())?,
+            };
+            output.one(&deleted, render::deleted)
+        })
     }
 }
 

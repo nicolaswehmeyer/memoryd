@@ -106,6 +106,8 @@ impl Server {
                 filter: Filter {
                     kinds: search.kinds,
                     collections: search.collections,
+                    collection_prefixes: search.collection_prefixes,
+                    metadata: search.metadata,
                     after: search.after,
                     before: search.before,
                     ..Filter::default()
@@ -262,7 +264,7 @@ impl Server {
             .await
     }
 
-    /// Delete a document or conversation with every fact found in it, or an entity with every fact about it. This
+    /// Delete a document, a conversation or a single turn with every fact found in it, or an entity with every fact about it. This
     /// cannot be undone. Use it only when the user asked to forget something. Text that merely names a deleted entity
     /// stays until its source is deleted. Returns how much was deleted.
     #[tool(annotations(
@@ -279,6 +281,7 @@ impl Server {
         self.run(context, move |store| {
             let deleted = match forget.kind {
                 ForgetKind::Source => store.delete_source(&forget.id),
+                ForgetKind::Turn => forget.id.parse().and_then(|turn| store.delete_turn(&turn)),
                 ForgetKind::Entity => store.delete_entity(&forget.id),
             }
             .map_err(explain)?;

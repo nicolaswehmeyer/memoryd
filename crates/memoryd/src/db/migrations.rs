@@ -6,7 +6,7 @@ use super::{enable_wal, meta};
 use crate::{Error, Options, Result, text};
 
 /// Step `n` brings a file from version `n` to `n + 1`. Released steps never change; new ones are added at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql")];
+const STEPS: &[&str] = &[include_str!("schema.sql"), include_str!("metadata.sql")];
 
 /// The schema version this build writes.
 pub(crate) const SCHEMA_VERSION: u32 = STEPS.len() as u32;
@@ -78,6 +78,26 @@ mod tests {
         assert!(STEPS[0].contains(&format!("tokenchars '{}'", crate::text::JOINERS)));
     }
 
+    #[test]
+    fn metadata_survives_its_new_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.db");
+        let mut connection = Connection::open(&path).unwrap();
+        let transaction = connection.transaction().unwrap();
+        upgrade(&transaction, 0, &STEPS[..1]).unwrap();
+        meta::set_languages(&transaction, &[]).unwrap();
+        transaction
+            .execute_batch(
+                "INSERT INTO sources (kind, name, created, updated, meta, next_n) \
+                 VALUES ('document', 'a', 0, 0, '{\"n\":1}', 0)",
+            )
+            .unwrap();
+        transaction.commit().unwrap();
+        drop(connection);
+        let store = Store::open(&path, Options::default()).unwrap();
+        assert_eq!(store.source("a").unwrap().metadata["n"], 1);
+    }
+
     /// A build that knows one more step opens a file written by this one.
     #[test]
     fn an_older_file_is_upgraded_and_keeps_its_content() {
@@ -91,6 +111,7 @@ mod tests {
 
         let next = [
             STEPS[0],
+            STEPS[1],
             "ALTER TABLE sources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
         ];
         let mut connection = Connection::open(&path).unwrap();
@@ -106,17 +127,14 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!((found, pinned), (2, 0));
+        assert_eq!((found, pinned), (SCHEMA_VERSION + 1, 0));
         drop(connection);
 
         // For this build the upgraded file is one from the future.
         let error = Store::open(&path, Options::default()).err().unwrap();
         assert!(matches!(
             error,
-            Error::NewerSchema {
-                found: 2,
-                supported: 1
-            }
+            Error::NewerSchema { found, supported } if found == supported + 1
         ));
     }
 

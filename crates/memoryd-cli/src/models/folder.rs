@@ -30,9 +30,14 @@ pub struct Folder {
 
 impl Folder {
     fn root(&self) -> Result<PathBuf, Failure> {
-        self.models_folder.clone().or_else(cache_folder).ok_or_else(|| {
-            Failure::Failed("no cache folder; name one with --models or MEMORYD_MODELS".to_owned())
-        })
+        self.models_folder
+            .clone()
+            .or_else(cache_folder)
+            .ok_or_else(|| {
+                Failure::Failed(
+                    "no cache folder; name one with --models or MEMORYD_MODELS".to_owned(),
+                )
+            })
     }
 
     pub fn of(&self, model: Model) -> Result<PathBuf, Failure> {

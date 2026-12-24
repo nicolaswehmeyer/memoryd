@@ -38,11 +38,20 @@ pub struct Observe {
     /// Where it was found: a reference or a source id; the fact is deleted together with it
     #[arg(long, value_name = "REF|ID", requires = "subject")]
     source: Option<String>,
+    /// Delete the fact with exactly these values instead of storing it
+    #[arg(long, requires_all = ["subject", "at"])]
+    remove: bool,
 }
 
 impl Observe {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
+        let remove = self.remove;
         let observations = match self.into_observation() {
+            Some(observation) if remove => {
+                return location.with(|store| {
+                    output.one(&store.delete_observation(&observation)?, render::deleted)
+                });
+            }
             Some(observation) => vec![observation],
             None if io::stdin().is_terminal() => {
                 return Err(Failure::Usage(

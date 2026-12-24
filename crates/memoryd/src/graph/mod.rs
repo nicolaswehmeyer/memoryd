@@ -17,6 +17,6 @@ pub(crate) use read::{
     entity, entity_info, evidence, find_entities, history, list, neighbors, observation, strongest,
 };
 pub(crate) use write::{
-    RemovedFacts, declare_relation, delete_entity, merge, observe, put_entity, remove_observations,
-    restore_merge, unmerge,
+    RemovedFacts, declare_relation, delete_entity, delete_observation, merge, observe, put_entity,
+    remove_observations, restore_merge, unmerge,
 };

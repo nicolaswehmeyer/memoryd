@@ -1,7 +1,7 @@
 //! Writing, listing and deleting documents and conversations.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -13,8 +13,8 @@ use crate::model::{check_key, check_text};
 use crate::passage::{self, Passage};
 use crate::redact::{Redaction, RedactionPass};
 use crate::{
-    Conversation, Deleted, Document, Error, Filter, ItemKind, PassageSizes, Reference, Result,
-    SourceInfo, SourceKind, Stored, Timestamp, Turn, graph, vectors,
+    CollectionInfo, Conversation, Deleted, Document, Error, Filter, ItemKind, PassageSizes,
+    Reference, Result, SourceInfo, SourceKind, Stored, Timestamp, Turn, graph, vectors,
 };
 
 /// The row of a source as far as writing needs it.
@@ -32,7 +32,7 @@ pub(crate) struct SourceRow {
 pub(crate) fn find(connection: &Connection, name: &str) -> Result<Option<SourceRow>> {
     let row = connection
         .prepare_cached(
-            "SELECT id, kind, title, collection, created, updated, meta, next_n \
+            "SELECT id, kind, title, collection, created, updated, metadata, next_n \
              FROM sources WHERE name = ?1",
         )?
         .query_row([name], |row| {
@@ -124,7 +124,7 @@ fn first_n(connection: &Connection) -> Result<u32> {
 pub(crate) fn insert(connection: &Connection, source: &NewSource<'_>) -> Result<i64> {
     connection
         .prepare_cached(
-            "INSERT INTO sources (kind, name, title, collection, created, updated, meta, next_n) \
+            "INSERT INTO sources (kind, name, title, collection, created, updated, metadata, next_n) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?
         .execute(params![
@@ -170,14 +170,14 @@ impl<'a> CheckedDocument<'a> {
         let mut redaction = RedactionPass::new(redaction);
         let title = redaction.optional(document.title.as_deref())?;
         let text = redaction.text(&document.text)?;
-        let meta = redaction.json(&document.meta)?;
+        let meta = redaction.json(&document.metadata)?;
         check_optional_text("document.title", title.as_deref())?;
         check_text("document.text", &text)?;
         Ok(Self {
             document,
             title,
             text,
-            meta: meta_text("document.meta", &meta)?,
+            meta: meta_text("document.metadata", &meta)?,
             redacted: redaction.changed,
         })
     }
@@ -300,7 +300,7 @@ pub(crate) fn put_document(
     };
     connection
         .prepare_cached(
-            "UPDATE sources SET collection = ?2, meta = ?3, next_n = ?4, \
+            "UPDATE sources SET collection = ?2, metadata = ?3, next_n = ?4, \
              created = coalesce(?5, created), updated = coalesce(?6, updated) WHERE id = ?1",
         )?
         .execute(params![
@@ -357,6 +357,8 @@ pub(crate) struct CheckedTurns<'a> {
     /// The outer `None` leaves what is stored, the inner one removes it.
     meta: Option<Option<String>>,
     texts: Vec<Cow<'a, str>>,
+    /// The metadata of each turn.
+    metadata: Vec<Option<String>>,
     redacted: usize,
 }
 
@@ -378,12 +380,17 @@ impl<'a> CheckedTurns<'a> {
         let mut redaction = RedactionPass::new(redaction);
         let title = redaction.optional(conversation.title.as_deref())?;
         check_optional_text("conversation.title", title.as_deref())?;
-        let meta = match &conversation.meta {
-            Some(meta) => Some(meta_text("conversation.meta", &redaction.json(meta)?)?),
+        let meta = match &conversation.metadata {
+            Some(meta) => Some(meta_text("conversation.metadata", &redaction.json(meta)?)?),
             None => None,
         };
         let mut texts = Vec::with_capacity(turns.len());
+        let mut metadata = Vec::with_capacity(turns.len());
         for turn in turns {
+            metadata.push(meta_text(
+                "turn.metadata",
+                &redaction.json(&turn.metadata)?,
+            )?);
             let text = redaction.text(&turn.text)?;
             check_text("turn.text", &text)?;
             texts.push(text);
@@ -394,6 +401,7 @@ impl<'a> CheckedTurns<'a> {
             title,
             meta,
             texts,
+            metadata,
             redacted: redaction.changed,
         })
     }
@@ -416,6 +424,7 @@ pub(crate) fn put_turns(
         title,
         meta,
         texts,
+        metadata,
         redacted,
     } = checked;
     let turns = *turns;
@@ -462,8 +471,9 @@ pub(crate) fn put_turns(
         .query_row([source_id], |row| row.get(0))?;
 
     let mut references = Vec::with_capacity(turns.len());
-    let (mut added, mut unchanged) = (0, 0);
-    for ((turn, text), passages) in turns.iter().zip(texts).zip(passages) {
+    let (mut added, mut unchanged, mut turns_changed) = (0, 0, false);
+    let contents = texts.iter().zip(metadata).zip(passages);
+    for (turn, ((text, metadata), passages)) in turns.iter().zip(contents) {
         // Only a turn with a time of its own can be recognised. Without one, `ok` said twice is two turns.
         let known = turn.time.and_then(|time| {
             let key: TurnKey<'_> = (time, &turn.role, turn.author.as_deref(), text.clone());
@@ -472,12 +482,22 @@ pub(crate) fn put_turns(
         let n = match known {
             Some(n) => {
                 unchanged += 1;
+                if metadata.is_some() {
+                    turns_changed |= connection
+                        .prepare_cached(
+                            "UPDATE turns SET metadata = ?3 \
+                             WHERE source_id = ?1 AND n = ?2 AND metadata IS NOT ?3",
+                        )?
+                        .execute(params![source_id, n, metadata])?
+                        > 0;
+                }
                 n
             }
             None => {
                 added += 1;
                 let n = next_number(&mut next_n)?;
-                insert_turn(connection, source_id, n, turn, turn.time.unwrap_or(now))?;
+                let time = turn.time.unwrap_or(now);
+                insert_turn(connection, source_id, n, turn, time, metadata.as_deref())?;
                 for (part, passage) in (0..).zip(passages) {
                     index::insert(
                         connection,
@@ -504,7 +524,7 @@ pub(crate) fn put_turns(
     } else {
         (Some(first_time.as_millis()), Some(last_time.as_millis()))
     };
-    let metadata_changed = existing.is_some_and(|row| {
+    let source_changed = existing.is_some_and(|row| {
         title.is_some() && row.title.as_deref() != title.as_deref()
             || conversation.collection.is_some() && row.collection != conversation.collection
             || meta.as_ref().is_some_and(|meta| row.meta != *meta)
@@ -512,7 +532,7 @@ pub(crate) fn put_turns(
     connection
         .prepare_cached(
             "UPDATE sources SET next_n = ?2, collection = coalesce(?3, collection), \
-             meta = CASE WHEN ?4 THEN ?5 ELSE meta END, \
+             metadata = CASE WHEN ?4 THEN ?5 ELSE metadata END, \
              created = min(created, coalesce(?6, created)), \
              updated = max(updated, coalesce(?7, updated)) WHERE id = ?1",
         )?
@@ -534,7 +554,7 @@ pub(crate) fn put_turns(
         unchanged,
         removed: 0,
         observations_removed: 0,
-        metadata_changed,
+        metadata_changed: source_changed || turns_changed,
         redacted: *redacted,
     })
 }
@@ -545,17 +565,20 @@ pub(crate) fn insert_turn(
     n: u32,
     turn: &Turn,
     time: Timestamp,
+    metadata: Option<&str>,
 ) -> Result<()> {
     connection
         .prepare_cached(
-            "INSERT INTO turns (source_id, n, role, author, time) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO turns (source_id, n, role, author, time, metadata) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?
         .execute(params![
             source_id,
             n,
             turn.role,
             turn.author,
-            time.as_millis()
+            time.as_millis(),
+            metadata
         ])?;
     Ok(())
 }
@@ -677,6 +700,43 @@ pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
     })
 }
 
+pub(crate) fn delete_turn(connection: &Connection, reference: &Reference) -> Result<Deleted> {
+    if !matches!(reference, Reference::Turn { .. }) {
+        let reason = format!("{reference} is not a turn");
+        return Err(Error::invalid("reference", reason));
+    }
+    let (source, n) = resolve(connection, reference)?;
+    let facts = graph::remove_observations(connection, source, Some(n))?;
+    let passages: Vec<i64> = connection
+        .prepare_cached("SELECT id FROM passages WHERE source_id = ?1 AND n = ?2")?
+        .query_map(params![source, n], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut vectors = 0;
+    for passage in &passages {
+        vectors += usize::from(index::delete(connection, *passage)?);
+    }
+    vectors::forget_model_if_unused(connection)?;
+    let turns = connection
+        .prepare_cached("DELETE FROM turns WHERE source_id = ?1 AND n = ?2")?
+        .execute(params![source, n])?;
+    connection
+        .prepare_cached(
+            "UPDATE sources SET \
+             created = coalesce((SELECT min(time) FROM turns WHERE source_id = ?1), created), \
+             updated = coalesce((SELECT max(time) FROM turns WHERE source_id = ?1), updated) \
+             WHERE id = ?1",
+        )?
+        .execute([source])?;
+    Ok(Deleted {
+        passages: passages.len(),
+        turns,
+        vectors,
+        observations: facts.observations,
+        entities: facts.entities,
+        purged: false,
+    })
+}
+
 pub(crate) fn info(connection: &Connection, id: &str) -> Result<SourceInfo> {
     let row = find(connection, id)?.ok_or_else(|| Error::missing_source(id))?;
     row.into_info(id.to_owned())
@@ -701,27 +761,39 @@ impl SourceRow {
             collection: self.collection,
             created: self.created,
             updated: self.updated,
-            meta: parse_meta(self.meta)?,
+            metadata: parse_meta(self.meta)?,
         })
     }
 }
 
 /// Conditions on rows of `sources` for the kinds and collections of a filter, with their parameters.
-fn conditions(filter: &Filter) -> (Vec<&'static str>, Vec<String>) {
+fn conditions(filter: &Filter) -> (Vec<String>, Vec<SqlValue>) {
     let mut conditions = Vec::new();
-    let mut values = Vec::new();
+    let mut values: Vec<SqlValue> = Vec::new();
     match (
         filter.allows_kind(ItemKind::Document),
         filter.allows_kind(ItemKind::Turn),
     ) {
         (true, true) => {}
-        (true, false) => conditions.push("kind = 'document'"),
-        (false, true) => conditions.push("kind = 'conversation'"),
-        (false, false) => conditions.push("FALSE"),
+        (true, false) => conditions.push("kind = 'document'".to_owned()),
+        (false, true) => conditions.push("kind = 'conversation'".to_owned()),
+        (false, false) => conditions.push("FALSE".to_owned()),
     }
+    let mut labels = Vec::new();
     if !filter.collections.is_empty() {
-        conditions.push("collection IN (SELECT value FROM json_each(?))");
-        values.push(json_list(&filter.collections));
+        labels.push("collection IN (SELECT value FROM json_each(?))");
+        values.push(json_list(&filter.collections).into());
+    }
+    for prefix in &filter.collection_prefixes {
+        // Two ranges, so that the index finds them. `0` is the character after `/`.
+        labels.push("collection = ? OR (collection >= ? AND collection < ?)");
+        let prefix = prefix.trim_end_matches('/');
+        values.push(prefix.to_owned().into());
+        values.push(format!("{prefix}/").into());
+        values.push(format!("{prefix}0").into());
+    }
+    if !labels.is_empty() {
+        conditions.push(format!("({})", labels.join(" OR ")));
     }
     (conditions, values)
 }
@@ -734,35 +806,64 @@ fn json_list(items: &[String]) -> String {
         .to_string()
 }
 
+/// The collections of the sources that pass the filter.
+pub(crate) fn collections(connection: &Connection, filter: &Filter) -> Result<Vec<CollectionInfo>> {
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    if *filter == Filter::default() {
+        let mut statement = connection.prepare_cached(
+            "SELECT collection, count(*) FROM sources WHERE collection IS NOT NULL GROUP BY collection",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, u32>(1)?)))?;
+        for row in rows {
+            let (collection, sources) = row?;
+            found.insert(collection, sources as usize);
+        }
+    } else {
+        for collection in list(connection, filter, usize::MAX)?
+            .into_iter()
+            .filter_map(|source| source.collection)
+        {
+            *found.entry(collection).or_default() += 1;
+        }
+    }
+    let info = |(name, sources)| CollectionInfo { name, sources };
+    Ok(found.into_iter().map(info).collect())
+}
+
 /// Sources that pass the filter, most recently updated first.
 pub(crate) fn list(
     connection: &Connection,
     filter: &Filter,
     limit: usize,
 ) -> Result<Vec<SourceInfo>> {
-    let (mut conditions, values) = conditions(filter);
-    let mut values: Vec<SqlValue> = values.into_iter().map(SqlValue::from).collect();
+    let (mut conditions, mut values) = conditions(filter);
     if let Some(after) = filter.after {
-        conditions.push("updated >= ?");
+        conditions.push("updated >= ?".to_owned());
         values.push(after.as_millis().into());
     }
     if let Some(before) = filter.before {
-        conditions.push("updated < ?");
+        conditions.push("updated < ?".to_owned());
         values.push(before.as_millis().into());
     }
     if !filter.exclude_sources.is_empty() {
-        conditions.push("name NOT IN (SELECT value FROM json_each(?))");
+        conditions.push("name NOT IN (SELECT value FROM json_each(?))".to_owned());
         values.push(json_list(&filter.exclude_sources).into());
     }
-    values.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT kind, name, title, collection, created, updated, meta FROM sources {} \
-         ORDER BY updated DESC, id DESC LIMIT ?",
+        "SELECT kind, name, title, collection, created, updated, metadata FROM sources {} \
+         ORDER BY updated DESC, id DESC",
         where_clause(&conditions)
     ))?;
     let mut rows = statement.query(params_from_iter(values))?;
     let mut found = Vec::new();
-    while let Some(row) = rows.next()? {
+    // Read row by row, so nothing behind the limit is looked at.
+    while found.len() < limit
+        && let Some(row) = rows.next()?
+    {
+        let metadata = parse_meta(row.get(6)?)?;
+        if !filter.allows_metadata(&metadata, &Value::Null) {
+            continue;
+        }
         found.push(SourceInfo {
             id: row.get(1)?,
             kind: SourceKind::parse(row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?)?,
@@ -770,18 +871,24 @@ pub(crate) fn list(
             collection: row.get(3)?,
             created: timestamp(row, 4)?,
             updated: timestamp(row, 5)?,
-            meta: parse_meta(row.get(6)?)?,
+            metadata,
         });
     }
     Ok(found)
 }
 
-fn where_clause(conditions: &[&str]) -> String {
+fn where_clause(conditions: &[String]) -> String {
     if conditions.is_empty() {
         String::new()
     } else {
         format!("WHERE {}", conditions.join(" AND "))
     }
+}
+
+fn has_turns_with_metadata(connection: &Connection, source: i64) -> Result<bool> {
+    Ok(connection
+        .prepare_cached("SELECT 1 FROM turns WHERE source_id = ?1 AND metadata IS NOT NULL")?
+        .exists([source])?)
 }
 
 /// The passages a filter lets through, worked out once for a search.
@@ -803,12 +910,19 @@ impl Scope {
             scope.excluded.extend::<Option<i64>>(id);
         }
         let (conditions, values) = conditions(filter);
-        if conditions.is_empty() && filter.after.is_none() && filter.before.is_none() {
+        if conditions.is_empty()
+            && filter.after.is_none()
+            && filter.before.is_none()
+            && filter.metadata.is_empty()
+        {
             return Ok(scope);
         }
 
+        // Reading it takes the index out of the search, so it is left alone unless somebody asks.
+        let by_metadata = !filter.metadata.is_empty();
+        let metadata = if by_metadata { "metadata" } else { "NULL" };
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT id, kind = 'conversation', created, updated FROM sources {}",
+            "SELECT id, kind = 'conversation', created, updated, {metadata} FROM sources {}",
             where_clause(&conditions)
         ))?;
         let mut rows = statement.query(params_from_iter(values))?;
@@ -819,11 +933,20 @@ impl Scope {
                 continue;
             }
             let (created, updated) = (timestamp(row, 2)?, timestamp(row, 3)?);
+            let metadata = parse_meta(row.get(4)?)?;
+            let is_allowed = filter.allows_metadata(&metadata, &Value::Null);
             let is_conversation: bool = row.get(1)?;
             if !is_conversation {
-                if filter.allows_time(updated) {
+                if is_allowed && filter.allows_time(updated) {
                     sources.insert(id);
                 }
+                continue;
+            }
+            if by_metadata && has_turns_with_metadata(connection, id)? {
+                scope.add_turns(connection, id, filter, &metadata)?;
+                continue;
+            }
+            if !is_allowed {
                 continue;
             }
             // Every turn lies between the two times.
@@ -832,23 +955,34 @@ impl Scope {
             } else if filter.after.is_none_or(|after| updated >= after)
                 && filter.before.is_none_or(|before| created < before)
             {
-                scope.add_turns(connection, id, filter)?;
+                scope.add_turns(connection, id, filter, &metadata)?;
             }
         }
         scope.sources = Some(sources);
         Ok(scope)
     }
 
-    fn add_turns(&mut self, connection: &Connection, source: i64, filter: &Filter) -> Result<()> {
+    fn add_turns(
+        &mut self,
+        connection: &Connection,
+        source: i64,
+        filter: &Filter,
+        metadata: &Value,
+    ) -> Result<()> {
         let mut statement = connection.prepare_cached(
-            "SELECT p.id FROM turns t INDEXED BY turns_by_time \
+            "SELECT p.id, t.metadata FROM turns t INDEXED BY turns_by_time \
              JOIN passages p ON p.source_id = t.source_id AND p.n = t.n \
              WHERE t.source_id = ?1 AND t.time >= ?2 AND t.time < ?3",
         )?;
         let after = filter.after.map_or(i64::MIN, Timestamp::as_millis);
         let before = filter.before.map_or(i64::MAX, Timestamp::as_millis);
-        for passage in statement.query_map([source, after, before], |row| row.get(0))? {
-            self.passages.insert(passage?);
+        let mut rows = statement.query([source, after, before])?;
+        while let Some(row) = rows.next()? {
+            if filter.metadata.is_empty()
+                || filter.allows_metadata(metadata, &parse_meta(row.get(1)?)?)
+            {
+                self.passages.insert(row.get(0)?);
+            }
         }
         Ok(())
     }

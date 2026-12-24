@@ -24,7 +24,8 @@ use crate::{
 };
 
 /// Raise this when the meaning of a record changes or a field is added that a reader must not ignore.
-const FORMAT_VERSION: u32 = 1;
+/// Version 1 had no metadata for turns, and that of a source was called `meta`.
+const FORMAT_VERSION: u32 = 2;
 /// Longest line an import reads. A text may have [`MAX_TEXT_BYTES`](crate::model::MAX_TEXT_BYTES), and JSON needs up to
 /// six bytes for one.
 const MAX_LINE_BYTES: u64 = 8 * crate::model::MAX_TEXT_BYTES as u64;
@@ -52,8 +53,8 @@ enum Record {
         collection: Option<String>,
         created: Timestamp,
         updated: Timestamp,
-        #[serde(default)]
-        meta: Value,
+        #[serde(default, alias = "meta")]
+        metadata: Value,
         next_n: u32,
     },
     /// Of the document above.
@@ -68,6 +69,8 @@ enum Record {
         role: String,
         author: Option<String>,
         time: Timestamp,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        metadata: Value,
         parts: Vec<Piece>,
     },
     Relation {
@@ -218,7 +221,7 @@ impl Output<'_> {
 
 fn export_sources(connection: &Connection, output: &mut Output<'_>) -> Result<()> {
     let mut statement = connection.prepare(
-        "SELECT id, name, kind, title, collection, created, updated, meta, next_n FROM sources ORDER BY id",
+        "SELECT id, name, kind, title, collection, created, updated, metadata, next_n FROM sources ORDER BY id",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
@@ -231,7 +234,7 @@ fn export_sources(connection: &Connection, output: &mut Output<'_>) -> Result<()
             collection: row.get(4)?,
             created: timestamp(row, 5)?,
             updated: timestamp(row, 6)?,
-            meta: parse_meta(row.get(7)?)?,
+            metadata: parse_meta(row.get(7)?)?,
             next_n: row.get(8)?,
         })?;
         match kind {
@@ -261,7 +264,7 @@ fn export_passages(connection: &Connection, source_id: i64, output: &mut Output<
 
 fn export_turns(connection: &Connection, source_id: i64, output: &mut Output<'_>) -> Result<()> {
     let mut turns = connection.prepare_cached(
-        "SELECT n, role, author, time FROM turns WHERE source_id = ?1 ORDER BY n",
+        "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 ORDER BY n",
     )?;
     let mut pieces = connection.prepare_cached(
         "SELECT heading, text FROM passages WHERE source_id = ?1 AND n = ?2 ORDER BY part",
@@ -282,6 +285,7 @@ fn export_turns(connection: &Connection, source_id: i64, output: &mut Output<'_>
             role: row.get(1)?,
             author: row.get(2)?,
             time: timestamp(row, 3)?,
+            metadata: parse_meta(row.get(4)?)?,
             parts,
         })?;
     }
@@ -410,7 +414,7 @@ pub(crate) fn import(
                 vector_model,
                 vector_min_similarity,
             } if records == 0 => {
-                if version != FORMAT_VERSION {
+                if !(1..=FORMAT_VERSION).contains(&version) {
                     let reason = format!("format version {version} is not supported");
                     return Err(at_line(malformed(reason)));
                 }
@@ -495,7 +499,7 @@ impl Import<'_> {
                 collection,
                 created,
                 updated,
-                meta,
+                metadata,
                 next_n,
             } => {
                 check_key("source.id", &id)?;
@@ -504,7 +508,7 @@ impl Import<'_> {
                 }
                 let mut redaction = RedactionPass::new(self.redaction);
                 let title = redaction.optional(title.as_deref())?;
-                let meta = meta_text("source.meta", &redaction.json(&meta)?)?;
+                let metadata = meta_text("source.metadata", &redaction.json(&metadata)?)?;
                 let row = sources::insert(
                     self.connection,
                     &NewSource {
@@ -514,7 +518,7 @@ impl Import<'_> {
                         collection: collection.as_deref(),
                         created,
                         updated,
-                        meta: meta.as_deref(),
+                        meta: metadata.as_deref(),
                         next_n,
                     },
                 )?;
@@ -532,6 +536,7 @@ impl Import<'_> {
                 role,
                 author,
                 time,
+                metadata,
                 parts,
             } => {
                 check_key("turn.role", &role)?;
@@ -547,7 +552,9 @@ impl Import<'_> {
                     ..Turn::new(role, "")
                 };
                 // Before its pieces, because the author is part of their index entries.
-                sources::insert_turn(self.connection, source, n, &turn, time)?;
+                let metadata = RedactionPass::new(self.redaction).json(&metadata)?;
+                let metadata = meta_text("turn.metadata", &metadata)?;
+                sources::insert_turn(self.connection, source, n, &turn, time, metadata.as_deref())?;
                 self.pieces(SourceKind::Conversation, n, &parts)
             }
             Record::Relation {

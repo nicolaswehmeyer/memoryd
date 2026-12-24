@@ -388,8 +388,9 @@ pub(crate) fn evidence(
     filter: &Filter,
 ) -> Result<Option<Evidence>> {
     let mut statement = connection.prepare_cached(
-        "SELECT o.at, o.source_id, o.n, s.name, s.collection FROM observations o \
-         LEFT JOIN sources s ON s.id = o.source_id \
+        "SELECT o.at, o.source_id, o.n, s.name, s.collection, s.metadata, t.metadata \
+         FROM observations o LEFT JOIN sources s ON s.id = o.source_id \
+         LEFT JOIN turns t ON t.source_id = o.source_id AND t.n = o.n \
          WHERE o.edge_id = ?1 AND o.at <= ?2 ORDER BY o.at DESC, o.id DESC",
     )?;
     let mut rows = statement.query(params![edge, at.as_millis()])?;
@@ -399,6 +400,11 @@ pub(crate) fn evidence(
         let collection: Option<String> = row.get(4)?;
         if !filter.allows_time(timestamp(row, 0)?)
             || !filter.allows_source(name.as_deref().unwrap_or(""), collection.as_deref())
+        {
+            continue;
+        }
+        if !filter.metadata.is_empty()
+            && !filter.allows_metadata(&parse_meta(row.get(5)?)?, &parse_meta(row.get(6)?)?)
         {
             continue;
         }

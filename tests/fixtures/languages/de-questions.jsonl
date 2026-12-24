@@ -1,0 +1,14 @@
+{"question": "Wann kommt der Installateur wegen der Heizung?", "gold": ["doc:heizung#0"], "paraphrase": false}
+{"question": "Wo steht das Fahrrad?", "gold": ["doc:fahrrad#0"], "paraphrase": false}
+{"question": "Wann probt der Chor?", "gold": ["doc:chor#0"], "paraphrase": false}
+{"question": "Bis wann läuft der Mietvertrag?", "gold": ["doc:vertrag#0"], "paraphrase": false}
+{"question": "Wo liegt der Ersatzschlüssel?", "gold": ["doc:schluessel#0"], "paraphrase": false}
+{"question": "Wann ist die Steuererklärung fällig?", "gold": ["doc:steuer#0"], "paraphrase": false}
+{"question": "Wohin reisen wir im Sommer?", "gold": ["doc:urlaub#0"], "paraphrase": true}
+{"question": "Welche Medizin nimmt unser Haustier?", "gold": ["doc:katze#0"], "paraphrase": true}
+{"question": "Wie kommt mein Freund hier ins Internet?", "gold": ["doc:wlan#0"], "paraphrase": true}
+{"question": "Wie oft muss ich die Pflanzen gießen?", "gold": ["doc:garten#0"], "paraphrase": true}
+{"question": "Wann holen wir die Großmutter vom Bahnhof ab?", "gold": ["doc:besuch#0"], "paraphrase": true}
+{"question": "Wer könnte mir aufsperren, wenn ich mich ausgesperrt habe?", "gold": ["doc:schluessel#0"], "paraphrase": true}
+{"question": "Mit welcher Frist kann ich aus der Wohnung ausziehen?", "gold": ["doc:vertrag#0"], "paraphrase": true}
+{"question": "Wie lange muss der Laib in den Ofen?", "gold": ["doc:brot#0"], "paraphrase": true}

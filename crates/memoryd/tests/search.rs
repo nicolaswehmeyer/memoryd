@@ -3,8 +3,10 @@ mod common;
 use common::{Fixture, day, document, paragraph, references, store, turn};
 use memoryd::{
     Channel, Channels, Document, Entity, Error, Filter, Fusion, ItemKind, Language, Mode,
-    ModelError, Object, Observation, Options, Origin, PassageVector, Query, Reranker, Tuning, Turn,
+    ModelError, Object, Observation, Options, Origin, PassageVector, Query, Reference, Reranker,
+    Tuning, Turn,
 };
+use serde_json::json;
 
 fn small_store() -> Fixture {
     let fixture = store();
@@ -934,4 +936,118 @@ fn a_reranker_has_to_score_everything() {
         .store
         .search_reranked("zeppelin", &Fixed(vec![1.0]), 50);
     assert!(nothing.unwrap().is_empty());
+}
+
+#[test]
+fn collections_can_be_found_by_their_prefix() {
+    let fixture = store();
+    for (id, collection) in [
+        ("a", "mira"),
+        ("b", "mira/planner"),
+        ("c", "mira/planner/run-1"),
+        ("d", "mirabel"),
+        ("e", "mira0"),
+        ("f", "bram"),
+    ] {
+        let note = document(id, "", "A trellis.").collection(collection);
+        fixture.store.put_document(&note).unwrap();
+    }
+    fixture
+        .store
+        .put_document(&document("g", "", "A trellis."))
+        .unwrap();
+    let found = |filter: Filter| {
+        let listed = fixture.store.sources(&filter, 10).unwrap();
+        let mut listed: Vec<_> = listed.into_iter().map(|source| source.id).collect();
+        listed.sort();
+        let hits = fixture.store.search(Query::new("trellis").filter(filter));
+        let mut hits: Vec<_> = hits
+            .unwrap()
+            .into_iter()
+            .filter_map(|hit| hit.source)
+            .collect();
+        hits.sort();
+        assert_eq!(hits, listed);
+        listed.join("")
+    };
+    let below = |prefix: &str| Filter::default().collection_prefixes([prefix]);
+    assert_eq!(found(below("mira")), "abc");
+    assert_eq!(found(below("mira/")), "abc");
+    assert_eq!(found(below("mira/planner")), "bc");
+    assert_eq!(found(below("mir")), "");
+    assert_eq!(found(below("mira/planner").collections(["bram"])), "bcf");
+    let names = |filter| -> Vec<(String, usize)> {
+        let found = fixture.store.collections(&filter).unwrap();
+        found.into_iter().map(|c| (c.name, c.sources)).collect()
+    };
+    assert_eq!(
+        names(below("mira/planner")),
+        [("mira/planner".into(), 1), ("mira/planner/run-1".into(), 1)]
+    );
+    assert_eq!(names(Filter::default()).len(), 6);
+}
+
+#[test]
+fn metadata_is_a_filter() {
+    let fixture = store();
+    let store = &fixture.store;
+    for (id, metadata) in [
+        ("a", json!({"user": "mira", "n": 1})),
+        ("b", json!({"user": "mira", "n": 2})),
+        ("c", json!({"user": null})),
+        ("d", json!("mira")),
+        ("e", json!(null)),
+    ] {
+        let note = document(id, "", "A trellis.").metadata(metadata);
+        store.put_document(&note).unwrap();
+    }
+    let chat = memoryd::Conversation::new("chat").metadata(json!({"user": "mira"}));
+    let turns = [
+        turn("user", day(1), "A trellis?"),
+        turn("user", day(2), "Bram wants a trellis.").metadata(json!({"user": "bram"})),
+        turn("tool", day(3), "A trellis was found.").metadata(json!({"call": "c-1"})),
+    ];
+    store.put_turns(chat, &turns).unwrap();
+    let found = |filter: Filter| {
+        let query = Query::new("trellis").filter(filter);
+        let mut found = references(&store.search(query).unwrap());
+        found.sort();
+        found
+    };
+    let of = |user: &str| Filter::default().metadata("user", user);
+    assert_eq!(
+        found(of("mira")),
+        ["doc:a#0", "doc:b#0", "turn:chat#0", "turn:chat#2"]
+    );
+    assert_eq!(found(of("bram")), ["turn:chat#1"]);
+    assert_eq!(found(of("mira").metadata("n", 2)), ["doc:b#0"]);
+    assert_eq!(found(of("mira").metadata("call", "c-1")), ["turn:chat#2"]);
+    assert_eq!(found(of("mira").after(day(3))), ["turn:chat#2"]);
+    assert_eq!(
+        found(Filter::default().metadata("user", json!(null))),
+        ["doc:c#0"]
+    );
+    // A listing looks at the sources themselves.
+    let listed = store.sources(&of("mira"), 2).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(store.sources(&of("mira"), 10).unwrap().len(), 3);
+
+    // Facts pass with the turn they were found in.
+    let from = |n: u32| {
+        Origin::Item(Reference::Turn {
+            source: "chat".into(),
+            n,
+        })
+    };
+    let facts = [
+        Observation::new("Olin", "likes", Object::value("figs")).source(from(0)),
+        Observation::new("Olin", "likes", Object::value("plums")).source(from(1)),
+    ];
+    store.observe(&facts).unwrap();
+    let hits = store.search(Query::new("Olin").filter(of("bram"))).unwrap();
+    let card = hits
+        .iter()
+        .find(|hit| hit.kind == ItemKind::Entity)
+        .unwrap();
+    assert!(card.text.contains("plums") && !card.text.contains("figs"));
 }

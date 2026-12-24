@@ -8,7 +8,7 @@ use crate::model::{check_key, check_text};
 use crate::redact::{Redaction, RedactionPass};
 use crate::sources::{self, meta_text};
 use crate::text::normalize_name;
-use crate::{Deleted, Error, Reference, Result, Timestamp};
+use crate::{Deleted, Error, Missing, Reference, Result, Timestamp};
 
 pub(super) fn find(connection: &Connection, key: &str) -> Result<Option<i64>> {
     let id = connection
@@ -386,6 +386,55 @@ pub(crate) fn remove_observations(
          WHERE source_id = ?1 AND (?2 IS NULL OR n = ?2)",
         params![source_id, n],
     )?;
+    remove(connection, &removed)
+}
+
+/// Removes an observation that is stored exactly like this one.
+pub(crate) fn delete_observation(
+    connection: &Connection,
+    redaction: &Redaction,
+    observation: &Observation,
+) -> Result<RemovedFacts> {
+    let missing = || {
+        Error::NotFound(Missing::Observation {
+            subject: observation.subject.clone(),
+            relation: observation.relation.clone(),
+        })
+    };
+    let at = observation.at.ok_or_else(|| {
+        let reason = "is needed to tell observations of the same fact apart";
+        Error::invalid("observation.at", reason)
+    })?;
+    let entity = |key: &str| find(connection, key)?.ok_or_else(missing);
+    let subject = entity(&observation.subject)?;
+    let (object, value) = match &observation.object {
+        Object::Entity(key) => (Some(entity(key)?), None),
+        Object::Value(text) => {
+            // It is stored the way the redaction left it.
+            let text = RedactionPass::new(redaction).text(text)?;
+            (None, Some(text.into_owned()))
+        }
+    };
+    let (source, n) = resolve_origin(connection, observation.source.as_ref())?;
+    let removed = collect(
+        connection,
+        "SELECT id, subject_id, object_id, edge_id FROM observations \
+         WHERE subject_id = ?1 AND relation = ?2 AND object_id IS ?3 AND object_value IS ?4 \
+         AND at = ?5 AND weight = ?6 AND source_id IS ?7 AND n IS ?8",
+        params![
+            subject,
+            observation.relation,
+            object,
+            value,
+            at.as_millis(),
+            observation.weight,
+            source,
+            n,
+        ],
+    )?;
+    if removed.is_empty() {
+        return Err(missing());
+    }
     remove(connection, &removed)
 }
 

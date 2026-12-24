@@ -27,11 +27,11 @@ pub enum Error {
         ///
         /// | Argument | Paths |
         /// |---|---|
-        /// | [`Document`](crate::Document) | `document.id`, `document.title`, `document.text`, `document.collection`, `document.meta` |
-        /// | [`Conversation`](crate::Conversation) | `conversation.id`, `conversation.title`, `conversation.collection`, `conversation.meta` |
-        /// | [`Turn`](crate::Turn) | `turn.role`, `turn.author`, `turn.text` |
+        /// | [`Document`](crate::Document) | `document.id`, `document.title`, `document.text`, `document.collection`, `document.metadata` |
+        /// | [`Conversation`](crate::Conversation) | `conversation.id`, `conversation.title`, `conversation.collection`, `conversation.metadata` |
+        /// | [`Turn`](crate::Turn) | `turn.role`, `turn.author`, `turn.text`, `turn.metadata` |
         /// | [`Entity`](crate::Entity) | `entity.id`, `entity.kind`, `entity.name`, `entity.aliases`, `entity.attrs` |
-        /// | [`Observation`](crate::Observation) | `observation.subject`, `observation.relation`, `observation.object`, `observation.weight` |
+        /// | [`Observation`](crate::Observation) | `observation.subject`, `observation.relation`, `observation.object`, `observation.weight`, `observation.at` |
         /// | [`RelationSpec`](crate::RelationSpec) | `relation.name`, `relation.half_life_days` |
         /// | [`PassageVector`](crate::PassageVector) | `vector.vector`, `vector.model` |
         /// | [`Query`](crate::Query) | `query.vector`, `query.limit`, `query.fusion`, `query.min_evidence`, `query.min_similarity` |
@@ -142,6 +142,13 @@ pub enum Missing {
     },
     /// No entity has this id.
     Entity(String),
+    /// No observation of this subject and relation is stored exactly like the one given.
+    Observation {
+        /// The subject.
+        subject: String,
+        /// The relation.
+        relation: String,
+    },
 }
 
 impl fmt::Display for Missing {
@@ -151,6 +158,12 @@ impl fmt::Display for Missing {
             Self::Item(reference) => write!(f, "{reference}"),
             Self::Part { reference, part } => write!(f, "{reference} part {part}"),
             Self::Entity(id) => write!(f, "entity {id:?}"),
+            Self::Observation { subject, relation } => {
+                write!(
+                    f,
+                    "an observation of {subject:?} and {relation:?} like this one"
+                )
+            }
         }
     }
 }
