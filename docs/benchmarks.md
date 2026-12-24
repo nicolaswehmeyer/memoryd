@@ -56,7 +56,8 @@ them in the cache. The other commands:
 
 Results are written to `bench/results/<date>-<commit>/`. The JSON files hold everything the tables show.
 `questions.jsonl` has the metrics of every single question and is not committed. Apart from the times, a run gives the
-same numbers again.
+same numbers again. A folder can hold files from more than one commit: in the committed one, `speed.json` and
+`tuning.json` are from commit `d542534a1f` and not from the commit in the name of the folder. Their tables name it too.
 
 ## Setup
 
@@ -208,12 +209,12 @@ the arms with vectors alone had a mistake in the search with a budget. All other
 
 ## Results
 
-`current` are the defaults of the library, `untuned` those before the tuning, `fixed` has no settings. In the tables of gates,
-`foreign` are questions about other histories, and for the fixtures their own questions without an answer.
+`current` are the defaults of the library, `untuned` those before the tuning, `fixed` has no settings. In the tables of
+gates, `foreign` are questions about other histories, and for the fixtures their own questions without an answer.
 
-Speed is measured on invented words whose frequencies follow Zipf's law, in documents of ten paragraphs of 110 words. Short
-queries have 3 words and long ones 20, drawn like the text, 200 of each. The vectors are random and have 384 dimensions. The
-baseline joins all words by `OR`, so it reads the lists of common words, which memoryd drops.
+Speed is measured on invented words whose frequencies follow Zipf's law, in documents of ten paragraphs of 110 words.
+Short queries have 3 words and long ones 20, drawn like the text, 200 of each. The vectors are random and have 384
+dimensions. The baseline joins all words by `OR`, so it reads the lists of common words, which memoryd drops.
 
 <!-- results: begin -->
 

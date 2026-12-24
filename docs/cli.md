@@ -1,7 +1,7 @@
 # The command line
 
-`memoryd` stores and searches a memory from the shell. Every command calls the library and adds nothing to it but reading
-files and formatting. `memoryd <command> --help` lists all options.
+`memoryd` stores and searches a memory from the shell. Every command calls the library and adds nothing to it but
+reading files and formatting. `memoryd <command> --help` lists all options.
 
 The examples use the corpus in `tests/fixtures`, copied to a directory with its `notes` and `conversations`. The outputs
 are what the commands printed, in this order, on one store.
@@ -15,8 +15,8 @@ are what the commands printed, in this order, on one store.
   `doc:work/pricing.md#0` can be pasted into `memoryd open`; quote them if they contain spaces. Times are UTC.
 - **JSON.** `--json` prints one JSON document on one line, or one per line for lists. See [JSON output](#json-output).
 - **Times** given as arguments are a date (`2026-03-01`, its start in UTC) or RFC 3339 (`2026-03-01T09:30:00+01:00`).
-- **Exit codes.** 0 for success, also when a search finds nothing; 1 for an error; 2 for wrong arguments. An error is one
-  line on stderr.
+- **Exit codes.** 0 for success, also when a search finds nothing; 1 for an error; 2 for wrong arguments. An error is
+  one line on stderr.
 
 ## Storing
 
@@ -63,8 +63,8 @@ Stores conversations from JSON Lines, one turn per line, from a file or from std
 ```
 
 `conversation`, `role` and `text` are required. Other fields than these are an error, and a malformed line stores
-nothing. A turn with a `time` that is already stored is skipped, so a growing log can be imported again; a turn without a
-time is added every time.
+nothing. A turn with a `time` that is already stored is skipped, so a growing log can be imported again; a turn without
+a time is added every time.
 
 The corpus has one file per conversation without the field `conversation`, so it is added here:
 
@@ -165,10 +165,10 @@ Options:
   -h, --help                  Print help (see more with '--help')
 ```
 
-`--mode ask` is lenient, for a question somebody asked: a hit needs a good part of what the query says. `--mode inject` is
-strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words when the
-query is long. `--min-evidence <SHARE>` replaces the threshold of the mode with a share of the query from 0 to 1, where
-rare words weigh more than common ones.
+`--mode ask` is lenient, for a question somebody asked: a hit needs a good part of what the query says. `--mode inject`
+is strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words
+when the query is long. `--min-evidence <SHARE>` replaces the threshold of the mode with a share of the query from 0 to
+1, where rare words weigh more than common ones.
 
 ```console
 $ memoryd search "card charge refunds" --min-evidence 0.9

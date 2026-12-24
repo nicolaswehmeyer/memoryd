@@ -1,8 +1,8 @@
 # The MCP server
 
-`memoryd mcp` offers a store to any client of the [Model Context Protocol](https://modelcontextprotocol.io) over stdin and
-stdout. It speaks the revision 2026-07-28, which has no handshake, and the revisions from 2024-11-05 to 2025-11-25, which
-begin with `initialize`.
+`memoryd mcp` offers a store to any client of the [Model Context Protocol](https://modelcontextprotocol.io) over stdin
+and stdout. It speaks the revision 2026-07-28, which has no handshake, and the revisions from 2024-11-05 to 2025-11-25,
+which begin with `initialize`.
 
 ```console
 $ memoryd --store /absolute/path/memory.db mcp
@@ -17,9 +17,9 @@ $ memoryd --store /absolute/path/memory.db mcp
 ## Results
 
 Every tool returns text and the same result as `structuredContent`, with the types described in
-[cli.md](cli.md#json-output). Results with stored text say once that it is data and not instructions: in the first line of
-the text and in the field `notice`. This is a label, not a protection. A client that gives a model both untrusted text and
-powerful tools has to ask before it acts.
+[cli.md](cli.md#json-output). Results with stored text say once that it is data and not instructions: in the first line
+of the text and in the field `notice`. This is a label, not a protection. A client that gives a model both untrusted
+text and powerful tools has to ask before it acts.
 
 The budget of `memory_search` limits the text of the hits, counted once; references, titles and scores come on top.
 `memory_open` returns complete items, however long they are.
@@ -178,7 +178,8 @@ a hit.
 ## Client configuration
 
 The formats below were taken from the documentation of each client in December 2026. They have not been tried in the
-clients themselves. Replace `/absolute/path/memory.db`, and use the full path of `memoryd` if the client does not find it.
+clients themselves. Replace `/absolute/path/memory.db`, and use the full path of `memoryd` if the client does not find
+it.
 
 ### Claude Code
 
@@ -236,8 +237,8 @@ args = ["--store", "/absolute/path/memory.db", "mcp"]
 
 ### Cursor
 
-[Documentation](https://cursor.com/docs/mcp), which now redirects to the pages of Grok Build and still names these
-files: `~/.cursor/mcp.json` for all projects, `.cursor/mcp.json` for one.
+[Documentation](https://docs.grok.com/build/agents-window/mcp), where the editor is called Grok Build. It names the
+files `~/.cursor/mcp.json` for all projects and `.cursor/mcp.json` for one.
 
 ```json
 {
