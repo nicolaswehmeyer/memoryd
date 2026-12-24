@@ -25,10 +25,11 @@ model when you write, and there is no separate vector database.
 
 ## Why this shape
 
-The field has two camps. Systems that extract facts with a model at write time are costly, lose information and
-have proven hard to reproduce. The opposite camp searches raw logs with plain full-text search and has been winning
-independent comparisons in 2026. memoryd takes the second camp's foundation (verbatim text, lexical search first)
-and adds what raw logs lack: a graph that carries time and provenance, bounded recall, and real deletion.
+There are two ways to build memory for an agent. One extracts facts with a model when something is written: it
+costs a model call per write, keeps the model's summary instead of the text, and its results depend on that model. The
+other keeps the text and searches it. memoryd takes the second as its foundation (verbatim text, lexical search
+first) and adds what raw text lacks: a graph that carries time and provenance, bounded recall, and real deletion.
+`docs/benchmarks.md` measures how much each addition is worth against plain full-text search.
 
 Consequences we accept:
 
