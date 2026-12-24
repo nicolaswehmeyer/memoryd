@@ -1,8 +1,8 @@
 # memoryd
 
 Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph, searched
-together. Text is stored verbatim, nothing calls a model or the network, and a search returns nothing when nothing is good
-enough.
+together with FTS5 full-text search. Text is stored verbatim, nothing calls a model or the network, and a search returns
+nothing when no item contains enough of the query.
 
 ```rust,no_run
 use memoryd::{Document, Options, Query, Store, Turn};
@@ -22,7 +22,15 @@ fn main() -> memoryd::Result<()> {
 }
 ```
 
+Vectors are optional and come from the caller. The crate bundles SQLite, so building it needs a C compiler, and Rust 1.89
+or later.
+
 Within one process, use the file of an open store only through this library: a second copy of SQLite can corrupt it. The
 documentation of the crate says more about this, about compatibility and about what is still experimental.
+
+- [Project and measurements](https://github.com/nicolaswehmeyer/memoryd#readme), with the weak spots
+- [Design](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/design.md)
+- [Benchmarks](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md)
+- [Command line tool and MCP server](https://github.com/nicolaswehmeyer/memoryd/tree/main/crates/memoryd-cli)
 
 Licensed under MIT or Apache-2.0, at your option.
