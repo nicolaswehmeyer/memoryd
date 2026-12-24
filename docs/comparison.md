@@ -10,8 +10,8 @@ loses. [benchmarks.md](benchmarks.md) has the benchmarks, their licences, the me
   vectors memoryd has 0.773 and 0.778, but on LongMemEval that combination finds more among the first ten turns, and
   more often every session.
 - **Answers.** A model reaches an accuracy of 0.786 on LoCoMo when it reads what memoryd returns with vectors, and 0.780
-  when it reads the memories of mem0. On both benchmarks the difference between the two is within the 95% interval of
-  chance. Without vectors memoryd was behind on LoCoMo, at 0.727, when that was last measured.
+  when it reads the memories of mem0. On neither benchmark is this difference significant. Without vectors memoryd was
+  behind on LoCoMo, at 0.727, when that was last measured.
 - **Cost of writing.** mem0 calls a language model for every message it stores: $1.90 and 5.4 hours of calls
   for the ten conversations of LoCoMo. memoryd calls none, and neither do the other systems here.
 - **Time of a search.** On LoCoMo memoryd searches in about a millisecond. With the time to embed the question on the
@@ -414,8 +414,7 @@ prompt of LongMemEval, for which a part is not enough:
 | memoryd before the rework | 0.501 (0.477 to 0.527) | -0.109 (-0.132 to -0.086) | 0.241 | 0.333 | 0.545 | 0.667 |
 | bm25s + bge-small, RRF | 0.549 (0.524 to 0.573) | -0.062 (-0.085 to -0.040) | 0.273 | 0.344 | 0.622 | 0.660 |
 
-On 400 random answers of all systems the two judges agree on 0.825. Only the usual one says correct for 0.172, only the
-stricter one for 0.003.
+On 400 random answers of all systems the two judges agree on 0.825. Only the usual one says correct for 0.172, only the stricter one for 0.003.
 
 <!-- strict: end -->
 
