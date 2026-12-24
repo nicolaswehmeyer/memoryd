@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! score(passage) = sum over terms: idf(df) * frequency(term, passage)
-//! idf(df)        = ln(1 + (N - df + 0.5) / (df + 0.5)),  N = max(passages, min_collection)
+//! idf(df)        = ln(1 + (N - df + 0.5) / (df + 0.5)),  N = max(passages, 100)
 //! frequency      = f * (k1 + 1) / (f + k1 * (1 - b + b * length / average length))
 //! ```
 //!
@@ -32,6 +32,10 @@
 //! evidence(passage) = sum over the terms it contains: idf / sum over the heaviest terms of the query: idf
 //! ```
 //!
+//! Here `N` is at least [`Tuning::min_collection`]. In a new store a word that is in most memories would otherwise weigh next
+//! to nothing against one that occurs nowhere. The order does not have that problem, and there the words that tell the
+//! passages apart have to stand out.
+//!
 //! A term of the query that occurs nowhere counts below the line, as heavy as one that occurs once: a question that is
 //! mostly about things the store has never heard of is not answered by the one word it knows.
 
@@ -52,7 +56,7 @@ const FTS5_B: f64 = 0.75;
 /// The lowest inverse document frequency it uses.
 const FTS5_MIN_IDF: f64 = 1e-6;
 
-/// The share of passages that makes a term common is taken of at least this many.
+/// A store with fewer passages is ranked as if it had this many, so that a word in two of three passages has some weight.
 const FEWEST_PASSAGES: f64 = 100.0;
 
 /// A set of terms of the query, one bit for each. A query has fewer terms than this has bits.
@@ -81,8 +85,10 @@ pub(super) struct Evidence {
 pub(super) struct Matches {
     list: Vec<Match>,
     terms: Vec<Term>,
-    /// Inverse document frequency of each term.
+    /// Inverse document frequency of each term, for the order.
     weights: Vec<f64>,
+    /// The same for the evidence.
+    telling: Vec<f64>,
     /// The matches of each term, by passage.
     found: Vec<Vec<Frequency>>,
     /// Terms that only order: they are too common to say that a passage is about the query.
@@ -114,16 +120,18 @@ impl Matches {
         };
         for (index, (_, term)) in selected.terms.into_iter().enumerate() {
             let found = scoring.frequencies(connection, &term, index < selected.scored)?;
-            let weight = scoring.idf(found.len() as f64);
+            let count = found.len() as f64;
+            let weight = idf(count, scoring.passages.max(FEWEST_PASSAGES));
             matches.add(&found, weight, scope);
             matches.terms.push(term);
             matches.weights.push(weight);
+            matches.telling.push(scoring.idf(count));
             matches.found.push(found);
             if index >= selected.telling {
                 matches.common |= 1 << index;
             }
         }
-        matches.asked = scoring.asked(&matches.weights[..selected.telling], selected.unknown);
+        matches.asked = scoring.asked(&matches.telling[..selected.telling], selected.unknown);
         Ok(matches)
     }
 
@@ -262,7 +270,7 @@ impl Matches {
     }
 
     fn weight(&self, terms: TermSet) -> f64 {
-        let weights = self.weights.iter().enumerate();
+        let weights = self.telling.iter().enumerate();
         weights
             .filter(|(index, _)| terms & (1 << index) != 0)
             .map(|(_, weight)| weight)
@@ -284,7 +292,7 @@ impl Matches {
 struct Scoring<'a> {
     passages: f64,
     average_length: f64,
-    /// Size of the store for the inverse document frequency.
+    /// Size of the store for the evidence.
     collection: f64,
     tuning: &'a Tuning,
 }
@@ -521,8 +529,9 @@ impl<'a> Scoring<'a> {
         mentions * (k1 + 1.0) / (mentions + k1 * (1.0 - b + b * length))
     }
 
+    /// The weight of a term as evidence.
     fn idf(&self, matches: f64) -> f64 {
-        ((self.collection - matches + 0.5) / (matches + 0.5)).ln_1p()
+        idf(matches, self.collection)
     }
 
     /// The factor `bm25()` applied to a term with this many matches.
@@ -530,6 +539,10 @@ impl<'a> Scoring<'a> {
         let idf = ((self.passages - matches + 0.5) / (matches + 0.5)).ln();
         if idf <= 0.0 { FTS5_MIN_IDF } else { idf }
     }
+}
+
+fn idf(matches: f64, collection: f64) -> f64 {
+    ((collection - matches + 0.5) / (matches + 0.5)).ln_1p()
 }
 
 /// The weighted number of matches behind a score of FTS5 without its inverse document frequency.

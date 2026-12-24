@@ -122,7 +122,7 @@ pub struct Tuning {
     /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
     /// Applies to its rank and to its evidence.
     pub prefix_weight: f64,
-    /// A store with fewer passages is scored as if it had this many. Without it a word that is in most memories of a new
+    /// The evidence in a store with fewer passages is worked out as if it had this many. Without it a word that is in most memories of a new
     /// store, such as the name of the only user, would weigh nothing, and a question with that name and a word nobody
     /// has written yet would find nothing.
     pub min_collection: u64,
