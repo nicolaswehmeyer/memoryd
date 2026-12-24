@@ -133,3 +133,7 @@ class StorageError(MemorydError):
 
 class ClosedError(MemorydError):
     """The store was closed."""
+
+
+class CloseInCallError(MemorydError):
+    """A function that the store has called tried to close it. The store stays open."""

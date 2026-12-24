@@ -92,9 +92,13 @@ class Store:
     def close(self) -> None:
         """Closes the store and reports what goes wrong. Leaving a ``with`` block does the same.
 
-        Waits for calls that are still running in other threads; any other call raises :class:`ClosedError` from now
-        on. Closing twice does nothing. When no other process has the store open, everything is in the single
-        database file afterwards.
+        Waits for calls that are still running in other threads, each of which ends with its real result; any other
+        call raises :class:`ClosedError` from now on. Closing twice does nothing. When no other process has the
+        store open, everything is in the single database file afterwards.
+
+        Raises :class:`CloseInCallError` when a function that the store has called closes it: a redaction function,
+        a model or a file object. The store stays open. Such a function must not wait for another thread that closes
+        the store either: the two would wait for each other forever.
         """
 
     def __enter__(self) -> Self: ...

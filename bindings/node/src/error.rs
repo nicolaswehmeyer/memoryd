@@ -89,6 +89,7 @@ fn describe(error: &Error) -> (&'static str, String, Value) {
         Error::Import { line, reason } => ("IMPORT", json!({ "line": line, "reason": reason })),
         Error::Busy => ("BUSY", json!({})),
         Error::Closed => ("CLOSED", json!({})),
+        Error::CloseInCall => ("CLOSE_IN_CALL", json!({})),
         Error::Io(_) => ("IO", json!({})),
         Error::Storage(error) => ("STORAGE", describe_storage(error)),
         _ => ("UNKNOWN", json!({})),

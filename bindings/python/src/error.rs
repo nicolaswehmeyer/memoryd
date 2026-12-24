@@ -110,6 +110,7 @@ fn describe<'py>(py: Python<'py>, error: &Error) -> PyResult<Bound<'py, PyAny>> 
         }
         Error::Busy => new("BusyError")?,
         Error::Closed => new("ClosedError")?,
+        Error::CloseInCall => new("CloseInCallError")?,
         Error::Io(_) => new("TransferError")?,
         Error::Redaction(_) => new("RedactionError")?,
         Error::Model(_) => new("ModelError")?,

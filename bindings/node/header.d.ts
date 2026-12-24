@@ -89,6 +89,8 @@ export type ErrorCode =
   | 'STORAGE'
   /** The store was closed with `close()`. */
   | 'CLOSED'
+  /** An embedder or a reranker tried to close the store that has called it. The store stays open. */
+  | 'CLOSE_IN_CALL'
   /** A failure this version of the package has no code for. */
   | 'UNKNOWN'
 

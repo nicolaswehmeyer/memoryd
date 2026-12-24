@@ -31,7 +31,7 @@ in the package, so an editor or `help(memoryd.Store)` shows this reference too. 
 | `Store.open(path, options=None)` | `Store` | Opens a store, creating or upgrading the file. |
 | `Store.import_(path, file, options=None)` | `Store` | Creates a store from an export, read from a binary file object. |
 | `export(file)` | | Writes everything as JSON Lines to a binary file object. |
-| `close()` | | Closes the store and reports what goes wrong. Waits for calls that are still running in other threads. |
+| `close()` | | Closes the store and reports what goes wrong. Waits for calls that are still running in other threads, which end with their real results. |
 | `backup(path)` | | Writes a complete copy to a new file while the store is in use. Never overwrites one. |
 | `purge()` | `bool` | Empties the write-ahead log after a deletion with `purged=False`. False when a reader still kept it. |
 | `stats()` | `Stats` | Counts and sizes. |
@@ -44,6 +44,18 @@ in the package, so an editor or `help(memoryd.Store)` shows this reference too. 
 with Store.open("memory.db") as store, open("backup.jsonl", "wb") as file:
     store.export(file)
 ```
+
+**Closing and your own functions.** `close`, and with it the end of a `with` block, waits for calls in other threads,
+and calls can wait for an embedder, a reranker, a redaction function or a file object of yours. So that they never wait
+for each other:
+
+- Such a function gets a `CloseInCallError` when it closes the store that has called it, and the store stays open.
+- **It must not wait for another thread that closes the store**, for example with `Thread.join` or `Future.result`. That
+  cannot be noticed, and both wait forever.
+- `close` blocks its thread. In a coroutine use `await asyncio.to_thread(store.close)`, above all when an embedder needs
+  the event loop. `AsyncMemory` of the mem0 interface does this at the end of an `async with` block, and its `close()`
+  raises `RuntimeError` instead of blocking a loop that its embedder needs. Close it through the memory and not through
+  `memory.store`.
 
 ```python
 Options(
@@ -119,7 +131,8 @@ turns prefixes off.
 
 A **redaction function** gets every text before it is stored and returns what to store. When it raises, nothing is
 stored and the exception reaches the caller of the write unchanged. When it returns something else than a string, the
-write raises `RedactionError`. It must not write to the same store or close it, because the write waits for it.
+write raises `RedactionError`. It must not write to the same store: some writes hold it while they redact, and both
+would wait forever.
 
 ## The file of an open store
 
@@ -642,6 +655,7 @@ Every failure of the library is a subclass of `MemorydError`.
 | `TransferError` | | Reading an import, writing an export or creating a file failed without an exception of a file object. |
 | `StorageError` | `kind`, `path` | The database file could not be read or written. `kind` is `full`, `read_only`, `cannot_open`, `corrupt`, `io` or `other`; `path` is `None` where it is not known. |
 | `ClosedError` | | The store was closed. |
+| `CloseInCallError` | | A function that the store has called tried to close it. The store stays open. |
 
 `ImportFailedError` and `TransferError` are called `Import` and `Io` in Rust; the obvious names would hide exceptions of
 Python. What a file object, a redaction function, an embedder or a reranker raises is passed on unchanged. An argument

@@ -7,7 +7,6 @@ mod error;
 mod file;
 mod input;
 mod model;
-mod open;
 mod output;
 mod redactor;
 mod store;

@@ -89,6 +89,8 @@ export type ErrorCode =
   | 'STORAGE'
   /** The store was closed with `close()`. */
   | 'CLOSED'
+  /** An embedder or a reranker tried to close the store that has called it. The store stays open. */
+  | 'CLOSE_IN_CALL'
   /** A failure this version of the package has no code for. */
   | 'UNKNOWN'
 
@@ -157,15 +159,18 @@ export declare class Store {
   /** Like `import`, but blocks the event loop. */
   static importSync(path: string, file: string, options?: Options | undefined | null): Store
   /**
-   * Closes the store and reports what goes wrong. Waits for calls that are still running; any other call fails with
-   * `CLOSED` from now on. Closing twice does nothing.
+   * Closes the store and reports what goes wrong. Waits for the calls that were made before, each of which ends with
+   * its real result; any other call fails with `CLOSED` from now on. Closing twice does nothing.
    *
    * When no other process has the store open, everything is in the single database file afterwards.
+   *
+   * Fails with `CLOSE_IN_CALL` inside an embedder or a reranker that this store has called, and the store stays
+   * open. Neither may wait for a `close()` that was called elsewhere: the two would wait for each other forever.
    */
   close(): Promise<void>
   /**
    * Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls are running, because some
-   * of them may need the event loop to finish.
+   * of them may need the event loop to finish. A function that the store has called is part of such a call.
    */
   closeSync(): void
   /** Counts and sizes. */

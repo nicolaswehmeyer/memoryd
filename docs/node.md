@@ -36,7 +36,7 @@ import { Store, MemorydError } from 'memoryd'
 | `Store.open(path, options?)` | `Store` | Opens a store, creating or upgrading the file. |
 | `Store.import(path, file, options?)` | `Store` | Creates a store from the export in `file`. |
 | `export(file)` | | Writes everything as JSON Lines to a new file. Never overwrites one. |
-| `close()` | | Closes the store and reports what goes wrong. Waits for calls that are still running. |
+| `close()` | | Closes the store and reports what goes wrong. Waits for the calls made before, which end with their real results. |
 | `backup(path)` | | Writes a complete copy to a new file while the store is in use. Never overwrites one. |
 | `purge()` | `boolean` | Empties the write-ahead log after a deletion with `purged: false`. False when a reader still kept it. |
 | `stats()` | `Stats` | Counts and sizes. |
@@ -48,6 +48,17 @@ when the block ends. A store that is garbage collected is closed too, but nobody
 
 `closeSync()` fails with `INVALID_INPUT` while calls that returned a promise are still running, because some of them may
 need the event loop to finish.
+
+**Closing and your own functions.** `close()` waits for calls, and calls can wait for an embedder, a reranker or a
+redaction function of yours. So that they never wait for each other:
+
+- Inside an embedder or a reranker, `close()` of the store that has called it fails with `CLOSE_IN_CALL`, also after an
+  `await`, and the store stays open. A redaction function returns before anything it has started, so a `close()` in it
+  simply happens after the call.
+- **Do not wait in such a function for a `close()` that was called elsewhere**, for example for a promise that another
+  part of the program keeps. That cannot be noticed, and both wait forever.
+- It can call the store. Once `close()` has been called these calls fail with `CLOSED`, and the call that is running
+  still ends.
 
 ```ts
 interface Options {
@@ -614,6 +625,7 @@ in `details`.
 | `IO` | | Reading an import, writing an export or creating a file failed. |
 | `STORAGE` | `kind`, `path` | The database file could not be read or written. `kind` is `full`, `readOnly`, `cannotOpen`, `corrupt`, `io` or `other`; `path` is there where it is known. |
 | `CLOSED` | | The store was closed. |
+| `CLOSE_IN_CALL` | | An embedder or a reranker tried to close the store that has called it. The store stays open. |
 | `UNKNOWN` | | A failure this version of the package has no code for. |
 
 `field` is a path such as `document.id` or `query.minEvidence`. The paths are part of the API and the same as in Rust,

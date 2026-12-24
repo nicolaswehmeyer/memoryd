@@ -2,6 +2,7 @@
 
 from ._errors import (
     BusyError,
+    CloseInCallError,
     ClosedError,
     DimensionMismatchError,
     ImportFailedError,
@@ -82,6 +83,7 @@ __all__ = [
     "Channel",
     "ChannelWeights",
     "Channels",
+    "CloseInCallError",
     "ClosedError",
     "CollectionInfo",
     "ColumnWeights",

@@ -1,6 +1,5 @@
 use std::io::{BufReader, BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use memoryd::{
     Conversation, Document, Entity, Filter, Hit, Language, NeighborQuery, Observation, Options,
@@ -12,7 +11,6 @@ use crate::error::exception;
 use crate::file::PyFile;
 use crate::input::FromPython;
 use crate::model::{PyEmbedder, PyReranker};
-use crate::open::Open;
 use crate::output::ToPython;
 
 /// An argument converted by [`FromPython`].
@@ -50,25 +48,15 @@ fn detached<T: Send>(
 ///
 /// :meth:`open` and :meth:`import_` create one. Use it as a context manager or call :meth:`close`.
 #[pyclass(frozen, module = "memoryd")]
-pub struct Store(Mutex<Option<Open>>);
+pub struct Store(memoryd::Store);
 
 impl Store {
-    fn new(store: memoryd::Store) -> Self {
-        Self(Mutex::new(Some(Open::new(store))))
-    }
-
-    fn open_store(&self) -> MutexGuard<'_, Option<Open>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn call<'py, T: ToPython + Send>(
         &self,
         py: Python<'py>,
         call: impl FnOnce(&memoryd::Store) -> memoryd::Result<T> + Send,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let store = self.open_store().as_ref().map(Open::call);
-        let store = store.ok_or_else(|| exception(py, memoryd::Error::Closed))?;
-        detached(py, move || call(&store))?.to_python(py)
+        detached(py, || call(&self.0))?.to_python(py)
     }
 }
 
@@ -85,7 +73,7 @@ impl Store {
     #[pyo3(signature = (path, options = None))]
     fn open(py: Python<'_>, path: PathBuf, options: Option<Arg<Options>>) -> PyResult<Self> {
         let options = options.map(|options| options.0).unwrap_or_default();
-        detached(py, || memoryd::Store::open(path, options)).map(Self::new)
+        detached(py, || memoryd::Store::open(path, options)).map(Self)
     }
 
     /// Creates a store at ``path`` from an export, read from a binary file object.
@@ -103,7 +91,7 @@ impl Store {
     ) -> PyResult<Self> {
         let options = options.map(|options| options.0).unwrap_or_default();
         let reader = BufReader::new(PyFile(file));
-        detached(py, || memoryd::Store::import(path, reader, options)).map(Self::new)
+        detached(py, || memoryd::Store::import(path, reader, options)).map(Self)
     }
 
     /// Writes everything as JSON Lines to a binary file object, from one consistent snapshot.
@@ -119,12 +107,16 @@ impl Store {
 
     /// Closes the store and reports what goes wrong. Leaving a ``with`` block does the same.
     ///
-    /// Waits for calls that are still running in other threads; any other call raises :class:`ClosedError` from now
-    /// on. Closing twice does nothing. When no other process has the store open, everything is in the single
-    /// database file afterwards.
+    /// Waits for calls that are still running in other threads, each of which ends with its real result; any other
+    /// call raises :class:`ClosedError` from now on. Closing twice does nothing. When no other process has the
+    /// store open, everything is in the single database file afterwards.
+    ///
+    /// Raises :class:`CloseInCallError` when a function that the store has called closes it: a redaction function,
+    /// a model or a file object. The store stays open. Such a function must not wait for another thread that closes
+    /// the store either: the two would wait for each other forever.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let store = self.open_store().take();
-        detached(py, || store.map_or(Ok(()), Open::close))
+        // Without the lock of the interpreter, which the calls it waits for may need for a hook.
+        detached(py, || self.0.close())
     }
 
     fn __enter__(this: Py<Self>) -> Py<Self> {

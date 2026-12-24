@@ -7,8 +7,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use memoryd::{Result, Store};
 
-/// The library waits for the step of a call that is at work, and a call can have several, with a model or a hook of the
-/// caller in between. It cannot know of calls that wait for a thread of Node.js either. So this waits for whole calls.
+/// The library waits for the calls that have begun. One that was made and still waits for a thread of Node.js has not,
+/// and would be refused, so this lets all of them end first.
 pub struct Open {
     store: Arc<Store>,
     calls: Sender<Infallible>,

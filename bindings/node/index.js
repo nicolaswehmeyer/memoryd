@@ -1,6 +1,7 @@
 'use strict'
 
 const { Store, __napiBindingTarget, contextLimit, registerErrorClass } = require('./binding.js')
+const { trackHooks } = require('./lib/hooks.js')
 
 class MemorydError extends Error {
   constructor(code, message, details) {
@@ -11,6 +12,8 @@ class MemorydError extends Error {
 }
 Object.defineProperty(MemorydError.prototype, 'name', { value: 'MemorydError', configurable: true, writable: true })
 registerErrorClass(MemorydError)
+
+trackHooks(Store, MemorydError)
 
 Store.prototype[Symbol.dispose] = Store.prototype.closeSync
 Store.prototype[Symbol.asyncDispose] = Store.prototype.close

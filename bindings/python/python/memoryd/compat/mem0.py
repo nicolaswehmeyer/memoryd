@@ -15,6 +15,7 @@ import uuid
 import warnings
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from contextvars import ContextVar
 from datetime import date, datetime, timezone
 from hashlib import md5
 from typing import Any, Final, Protocol, Self, TypeAlias, TypeVar
@@ -23,7 +24,7 @@ from weakref import WeakKeyDictionary
 
 from .. import _documents
 from .._conditions import COMPARISONS
-from .._errors import NotFoundError, SourceKindMismatchError
+from .._errors import CloseInCallError, ClosedError, NotFoundError, SourceKindMismatchError
 from .._native import Store
 from .._types import Conversation, Document, Embedder, Filter, Hit, Options, Query, SourceInfo, Turn
 from ._errors import UnsupportedError
@@ -68,6 +69,8 @@ _STATE: Final = "_memoryd"
 _RESERVED: Final = frozenset({*_PROMOTED, "created_at", "updated_at", _STATE})
 _THRESHOLD: Final = 0.1
 _UNSET: Final[Any] = object()
+_EMBEDDING_FOR: Final[ContextVar[tuple[AsyncMemory, ...]]] = ContextVar("_EMBEDDING_FOR", default=())
+"""The memories whose embedder the running coroutine is part of."""
 
 
 class Memory:
@@ -248,6 +251,10 @@ class AsyncMemory:
         self._embedder = embedder
         # One after the other, so that no text is embedded twice. A lock belongs to one event loop.
         self._embedding: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+        # The event loops that a thread needs for the embedder before the store can be closed.
+        self._needed: list[asyncio.AbstractEventLoop] = []
+        self._closing = False
+        self._state = threading.Lock()
 
     @classmethod
     def from_config(cls, config_dict: Mapping[str, Any]) -> Self:
@@ -353,20 +360,57 @@ class AsyncMemory:
         await asyncio.to_thread(self._engine.reset)
 
     def close(self) -> None:
-        """Closes the store. Not a coroutine, as in mem0."""
-        self._engine.store.close()
+        """Closes the store. Not a coroutine, as in mem0.
+
+        Waits for calls that are still running. In the event loop it cannot wait for an embedder that needs the same
+        loop, and raises ``RuntimeError``: await the calls before, or leave an ``async with`` block, which waits without
+        blocking the loop. An embedder that closes the memory it works for gets :class:`memoryd.CloseInCallError`.
+        """
+        if self in _EMBEDDING_FOR.get():
+            raise CloseInCallError("the memory cannot be closed by its own embedder")
+        with self._state:
+            if _running_loop() in self._needed:
+                raise RuntimeError(
+                    "close() would block the event loop that a running call needs for its embedder: "
+                    "await the call before, or use `async with`"
+                )
+            self._closing = True
+        try:
+            self._engine.store.close()
+        except CloseInCallError:
+            self._closing = False
+            raise
 
     async def _embed(self) -> None:
         if self._embedder is not None:
             loop = asyncio.get_running_loop()
             async with self._embedding.setdefault(loop, asyncio.Lock()):
-                await asyncio.to_thread(self.store.embed_pending, _InThread(self._embedder, loop))
+                await asyncio.to_thread(self._embed_in_thread, self._embedder, loop)
+
+    def _embed_in_thread(self, embedder: AsyncEmbedder, loop: asyncio.AbstractEventLoop) -> None:
+        with self._state:
+            if self._closing:
+                raise ClosedError("the store is closed")
+            self._needed.append(loop)
+        try:
+            self.store.embed_pending(_InThread(self, embedder, loop))
+        finally:
+            with self._state:
+                self._needed.remove(loop)
 
     async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_exception: object) -> None:
-        self.close()
+        # In a thread, because running calls may need the event loop to end.
+        await asyncio.to_thread(self.close)
+
+
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
 
 
 async def _awaited(function: Callable[..., Any], argument: Any) -> Any:
@@ -378,8 +422,9 @@ async def _awaited(function: Callable[..., Any], argument: Any) -> Any:
 class _InThread:
     """An asynchronous embedder for the thread in which the store works, while its coroutines run in the event loop."""
 
-    def __init__(self, embedder: AsyncEmbedder, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(self, memory: AsyncMemory, embedder: AsyncEmbedder, loop: asyncio.AbstractEventLoop) -> None:
         self.model = embedder.model
+        self._memory = memory
         self._embedder = embedder
         self._loop = loop
 
@@ -391,6 +436,7 @@ class _InThread:
 
     def _finished(self, result: Any) -> Any:
         async def finish() -> Any:
+            _EMBEDDING_FOR.set((*_EMBEDDING_FOR.get(), self._memory))
             return await result
 
         if not inspect.isawaitable(result):

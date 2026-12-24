@@ -189,8 +189,8 @@ class Options:
     ``"default"`` replaces common secret formats: provider key prefixes, private key blocks, JSON Web Tokens, bearer
     tokens, credentials in URLs and values after names like ``api_key``. ``"off"`` stores text as given. A function
     returns the text to store and should be idempotent, because importing an export runs it again. When it raises,
-    nothing is stored and the exception reaches the caller of the write. It must not write to the same store or close
-    it."""
+    nothing is stored and the exception reaches the caller of the write. It must not write to the same store: some
+    writes hold it while they redact, and both would wait forever."""
     busy_timeout: float = _DEFAULTS["busy_timeout"]
     """How long a call waits for another process that is writing, in seconds."""
     tuning: Tuning = Tuning()
