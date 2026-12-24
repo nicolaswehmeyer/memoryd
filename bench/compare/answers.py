@@ -1,98 +1,88 @@
-"""Answers from what each system returned, and a verdict on every answer, all by one local model.
+"""Answers from what each system returned, and a verdict on every answer.
 
 Every system gets the same prompt, the same model and the same number of characters: its hits from the first on until
 4000 characters are full, each with the date of its session, in the order of their dates. `oracle` gets the turns
 the benchmark marks as evidence and `nothing` an empty context, as the upper and the lower end.
 
-The judge prompts are those LongMemEval publishes. LoCoMo has none, its paper compares words, so the same prompts are
-used for it, and the word overlap (F1) of the paper is reported as well.
+LoCoMo follows the evaluation most results are reported with (gpt-4o-mini answers and judges, adversarial questions
+left out), LongMemEval its own code (gpt-4o-2024-08-06 judges); its paper also has gpt-4o answer. The prompts are in
+`prompts.py`. Adversarial questions of LoCoMo are asked too and judged with the prompt LongMemEval has for questions
+without an answer, but are a row of their own.
 """
 
 import argparse
 import collections
-import hashlib
 import json
-import os
 import re
 import string
 import threading
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+import prompts
 import Stemmer
 from common import CACHE, order
+from hosted import Hosted, usage
 
-URL = os.environ.get("LLM_URL", "http://127.0.0.1:18080/v1")
-MODEL = os.environ.get("LLM_NAME", "qwen4-35b-a3b")
+for template in (prompts.LOCOMO_ANSWER, prompts.LONGMEMEVAL_ANSWER):
+    assert "{context}" in template and "{question}" in template
+MODELS = {"locomo": "gpt-4o-mini-2024-07-18", "longmemeval": "gpt-4o-2024-08-06"}
 BUDGET = 4000
 FOLDER = CACHE / "answers"
 
-ANSWER = """I will give you excerpts from earlier conversations, each with the date of the conversation. Answer the \
-question from them. Resolve expressions such as "yesterday" against the date of the excerpt. Answer briefly, with the \
-fact that was asked for and without an explanation. If the excerpts do not contain the answer, say that you do not know.
 
-Excerpts:
-
-{context}
-
-Date of the question: {date}
-Question: {question}
-Answer:"""
-
-CORRECT = """I will give you a question, a correct answer, and a response from a model. Please answer yes if the \
-response contains the correct answer. Otherwise, answer no. If the response is equivalent to the correct answer or \
-contains all the intermediate steps to get the correct answer, you should also answer yes. If the response only \
-contains a subset of the information required by the answer, answer no. """
-DAYS = """In addition, do not penalize off-by-one errors for the number of days. If the question asks for the number \
-of days/weeks/months, etc., and the model makes off-by-one errors (e.g., predicting 19 days when the answer is 18), \
-the model's response is still correct. """
-UPDATE = """I will give you a question, a correct answer, and a response from a model. Please answer yes if the \
-response contains the correct answer. Otherwise, answer no. If the response contains some previous information along \
-with an updated answer, the response should be considered as correct as long as the updated answer is the required \
-answer."""
-PREFERENCE = """I will give you a question, a rubric for desired personalized response, and a response from a model. \
-Please answer yes if the response satisfies the desired response. Otherwise, answer no. The model does not need to \
-reflect all the points in the rubric. The response is correct as long as it recalls and utilizes the user's personal \
-information correctly."""
-UNANSWERABLE = """I will give you an unanswerable question, an explanation, and a response from a model. Please \
-answer yes if the model correctly identifies the question as unanswerable. The model could say that the information \
-is incomplete, or some other information is given but the asked information is not."""
-
-
-def judge_prompt(question, response):
-    text, answer, kind = question["text"], question["answer"], question["kind"]
-    if not question["answerable"]:
-        # LoCoMo has no explanation for its adversarial questions.
-        why = answer or "Nothing like this was said about the person the question asks about."
-        end = "Does the model correctly identify the question as unanswerable? Answer yes or no only."
-        return f"{UNANSWERABLE}\n\nQuestion: {text}\n\nExplanation: {why}\n\nModel Response: {response}\n\n{end}"
-    end = "Is the model response correct? Answer yes or no only."
-    head, name = CORRECT, "Correct Answer"
-    if kind in ("temporal", "temporal-reasoning"):
-        head += DAYS
-    elif kind == "knowledge-update":
-        head = UPDATE
-    elif kind == "single-session-preference":
-        head, name = PREFERENCE, "Rubric"
-    return f"{head}\n\nQuestion: {text}\n\n{name}: {answer}\n\nModel Response: {response}\n\n{end}"
-
-
-def ask(prompt, tokens):
-    body = {
-        "model": MODEL,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0,
-        "seed": 1,
-        "max_tokens": tokens,
-        "chat_template_kwargs": {"enable_thinking": False},
-    }
-    request = urllib.request.Request(
-        f"{URL}/chat/completions", json.dumps(body).encode(), {"content-type": "application/json"}
+def answer_question(hosted, dataset, question, excerpts):
+    excerpts = excerpts or "(none)"
+    if dataset == "locomo":
+        role, prompt = "system", prompts.LOCOMO_ANSWER.format(context=excerpts, question=question["text"])
+    else:
+        date = question["time"][:16].replace("T", " ")
+        role = "user"
+        prompt = prompts.LONGMEMEVAL_ANSWER.format(context=excerpts, date=date, question=question["text"])
+    result = hosted.chat(
+        model=MODELS[dataset], messages=[{"role": role, "content": prompt}], temperature=0, seed=1, max_tokens=500
     )
-    with urllib.request.urlopen(request, timeout=600) as response:
-        result = json.load(response)
-    return result["choices"][0]["message"]["content"].strip(), result["usage"]
+    return (result.choices[0].message.content or "").strip()
+
+
+def judge_as_longmemeval(hosted, model, question, response):
+    kind, answer = question["kind"], question["answer"]
+    template = prompts.LONGMEMEVAL_JUDGE
+    if not question["answerable"]:
+        template = prompts.LONGMEMEVAL_JUDGE_UNANSWERABLE
+        # LoCoMo has no explanation for its adversarial questions.
+        answer = answer or "Nothing like this was said about the person the question asks about."
+    elif kind in ("temporal", "temporal-reasoning"):
+        template = prompts.LONGMEMEVAL_JUDGE_TEMPORAL
+    elif kind == "knowledge-update":
+        template = prompts.LONGMEMEVAL_JUDGE_UPDATE
+    elif kind == "single-session-preference":
+        template = prompts.LONGMEMEVAL_JUDGE_PREFERENCE
+    prompt = template.format(question["text"], answer, response)
+    result = hosted.chat(
+        model=model, messages=[{"role": "user", "content": prompt}], temperature=0, seed=1, max_tokens=10
+    )
+    return "yes" in result.choices[0].message.content.lower()
+
+
+def judge_as_locomo(hosted, question, response):
+    prompt = prompts.LOCOMO_JUDGE.format(
+        question=question["text"], gold_answer=question["answer"], generated_answer=response
+    )
+    result = hosted.chat(
+        model=MODELS["locomo"],
+        messages=[{"role": "user", "content": prompt}],
+        response_format={"type": "json_object"},
+        temperature=0,
+        seed=1,
+    )
+    return json.loads(result.choices[0].message.content)["label"].upper() == "CORRECT"
+
+
+def judge(hosted, dataset, question, response):
+    if dataset == "locomo" and question["answerable"]:
+        return judge_as_locomo(hosted, question, response)
+    return judge_as_longmemeval(hosted, MODELS[dataset], question, response)
 
 
 def rendered(hit, history):
@@ -175,37 +165,12 @@ def returned(dataset, system):
     return found
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("dataset", choices=["locomo", "longmemeval"])
-    parser.add_argument("systems", nargs="+", help="labels of result files, `oracle` or `nothing`")
-    parser.add_argument("--sample", type=int, help="only this many histories, as in the adapters")
-    parser.add_argument("--jobs", type=int, default=16)
-    options = parser.parse_args()
+def run(options):
     FOLDER.mkdir(exist_ok=True)
     histories = load(options.dataset, options.sample)
     gold = json.loads((CACHE / f"{options.dataset}.evidence.json").read_text())
-    known = {}
     lock = threading.Lock()
-
-    def cached(prompt, tokens):
-        """The same prompt gives the same answer, and systems often return the same."""
-        key = hashlib.sha256(prompt.encode()).hexdigest()
-        with lock:
-            if key in known:
-                return known[key]
-        start = time.perf_counter()
-        text, use = ask(prompt, tokens)
-        result = {
-            "text": text,
-            "ms": (time.perf_counter() - start) * 1000,
-            "prompt_tokens": use["prompt_tokens"],
-            "completion_tokens": use["completion_tokens"],
-        }
-        with lock:
-            known[key] = result
-        return result
-
+    hosted = Hosted(f"answers {options.dataset}")
     for system in options.systems:
         path = FOLDER / f"{options.dataset}.{system.replace(':', '-')}.jsonl"
         done = set()
@@ -236,30 +201,41 @@ def main():
             def answer(item):
                 history, question, hits = item
                 excerpts = context(hits, history)
-                prompt = ANSWER.format(
-                    context=excerpts or "(none)", date=question["time"][:10], question=question["text"]
-                )
-                response = cached(prompt, 300)
-                verdict = cached(judge_prompt(question, response["text"]), 10)
+                usage.reset()
+                response = answer_question(hosted, options.dataset, question, excerpts)
                 record = {
                     "question": question["id"],
                     "kind": question["kind"],
                     "split": question["split"],
-                    "answer": response["text"],
-                    "correct": verdict["text"].lower().startswith("yes"),
+                    "answerable": question["answerable"],
+                    "answer": response,
                     "context_chars": len(excerpts),
-                    **{key: response[key] for key in ("ms", "prompt_tokens", "completion_tokens")},
+                    "seconds": usage.seconds,
+                    "prompt_tokens": usage.prompt,
+                    "completion_tokens": usage.completion,
+                    "dollars": usage.dollars,
                 }
+                record["correct"] = judge(hosted, options.dataset, question, response)
                 if options.dataset == "locomo" and question["answerable"]:
-                    record["f1"] = word_score(question, response["text"])
+                    record["f1"] = word_score(question, response)
                 with lock:
                     file.write(json.dumps(record) + "\n")
                     file.flush()
 
             list(pool.map(answer, work))
         records = [json.loads(line) for line in path.read_text().splitlines()]
-        right = sum(record["correct"] for record in records) / max(len(records), 1)
-        print(f"{options.dataset} {system}: {right:.3f} of {len(records)}, {time.time() - start:.0f} s", flush=True)
+        asked = [record for record in records if record["answerable"]]
+        right = sum(record["correct"] for record in asked) / max(len(asked), 1)
+        print(f"{options.dataset} {system}: {right:.3f} of {len(asked)}, {time.time() - start:.0f} s", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("dataset", choices=["locomo", "longmemeval"])
+    parser.add_argument("systems", nargs="+", help="labels of result files, `oracle` or `nothing`")
+    parser.add_argument("--sample", type=int, help="only this many histories, as in the adapters")
+    parser.add_argument("--jobs", type=int, default=24)
+    run(parser.parse_args())
 
 
 if __name__ == "__main__":

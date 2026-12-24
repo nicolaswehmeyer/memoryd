@@ -11,11 +11,13 @@ pub enum Arm {
     /// Plain FTS5 over raw turns, without the library.
     Baseline,
     Lexical,
-    /// Lexical and recency: the library as it is without a graph and vectors.
+    /// Lexical and recency.
     Recency,
+    /// And the preference for the days a question names: the library as it is without a graph and vectors.
+    Words,
     /// The same with the graph channel.
     Graph,
-    /// Vectors of the static model change the order of what lexical and recency find, the default of the library.
+    /// Words and vectors: the library as it is with vectors. The nearest ones are hits of their own.
     Static,
     /// The nearest vectors alone, however far they are.
     StaticOnly,
@@ -24,6 +26,12 @@ pub enum Arm {
     TransformerOnly,
     Bge,
     BgeOnly,
+    /// Vectors only change the order of what words found.
+    BgeOrder,
+    /// Reciprocal rank fusion instead of the weighted sum.
+    BgeRrf,
+    /// The first hits in the order of a cross-encoder.
+    BgeReranked,
 }
 
 impl Arm {
@@ -32,21 +40,31 @@ impl Arm {
             Self::Baseline => "FTS5 baseline",
             Self::Lexical => "lexical",
             Self::Recency => "lexical + recency",
-            Self::Graph => "lexical + recency + graph",
-            Self::Static => "lexical + recency + static",
+            Self::Words => "words (default without vectors)",
+            Self::Graph => "words + graph",
+            Self::Static => "words + static",
             Self::StaticOnly => "static only",
-            Self::Transformer => "lexical + recency + transformer",
-            Self::TransformerOnly => "transformer only",
-            Self::Bge => "lexical + recency + bge-small",
+            Self::Transformer => "words + arctic-embed-xs",
+            Self::TransformerOnly => "arctic-embed-xs only",
+            Self::Bge => "words + bge-small",
             Self::BgeOnly => "bge-small only",
+            Self::BgeOrder => "words + bge-small, order only",
+            Self::BgeRrf => "words + bge-small, RRF",
+            Self::BgeReranked => "words + bge-small + reranker",
         }
     }
 
-    pub fn of_model(model: Model) -> [Self; 2] {
+    pub fn of_model(model: Model) -> &'static [Self] {
         match model {
-            Model::Static => [Self::Static, Self::StaticOnly],
-            Model::Transformer => [Self::Transformer, Self::TransformerOnly],
-            Model::Bge => [Self::Bge, Self::BgeOnly],
+            Model::Static => &[Self::Static, Self::StaticOnly],
+            Model::Transformer => &[Self::Transformer, Self::TransformerOnly],
+            Model::Bge => &[
+                Self::Bge,
+                Self::BgeOnly,
+                Self::BgeOrder,
+                Self::BgeRrf,
+                Self::BgeReranked,
+            ],
         }
     }
 
@@ -66,22 +84,27 @@ impl Arm {
             recency: true,
             ..lexical
         };
-        match self {
-            Self::Baseline => None,
-            Self::Lexical => Some(lexical),
-            Self::Recency => Some(recency),
-            Self::Graph => Some(Channels {
+        let words = Channels {
+            dates: true,
+            ..recency
+        };
+        Some(match self {
+            Self::Baseline => return None,
+            Self::Lexical => lexical,
+            Self::Recency => recency,
+            Self::Words => words,
+            Self::Graph => Channels {
                 graph: true,
-                ..recency
-            }),
-            Self::Static | Self::Transformer | Self::Bge => Some(Channels {
-                dense: true,
-                ..recency
-            }),
-            Self::StaticOnly | Self::TransformerOnly | Self::BgeOnly => Some(Channels {
+                ..words
+            },
+            Self::StaticOnly | Self::TransformerOnly | Self::BgeOnly => Channels {
                 dense: true,
                 ..Channels::NONE
-            }),
-        }
+            },
+            _ => Channels {
+                dense: true,
+                ..words
+            },
+        })
     }
 }

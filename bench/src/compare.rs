@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::baseline::Baseline;
 use crate::data::{Dataset, Instance, Question, Split, TurnId};
-use crate::embed::Embedder;
+use crate::embed::{Embedder, Reranker};
 use crate::memory::{Memory, Settings};
 use crate::metrics::{Metrics, Ranked, means, paired_difference, percentile, ranking};
 use crate::run::{ANSWERABLE, milliseconds, write_json};
@@ -175,8 +175,7 @@ pub struct Own<'a> {
     pub label: &'a str,
     pub settings: Settings,
     pub embedder: Option<&'a Embedder>,
-    /// Embeds `name: text` instead of the text.
-    pub embed_author: bool,
+    pub reranker: Option<&'a Reranker>,
     pub min_similarity: Option<f64>,
 }
 
@@ -187,7 +186,7 @@ impl Own<'_> {
         let settings = serde_json::json!({
             "settings": self.settings,
             "model": self.embedder.map(|embedder| embedder.model),
-            "embed_author": self.embed_author,
+            "reranked": self.reranker.map(|_| Reranker::DEPTH),
             "min_similarity": self.min_similarity,
         });
         let budget = Some(Query::DEFAULT_BUDGET);
@@ -198,10 +197,7 @@ impl Own<'_> {
             let start = Instant::now();
             let (memory, store) = Memory::create(path, instance, &self.settings.tuning)?;
             if let Some(embedder) = self.embedder {
-                embedder.embed_store(&store, |reference| {
-                    let id = memory.turn(reference).filter(|_| self.embed_author)?;
-                    instance.sessions[id.session].turns[id.turn].author.clone()
-                })?;
+                embedder.embed_store(&store)?;
             }
             output.ingest(instance, milliseconds(start), store.stats()?.file_bytes)?;
             for question in &instance.questions {
@@ -214,10 +210,13 @@ impl Own<'_> {
                 if let Some(embedder) = self.embedder {
                     query.vector = Some(embedder.embed(&question.text)?);
                 }
-                let default = store.search(&query)?.len();
+                let search = |query: Query| match self.reranker {
+                    Some(reranker) => store.search_reranked(query, reranker, Reranker::DEPTH),
+                    None => store.search(query),
+                };
+                let default = search(query.clone())?.len();
                 let elapsed = milliseconds(start);
-                let hits = store
-                    .search(&query.limit(DEPTH).budget(usize::MAX))?
+                let hits = search(query.limit(DEPTH).no_budget())?
                     .into_iter()
                     .filter_map(|hit| Some(whole(memory.turn(&hit.reference)?, hit.text)))
                     .collect();

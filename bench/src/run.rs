@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::arm::Arm;
 use crate::baseline::Baseline;
 use crate::data::{Dataset, Instance, Question, Split};
-use crate::embed::{Embedder, EmbeddingSpeed};
+use crate::embed::{Embedder, EmbeddingSpeed, Reranker};
 use crate::memory::{Gates, Memory, Search, Settings, View};
 use crate::metrics::{
     Metrics, RANKING_DEPTH, Ranked, delivered, flag, means, paired_difference, percentile, ranking,
@@ -119,6 +119,7 @@ pub struct Run<'a> {
     pub datasets: &'a [Dataset],
     pub settings: BTreeMap<String, Settings>,
     pub embedders: &'a [Embedder],
+    pub reranker: Option<&'a Reranker>,
     pub output: &'a Path,
 }
 
@@ -223,7 +224,11 @@ impl Run<'_> {
             let ranked = baseline.search(&question.text, RANKING_DEPTH, None)?;
             let mut metrics = ranking(question, &ranked);
             let start = Instant::now();
-            let hits = baseline.search(&question.text, defaults.limit, Some(defaults.budget))?;
+            let hits = baseline.search(
+                &question.text,
+                memoryd::Query::DEFAULT_LIMIT,
+                defaults.budget,
+            )?;
             timing.query.push(milliseconds(start));
             metrics.extend(delivered(question, &hits, "ask"));
             rows.push(row(dataset, FIXED, Arm::Baseline, question, metrics));
@@ -254,6 +259,7 @@ impl Run<'_> {
                 settings,
                 arm,
                 embedder,
+                reranker: self.reranker,
             };
             for (position, question) in instance.questions.iter().enumerate() {
                 let foreign = foreign_question(dataset, index, position);
@@ -265,6 +271,7 @@ impl Run<'_> {
         };
         measure(Arm::Lexical, 0.0, None)?;
         measure(Arm::Recency, 0.0, None)?;
+        measure(Arm::Words, 0.0, None)?;
         if instance.named_speakers {
             let start = Instant::now();
             Memory::add_graph(&store, instance)?;
@@ -273,8 +280,8 @@ impl Run<'_> {
         for embedder in self.embedders {
             // A store has the vectors of one model at a time.
             store.clear_vectors()?;
-            let storing = embedder.embed_store(&store, |_| None)?;
-            for arm in Arm::of_model(embedder.model) {
+            let storing = embedder.embed_store(&store)?;
+            for &arm in Arm::of_model(embedder.model) {
                 measure(arm, storing, Some(embedder))?;
             }
         }
@@ -293,8 +300,8 @@ impl Run<'_> {
                 continue;
             }
             pairs.push(((CURRENT, arm), (FIXED, Arm::Baseline)));
-            if !matches!(arm, Arm::Lexical | Arm::Recency) {
-                pairs.push(((CURRENT, arm), (CURRENT, Arm::Recency)));
+            if !matches!(arm, Arm::Lexical | Arm::Recency | Arm::Words) {
+                pairs.push(((CURRENT, arm), (CURRENT, Arm::Words)));
             }
             if systems.contains(&(UNTUNED, arm)) {
                 pairs.push(((CURRENT, arm), (UNTUNED, arm)));
@@ -340,6 +347,7 @@ pub struct Probe<'a> {
     pub settings: &'a Settings,
     pub arm: Arm,
     pub embedder: Option<&'a Embedder>,
+    pub reranker: Option<&'a Reranker>,
 }
 
 impl Probe<'_> {
@@ -375,16 +383,13 @@ impl Probe<'_> {
             .transpose()
     }
 
-    /// The gates of the settings. Vectors alone have none by default and would return nothing, so they get one that is
-    /// always open.
+    /// The gates of the settings, unless vectors must not find anything by themselves.
     fn gates(&self) -> Gates {
-        let is_alone = matches!(
-            self.arm,
-            Arm::StaticOnly | Arm::TransformerOnly | Arm::BgeOnly
-        );
+        // No similarity is above 1.
+        let similarity = (self.arm == Arm::BgeOrder).then_some(2.0);
         Gates {
             evidence: None,
-            similarity: is_alone.then_some(-1.0),
+            similarity,
         }
     }
 
@@ -399,6 +404,10 @@ impl Probe<'_> {
             .arm
             .channels()
             .context("the baseline is no memoryd arm")?;
+        let settings = (self.arm == Arm::BgeRrf).then(|| Settings {
+            rrf_k: Some(memoryd::Fusion::DEFAULT_K),
+            ..self.settings.clone()
+        });
         self.memory.search(
             self.store,
             &Search {
@@ -406,8 +415,9 @@ impl Probe<'_> {
                 vector,
                 now: question.time,
                 channels,
-                settings: self.settings,
+                settings: settings.as_ref().unwrap_or(self.settings),
                 gates,
+                reranker: self.reranker.filter(|_| self.arm == Arm::BgeReranked),
                 view,
             },
         )
@@ -527,16 +537,17 @@ mod tests {
             datasets: &datasets,
             settings,
             embedders: &[],
+            reranker: None,
             output: output.path(),
         };
         let folder = run.execute().unwrap();
         let text = fs::read_to_string(folder.join("summary.json")).unwrap();
         let summary: Summary = serde_json::from_str(&text).unwrap();
         let arms = |index: usize| summary.datasets[index].results.len();
-        assert_eq!((arms(0), arms(1)), (5, 7));
+        assert_eq!((arms(0), arms(1)), (7, 9));
         let questions = fs::read_to_string(folder.join("questions.jsonl")).unwrap();
         // Two questions per dataset, for each arm once.
-        assert_eq!(questions.lines().count(), 2 * 5 + 2 * 7);
+        assert_eq!(questions.lines().count(), 2 * 7 + 2 * 9);
         let same = |difference: &Difference| difference.to.0 != UNTUNED || difference.mean == 0.0;
         assert!(summary.datasets[1].differences.iter().all(same));
         assert!(!crate::report::tables(&summary).is_empty());

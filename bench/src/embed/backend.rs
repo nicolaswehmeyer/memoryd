@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use fastembed::{
-    InitOptionsUserDefined, Pooling, TextEmbedding, TokenizerFiles, UserDefinedEmbeddingModel,
+    InitOptionsUserDefined, Pooling, RerankInitOptionsUserDefined, TextEmbedding, TextRerank,
+    TokenizerFiles, UserDefinedEmbeddingModel, UserDefinedRerankingModel,
 };
 use model2vec_rs::model::StaticModel;
 use sha2::{Digest, Sha256};
@@ -177,6 +178,75 @@ impl Transformer {
         })?;
         computed.sort_by_key(|(index, _)| *index);
         Ok(computed.into_iter().map(|(_, vector)| vector).collect())
+    }
+}
+
+/// One session per thread, each with a single thread of its own.
+pub struct CrossEncoder {
+    sessions: Vec<Mutex<TextRerank>>,
+}
+
+impl CrossEncoder {
+    pub fn load(cache: &Path) -> Result<Self> {
+        let read = |index: usize| -> Result<Vec<u8>> {
+            Ok(fs::read(fetch::verified(cache, &fetch::RERANKER[index])?)?)
+        };
+        let model = UserDefinedRerankingModel::new(
+            read(4)?,
+            TokenizerFiles {
+                config_file: read(0)?,
+                tokenizer_file: read(1)?,
+                special_tokens_map_file: read(2)?,
+                tokenizer_config_file: read(3)?,
+            },
+        );
+        let sessions = (0..cores().min(MAX_THREADS))
+            .map(|_| {
+                let options = RerankInitOptionsUserDefined::default()
+                    .with_intra_threads(1)
+                    .with_session_config("mlas.disable_kleidiai", "1");
+                TextRerank::try_new_from_user_defined(model.clone(), options)
+                    .map(Mutex::new)
+                    .map_err(|error| anyhow!("loading the reranker: {error}"))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { sessions })
+    }
+
+    /// Every pair by itself, so that a score does not depend on the other passages.
+    pub fn score(&self, query: &str, passages: &[String]) -> Result<Vec<f64>> {
+        let next = AtomicUsize::new(0);
+        let scores = Mutex::new(vec![0.0; passages.len()]);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = self
+                .sessions
+                .iter()
+                .take(passages.len())
+                .map(|session| {
+                    let (next, scores) = (&next, &scores);
+                    scope.spawn(move || -> Result<()> {
+                        let mut session = session.lock().map_err(|_| poisoned())?;
+                        while let Some(passage) = {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            passages.get(index).map(|passage| (index, passage))
+                        } {
+                            let (index, text) = passage;
+                            let result = session
+                                .rerank(query, [text.as_str()], false, None)
+                                .map_err(|error| anyhow!("reranking: {error}"))?;
+                            let score = result.first().context("the reranker returned nothing")?;
+                            scores.lock().map_err(|_| poisoned())?[index] = f64::from(score.score);
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().map_err(|_| poisoned())??;
+            }
+            Ok::<_, anyhow::Error>(())
+        })?;
+        scores.into_inner().map_err(|_| poisoned())
     }
 }
 

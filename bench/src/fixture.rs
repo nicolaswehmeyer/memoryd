@@ -59,7 +59,7 @@ pub fn measure(
         fill(&store, &root, collection)?;
     }
     if let Some(embedder) = embedder {
-        embedder.embed_store(&store, |_| None)?;
+        embedder.embed_store(&store)?;
     }
     let mut measured = Vec::new();
     for line in fs::read_to_string(root.join("questions.jsonl"))?.lines() {
@@ -67,11 +67,11 @@ pub fn measure(
         let vector = embedder
             .map(|embedder| embedder.embed(&question.question))
             .transpose()?;
-        let hits = store.search(&Query {
+        let hits = store.search(Query {
             vector,
             mode,
-            limit: 5,
-            budget: 10_000,
+            limit: Some(5),
+            budget: Some(10_000),
             per_source: settings.per_source,
             fusion: settings.fusion(),
             min_evidence: gates.evidence,
@@ -113,30 +113,14 @@ pub struct Row {
     pub inject: Metrics,
 }
 
-/// The old defaults, the new ones, and the new ones with single constants set back.
+/// Two settings side by side.
 pub fn compare(
     root: &Path,
-    old: &Settings,
-    new: &Settings,
+    other: &Settings,
+    current: &Settings,
     embedders: &[Embedder],
 ) -> Result<Comparison> {
-    let mut back = [new.clone(), new.clone(), new.clone(), new.clone()];
-    back[0].per_source = old.per_source;
-    back[1].rrf_k = old.rrf_k;
-    back[2].weights.dense = old.weights.dense;
-    back[3].rrf_k = old.rrf_k;
-    back[3].weights.dense = old.weights.dense;
-    let variants = [
-        ("untuned".to_owned(), old),
-        ("current".to_owned(), new),
-        (format!("current, per_source {}", old.per_source), &back[0]),
-        (format!("current, k {}", old.rrf_k), &back[1]),
-        (format!("current, dense {}", old.weights.dense), &back[2]),
-        (
-            format!("current, k {}, dense {}", old.rrf_k, old.weights.dense),
-            &back[3],
-        ),
-    ];
+    let variants = [("other", other), ("current", current)];
     let mut rows = Vec::new();
     for corpus in CORPORA {
         for embedder in std::iter::once(None).chain(embedders.iter().map(Some)) {
@@ -145,7 +129,7 @@ pub fn compare(
                     |mode| measure(root, corpus, settings, embedder, mode, Gates::default());
                 rows.push(Row {
                     corpus: corpus.name.to_owned(),
-                    settings: name.clone(),
+                    settings: (*name).to_owned(),
                     vectors: embedder.map(|embedder| embedder.model),
                     ask: measure(Mode::Ask)?,
                     inject: measure(Mode::Inject)?,

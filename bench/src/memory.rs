@@ -11,10 +11,8 @@ use memoryd::{
 use serde::{Deserialize, Serialize};
 
 use crate::data::{Instance, TurnId};
+use crate::embed::Reranker;
 use crate::metrics::{RANKING_DEPTH, Ranked};
-
-/// More than any ranking of [`RANKING_DEPTH`] hits can hold.
-const NO_BUDGET: usize = 1 << 30;
 
 /// Everything about a search that is tuned.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,14 +20,18 @@ const NO_BUDGET: usize = 1 << 30;
 pub struct Settings {
     pub tuning: Tuning,
     pub per_source: usize,
-    /// The `k` of the reciprocal rank fusion.
-    pub rrf_k: f64,
+    /// The `k` of a reciprocal rank fusion; a weighted sum of scores, the default of the library, without it.
+    pub rrf_k: Option<f64>,
     pub weights: ChannelWeights,
 }
 
 impl Settings {
     pub fn fusion(&self) -> Fusion {
-        Fusion::rrf().k(self.rrf_k).weights(self.weights)
+        match self.rrf_k {
+            Some(k) => Fusion::rrf().k(k),
+            None => Fusion::default(),
+        }
+        .weights(self.weights)
     }
 }
 
@@ -38,7 +40,7 @@ impl Default for Settings {
         Self {
             tuning: Tuning::default(),
             per_source: Query::DEFAULT_PER_SOURCE,
-            rrf_k: Fusion::DEFAULT_K,
+            rrf_k: None,
             weights: ChannelWeights::DEFAULT,
         }
     }
@@ -83,10 +85,9 @@ impl Memory {
                 .turns
                 .iter()
                 .map(|turn| Turn {
-                    role: turn.role.clone(),
                     author: turn.author.clone(),
                     time: Some(content.time),
-                    text: turn.text.clone(),
+                    ..Turn::new(turn.role.as_str(), turn.text.as_str())
                 })
                 .collect();
             let stored = store.put_turns(source_id(session), &messages)?;
@@ -147,7 +148,7 @@ impl Memory {
     pub fn search(&self, store: &Store, search: &Search<'_>) -> Result<Vec<Ranked>> {
         let defaults = Query::new(search.text);
         let (mode, limit, budget) = match search.view {
-            View::Ranking => (Mode::Ask, RANKING_DEPTH, NO_BUDGET),
+            View::Ranking => (Mode::Ask, Some(RANKING_DEPTH), None),
             View::Delivered(mode) => (mode, defaults.limit, defaults.budget),
         };
         let query = Query {
@@ -164,7 +165,10 @@ impl Memory {
             filter: Filter::default(),
             ..defaults
         };
-        let hits = store.search(&query)?;
+        let hits = match search.reranker {
+            Some(reranker) => store.search_reranked(query, reranker, Reranker::DEPTH)?,
+            None => store.search(query)?,
+        };
         Ok(hits
             .iter()
             .map(|hit| Ranked {
@@ -179,6 +183,7 @@ impl Memory {
 }
 
 pub struct Search<'a> {
+    pub reranker: Option<&'a Reranker>,
     pub text: &'a str,
     pub vector: Option<&'a [f32]>,
     pub now: Timestamp,
@@ -224,6 +229,7 @@ mod tests {
         Memory::add_graph(&store, instance).unwrap();
         let find = |text, channels| {
             let search = Search {
+                reranker: None,
                 text,
                 vector: None,
                 now: instance.questions[0].time,

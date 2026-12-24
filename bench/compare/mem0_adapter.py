@@ -1,4 +1,7 @@
-"""mem0, the open-source library, with a local model behind an OpenAI-compatible server.
+"""mem0, the open-source library, with its default models.
+
+Version 2.2.1 defaults to gpt-5-mini, which OpenAI has retired. The next commit on its main branch (01e71093f8) replaces it
+by gpt-6-luna, so that is what runs here. Embeddings are its default, text-embedding-3-small.
 
 Follows mem0's own benchmark (github.com/mem0ai/memory-benchmarks): on LoCoMo every turn is one call to `add` with the
 name of the speaker in front, on LongMemEval every pair of turns is one, and a search asks for 200 memories. The
@@ -22,14 +25,14 @@ from importlib.metadata import version
 from common import CACHE, Clock, Output, arguments, disk, histories, isolate
 
 home = isolate("mem0")
-os.environ.update(MEM0_TELEMETRY="False", MEM0_DIR=str(home / "mem0"), OPENAI_API_KEY="local")
+os.environ.update(MEM0_TELEMETRY="False", MEM0_DIR=str(home / "mem0"))
 
+from hosted import Hosted, LimitReached, usage
 from mem0 import Memory
 
-LLM_URL = os.environ.get("LLM_URL", "http://127.0.0.1:18080/v1")
-EMBEDDING_URL = os.environ.get("NOMIC_URL", "http://127.0.0.1:18081/v1")
-MODEL = os.environ.get("LLM_NAME", "qwen4-35b-a3b")
-HISTORIES_AT_ONCE = int(os.environ.get("HISTORIES_AT_ONCE", "8"))
+MODEL = "gpt-6-luna"
+EMBEDDER = "text-embedding-3-small"
+HISTORIES_AT_ONCE = int(os.environ.get("HISTORIES_AT_ONCE", "10"))
 DATES = (
     "Every message starts with the date on which it was written, in brackets. Resolve relative dates such as "
     "'yesterday' or 'last week' against that date and never against the current date, and write the resolved date "
@@ -37,48 +40,20 @@ DATES = (
 )
 
 
-class Usage(threading.local):
-    """Tokens of the calls this thread made."""
-
-    prompt = 0
-    completion = 0
-
-
-usage = Usage()
-
-
-def count_tokens(memory):
-    create = memory.llm.client.chat.completions.create
-
-    def counted(*args, **kwargs):
-        response = create(*args, **kwargs)
-        usage.prompt += response.usage.prompt_tokens
-        usage.completion += response.usage.completion_tokens
-        return response
-
-    memory.llm.client.chat.completions.create = counted
-
-
-def open_memory(folder):
+def open_memory(folder, hosted):
     memory = Memory.from_config(
         {
-            "llm": {
-                "provider": "openai",
-                "config": {"model": MODEL, "openai_base_url": LLM_URL, "temperature": 0.1, "max_tokens": 4000},
-            },
-            "embedder": {
-                "provider": "openai",
-                "config": {"model": "nomic-embed-text", "openai_base_url": EMBEDDING_URL, "embedding_dims": 768},
-            },
-            "vector_store": {
-                "provider": "qdrant",
-                "config": {"path": str(folder / "qdrant"), "on_disk": True, "embedding_model_dims": 768},
-            },
+            # The version does not know yet that this model takes no temperature.
+            "llm": {"provider": "openai", "config": {"model": MODEL, "is_reasoning_model": True}},
+            "embedder": {"provider": "openai", "config": {"model": EMBEDDER}},
+            "vector_store": {"provider": "qdrant", "config": {"path": str(folder / "qdrant"), "on_disk": True}},
             "history_db_path": str(folder / "history.db"),
             "custom_instructions": DATES,
         }
     )
-    count_tokens(memory)
+    # Its own client is used through a cache that also counts.
+    memory.llm.client.chat.completions.create = hosted.chat
+    memory.embedding_model.client.embeddings.create = hosted.embeddings
     return memory
 
 
@@ -100,38 +75,46 @@ def calls(history):
             yield date, messages[start : start + size]
 
 
-def ingest(memory, history):
-    failed = empty = added = 0
-    usage.prompt = usage.completion = 0
-    for date, messages in calls(history):
-        try:
-            result = memory.add(messages, user_id="user", metadata={"date": date})
-            added += len(result["results"])
-            empty += not result["results"]
-        except Exception as error:
-            failed += len(messages)
-            print(history["id"], "failed:", str(error)[:200], file=sys.stderr, flush=True)
-    return {"failed": failed, "empty_calls": empty, "memories": added}
+def ingest(memory, history, progress):
+    """Adds every message once, also when an earlier run was interrupted."""
+    keys = ("calls", "failed", "empty_calls", "memories", "ms", "prompt_tokens", "cached_tokens", "completion_tokens", "dollars")
+    report = json.loads(progress.read_text()) if progress.exists() else dict.fromkeys(keys, 0)
+    for number, (date, messages) in enumerate(calls(history)):
+        if number < report["calls"]:
+            continue
+        usage.reset()
+        with Clock() as clock:
+            try:
+                result = memory.add(messages, user_id="user", metadata={"date": date})
+                report["memories"] += len(result["results"])
+                report["empty_calls"] += not result["results"]
+            except LimitReached:
+                raise
+            except Exception as error:
+                report["failed"] += len(messages)
+                print(history["id"], "failed:", str(error)[:200], file=sys.stderr, flush=True)
+        report["calls"] += 1
+        report["ms"] += clock.ms
+        report["prompt_tokens"] += usage.prompt
+        report["cached_tokens"] += usage.cached
+        report["completion_tokens"] += usage.completion
+        report["dollars"] += usage.dollars
+        progress.write_text(json.dumps(report))
+    return report
 
 
 def main():
     options = arguments()
-    settings = {"llm": MODEL, "embedding": "nomic-embed-text-v1.5 f16", "vector_store": "qdrant", "nlp": True}
+    settings = {"llm": MODEL, "embedding": EMBEDDER, "vector_store": "qdrant", "nlp": True}
     output = Output(options, "mem0", "mem0ai", version("mem0ai"), settings)
     lock = threading.Lock()
+    hosted = Hosted(f"mem0 {options.dataset}")
 
     def run(history):
         folder = home / "stores" / options.dataset / history["id"]
         folder.mkdir(parents=True, exist_ok=True)
-        memory = open_memory(folder)
-        report_file = folder / "ingest.json"
-        if report_file.exists():
-            report = json.loads(report_file.read_text())
-        else:
-            with Clock() as clock:
-                report = ingest(memory, history)
-            report.update(ms=clock.ms, prompt_tokens=usage.prompt, completion_tokens=usage.completion)
-            report_file.write_text(json.dumps(report))
+        memory = open_memory(folder, hosted)
+        report = ingest(memory, history, folder / "progress.json")
         records = []
         for question in history["questions"]:
             with Clock() as clock:

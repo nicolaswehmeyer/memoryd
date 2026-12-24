@@ -18,7 +18,7 @@ The first file is what the others are compared with. `--half development` leaves
 | `neutral.py`: bm25s, bge-small in Chroma, both fused, a reranker behind memoryd | `neutral.txt` | `python neutral.py locomo` |
 | `mempalace_adapter.py` | `mempalace.txt` | `python mempalace_adapter.py locomo` |
 | `basic_memory_adapter.py` | `basic-memory.txt` | `python basic_memory_adapter.py locomo` |
-| `mem0_adapter.py` | `mem0.txt` and the spaCy model `en_core_web_sm` 3.8.0 | `python mem0_adapter.py locomo` |
+| `mem0_adapter.py` | `mem0.txt` | `python mem0_adapter.py locomo` |
 | `node/longmemory.mjs`, `node/qmd.mjs` | `node/package-lock.json`, Node.js 22 or newer | `node qmd.mjs locomo` |
 
 An environment is made with `uv venv --python 3.12 bench/compare/.venv-<name>` and

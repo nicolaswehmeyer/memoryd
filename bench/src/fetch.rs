@@ -103,6 +103,35 @@ pub const BGE_MODEL: [Download; 5] = [
     },
 ];
 
+/// Configuration, tokenizer, special tokens, configuration of the tokenizer, and weights as eight-bit numbers.
+pub const RERANKER: [Download; 5] = [
+    Download {
+        path: "ms-marco-minilm/config.json",
+        url: "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/config.json",
+        sha256: "380e02c93f431831be65d99a4e7e5f67c133985bf2e77d9d4eba46847190bacc",
+    },
+    Download {
+        path: "ms-marco-minilm/tokenizer.json",
+        url: "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/tokenizer.json",
+        sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+    },
+    Download {
+        path: "ms-marco-minilm/special_tokens_map.json",
+        url: "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/special_tokens_map.json",
+        sha256: "3c3507f36dff57bce437223db3b3081d1e2b52ec3e56ee55438193ecb2c94dd6",
+    },
+    Download {
+        path: "ms-marco-minilm/tokenizer_config.json",
+        url: "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/tokenizer_config.json",
+        sha256: "a5c2e5a7b1a29a0702cd28c08a399b5ecc110c263009d17f7e3b415f25905fd8",
+    },
+    Download {
+        path: "ms-marco-minilm/model_quantized.onnx",
+        url: "https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/a09144355adeed5f58c8ed011d209bf8ee5a1fec/onnx/model_quantized.onnx",
+        sha256: "e9d8ebf845c413e981c175bfe49a3bfa9b3dcce2a3ba54875ee5df5a58639fbe",
+    },
+];
+
 /// Downloads a file unless it is in the cache. It gets its name only after the checksum matched.
 pub fn fetch(cache: &Path, file: &Download) -> Result<()> {
     if cache.join(file.path).exists() {

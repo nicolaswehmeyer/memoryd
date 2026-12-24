@@ -1,20 +1,18 @@
 //! Vectors for the dense arms, from two small models that run on the CPU.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
 use clap::ValueEnum;
-use memoryd::{PassageVector, Reference, Store};
+use memoryd::{ModelError, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::fetch::{self, Download};
 
 #[cfg(feature = "dense")]
 mod backend;
-
-/// Passages embedded and stored in one call.
-const BATCH: usize = 2048;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ValueEnum,
@@ -148,41 +146,76 @@ impl Embedder {
 }
 
 impl Embedder {
-    /// Gives every passage of a store that has none a vector of its text. Returns the milliseconds spent in the store.
-    ///
-    /// `author` can name who wrote a passage; the name is then put in front of the text that is embedded.
-    pub fn embed_store(
-        &self,
-        store: &Store,
-        author: impl Fn(&Reference) -> Option<String>,
-    ) -> Result<f64> {
-        let mut storing = 0.0;
-        loop {
-            let start = Instant::now();
-            let pending = store.pending_vectors(BATCH)?;
-            storing += crate::run::milliseconds(start);
-            if pending.is_empty() {
-                return Ok(storing);
-            }
-            let texts: Vec<String> = pending
-                .iter()
-                .map(|passage| match author(&passage.reference) {
-                    Some(name) => format!("{name}: {}", passage.text),
-                    None => passage.text.clone(),
-                })
-                .collect();
-            let vectors: Vec<PassageVector> = pending
-                .into_iter()
-                .zip(self.embed_passages(&texts)?)
-                .map(|(passage, vector)| PassageVector {
-                    reference: passage.reference,
-                    part: passage.part,
-                    vector,
-                })
-                .collect();
-            let start = Instant::now();
-            store.put_vectors(self.model.name(), &vectors)?;
-            storing += crate::run::milliseconds(start);
-        }
+    /// Gives every passage of a store a vector, the way the library does it. Returns the milliseconds without the model.
+    pub fn embed_store(&self, store: &Store) -> Result<f64> {
+        let timed = Timed {
+            embedder: self,
+            model_ms: Cell::new(0.0),
+        };
+        let start = Instant::now();
+        store.embed_pending(&timed)?;
+        Ok(crate::run::milliseconds(start) - timed.model_ms.get())
+    }
+}
+
+/// Hands the texts of the library to a model and keeps the time that takes.
+struct Timed<'a> {
+    embedder: &'a Embedder,
+    model_ms: Cell<f64>,
+}
+
+impl memoryd::Embedder for Timed<'_> {
+    fn model(&self) -> &str {
+        self.embedder.model.name()
+    }
+
+    fn embed_passages(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
+        let start = Instant::now();
+        let vectors = self.embedder.embed_passages(texts)?;
+        self.model_ms
+            .set(self.model_ms.get() + crate::run::milliseconds(start));
+        Ok(vectors)
+    }
+
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>, ModelError> {
+        Ok(self.embedder.embed(text)?)
+    }
+}
+
+/// The cross-encoder of the command line tool, `ms-marco-MiniLM-L6-v2` with eight-bit weights.
+pub struct Reranker {
+    #[cfg(feature = "dense")]
+    backend: backend::CrossEncoder,
+    /// Without the feature there is no way to make one.
+    #[cfg(not(feature = "dense"))]
+    never: std::convert::Infallible,
+}
+
+impl Reranker {
+    /// Passages it reads, as many as in the command line tool.
+    pub const DEPTH: usize = 50;
+
+    #[cfg(feature = "dense")]
+    pub fn load(cache: &Path) -> Result<Self> {
+        Ok(Self {
+            backend: backend::CrossEncoder::load(cache)?,
+        })
+    }
+
+    #[cfg(not(feature = "dense"))]
+    pub fn load(_cache: &Path) -> Result<Self> {
+        anyhow::bail!("the reranker needs a build with `--features dense`")
+    }
+}
+
+impl memoryd::Reranker for Reranker {
+    #[cfg(feature = "dense")]
+    fn score(&self, query: &str, passages: &[String]) -> Result<Vec<f64>, ModelError> {
+        Ok(self.backend.score(query, passages)?)
+    }
+
+    #[cfg(not(feature = "dense"))]
+    fn score(&self, _query: &str, _passages: &[String]) -> Result<Vec<f64>, ModelError> {
+        match self.never {}
     }
 }

@@ -63,10 +63,22 @@ impl Parameter {
     }
 }
 
-const RANKING: [Parameter; 9] = [
+const RANKING: [Parameter; 11] = [
+    Parameter {
+        name: "length_prior",
+        grid: &[0.0, 10.0, 20.0, 40.0, 80.0],
+        get: |s| s.tuning.length_prior,
+        set: |s, value| s.tuning.length_prior = value,
+    },
+    Parameter {
+        name: "neighbour_weight",
+        grid: &[0.0, 0.1, 0.2, 0.3, 0.5],
+        get: |s| s.tuning.neighbour_weight,
+        set: |s, value| s.tuning.neighbour_weight = value,
+    },
     Parameter {
         name: "length_penalty",
-        grid: &[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9],
+        grid: &[0.0, 0.2, 0.4, 0.6, 0.75, 0.9, 1.0],
         get: |s| s.tuning.length_penalty,
         set: |s, value| s.tuning.length_penalty = value,
     },
@@ -147,19 +159,12 @@ const GRAPH: [Parameter; 1] = [Parameter {
     set: |s, value| s.weights.graph = value,
 }];
 
-const FUSION_K: Parameter = Parameter {
-    name: "rrf.k",
-    grid: &[2.0, 5.0, 10.0, 20.0, 40.0, 60.0, 100.0],
-    get: |s| s.rrf_k,
-    set: |s, value| s.rrf_k = value,
-};
-
-const DENSE_WEIGHT: Parameter = Parameter {
+const FUSION: [Parameter; 1] = [Parameter {
     name: "weights.dense",
     grid: &[0.0, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0],
     get: |s| s.weights.dense,
     set: |s, value| s.weights.dense = value,
-};
+}];
 
 /// All sizes in the proportions of the initial ones, 200, 400, 900 and 1300.
 fn passage_sizes(target_max: usize) -> PassageSizes {
@@ -317,9 +322,8 @@ impl<'a> Tuner<'a> {
             self.descend(stage, parameters, &mut best, &mut stores, &mut trials)?;
         }
         if !self.embedders.is_empty() {
-            self.fuse(&mut best, &mut stores, &mut trials)?;
+            self.descend(Stage::Fusion, &FUSION, &mut best, &mut stores, &mut trials)?;
         }
-        // What a weight does depends on `k`.
         self.descend(Stage::Graph, &GRAPH, &mut best, &mut stores, &mut trials)?;
         let (sweeps, thresholds) = self.gates(&mut best, &mut stores)?;
         Ok(Tuned {
@@ -442,38 +446,6 @@ impl<'a> Tuner<'a> {
         Ok(())
     }
 
-    /// `k` and the weight of the vectors depend on each other, so every pair is tried.
-    fn fuse(
-        &self,
-        best: &mut Settings,
-        stores: &mut Vec<Stores<'a>>,
-        trials: &mut Vec<Trial>,
-    ) -> Result<()> {
-        let mut state = State {
-            settings: best.clone(),
-            score: self.score(Stage::Fusion, best, stores)?,
-        };
-        let start = state.score;
-        let mut candidates = Vec::new();
-        for (k, k_steps, settings) in FUSION_K.candidates(best) {
-            for (weight, steps, settings) in DENSE_WEIGHT.candidates(&settings) {
-                let name = format!("weights.dense with rrf.k {k}");
-                candidates.push((name, weight, k_steps + steps, settings));
-            }
-        }
-        self.try_all(
-            Stage::Fusion,
-            1,
-            candidates,
-            &start,
-            &mut state,
-            stores,
-            trials,
-        )?;
-        *best = state.settings;
-        Ok(())
-    }
-
     /// Scores every candidate and moves to the best one that is allowed.
     #[expect(clippy::too_many_arguments, reason = "the state of one search")]
     fn try_all(
@@ -536,12 +508,12 @@ impl<'a> Tuner<'a> {
         const ORDER: (View, &str) = (View::Ranking, "turn.ndcg@10");
         const BUDGET: (View, &str) = (View::Delivered(Mode::Ask), "ask.turn.share");
         let parts: &[(Arm, (View, &str))] = match stage {
-            Stage::Ranking => &[(Arm::Recency, ORDER)],
-            Stage::Delivery => &[(Arm::Recency, BUDGET)],
-            Stage::Passages => &[(Arm::Recency, ORDER), (Arm::Recency, BUDGET)],
+            Stage::Ranking => &[(Arm::Words, ORDER)],
+            Stage::Delivery => &[(Arm::Words, BUDGET)],
+            Stage::Passages => &[(Arm::Words, ORDER), (Arm::Words, BUDGET)],
             Stage::Graph => &[(Arm::Graph, ORDER)],
             Stage::Fusion => &[
-                (Arm::Recency, ORDER),
+                (Arm::Words, ORDER),
                 (Arm::Static, ORDER),
                 (Arm::Transformer, ORDER),
             ],
@@ -592,7 +564,7 @@ impl<'a> Tuner<'a> {
     ) -> Result<Sweep> {
         let arm = series
             .model
-            .map_or(Arm::Recency, |model| Arm::of_model(model)[0]);
+            .map_or(Arm::Words, |model| Arm::of_model(model)[0]);
         let view = View::Delivered(series.mode);
         let mut points = Vec::new();
         for &gate in steps {
@@ -681,6 +653,7 @@ impl<'a> Tuner<'a> {
                 settings,
                 arm,
                 embedder: self.embedder(arm.model()),
+                reranker: None,
             };
             let questions = &stores.dataset.instances[*index].questions;
             let mut all = Vec::new();
@@ -745,7 +718,7 @@ impl<'a> Tuner<'a> {
                 Memory::add_graph(&store, &dataset.instances[index])?;
             }
             if let Some(embedder) = self.embedder(model) {
-                embedder.embed_store(&store, |_| None)?;
+                embedder.embed_store(&store)?;
             }
             Ok((index, memory))
         })?;
@@ -916,7 +889,7 @@ mod tests {
             .chain(&DELIVERY)
             .chain(&PASSAGES)
             .chain(&GRAPH)
-            .chain([&FUSION_K, &DENSE_WEIGHT])
+            .chain(&FUSION)
         {
             let mut same = settings.clone();
             (parameter.set)(&mut same, (parameter.get)(&settings));

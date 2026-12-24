@@ -14,15 +14,18 @@ import { DEPTH, Output, disk, histories, length, options, timed } from "./common
 const URL = process.env.NOMIC_URL ?? "http://127.0.0.1:18081/v1/embeddings";
 const version = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "node_modules/longmemory/package.json"))).version;
 
-async function embed(inputs, purpose) {
+async function embed(inputs, purpose, limit = 6000) {
   const prefix = purpose === "query" ? "search_query: " : "search_document: ";
-  // The model reads 2048 tokens.
-  const input = inputs.map((text) => prefix + text.slice(0, 6000));
-  const response = await fetch(URL, {
+  const input = inputs.map((text) => prefix + text.slice(0, limit));
+  const request = {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ input, model: "nomic-embed-text" }),
-  });
+  };
+  // The local server drops a connection now and then; that is not the fault of the system.
+  const response = await fetch(URL, request).catch(() => fetch(URL, request));
+  // The model reads 2048 tokens, which is fewer characters in code and tables.
+  if (response.status === 400 && limit > 1000) return embed(inputs, purpose, limit / 2);
   if (!response.ok) throw new Error(`embedding failed: ${await response.text()}`);
   return (await response.json()).data.map(({ embedding }) => embedding);
 }

@@ -25,7 +25,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use data::{Dataset, Split};
-use embed::{Embedder, Model};
+use embed::{Embedder, Model, Reranker};
 use memory::Settings;
 
 const FIXTURES: &str = "tests/fixtures";
@@ -109,9 +109,9 @@ enum Command {
         /// Search with the vectors of this model as well.
         #[arg(long)]
         model: Option<Model>,
-        /// Embed the name of the speaker with the text.
+        /// Put the first hits into the order of a cross-encoder.
         #[arg(long)]
-        embed_author: bool,
+        rerank: bool,
         /// Similarity from which a vector alone is enough; -1 for always.
         #[arg(long, allow_negative_numbers = true)]
         min_similarity: Option<f64>,
@@ -180,6 +180,10 @@ fn main() -> Result<()> {
                 datasets.push(load_locomo(&cli.cache)?);
             }
             let embedders = load_embedders(&cli.cache, selection.dense)?;
+            let reranker = selection
+                .dense
+                .then(|| Reranker::load(&cli.cache))
+                .transpose()?;
             let mut all = BTreeMap::from([(run::CURRENT.to_owned(), read_settings(settings)?)]);
             if untuned.is_some() {
                 all.insert(run::UNTUNED.to_owned(), read_settings(untuned)?);
@@ -188,6 +192,7 @@ fn main() -> Result<()> {
                 datasets: &datasets,
                 settings: all,
                 embedders: &embedders,
+                reranker: reranker.as_ref(),
                 output: &cli.output,
             }
             .execute()?;
@@ -251,7 +256,7 @@ fn main() -> Result<()> {
             label,
             half,
             model,
-            embed_author,
+            rerank,
             min_similarity,
             settings,
             folder,
@@ -259,11 +264,12 @@ fn main() -> Result<()> {
             let embedder = model
                 .map(|model| Embedder::load(&cli.cache, model))
                 .transpose()?;
+            let reranker = rerank.then(|| Reranker::load(&cli.cache)).transpose()?;
             compare::Own {
                 label: &label,
                 settings: read_settings(settings)?,
                 embedder: embedder.as_ref(),
-                embed_author,
+                reranker: reranker.as_ref(),
                 min_similarity,
             }
             .run(&load(&cli.cache, benchmark, half)?, &folder)
@@ -290,7 +296,8 @@ fn fetch(cache: &Path, what: &[Source]) -> Result<()> {
                 fetch::fetch(cache, &fetch::LOCOMO)?;
             }
             Source::Models => {
-                for file in Model::ALL.into_iter().flat_map(Model::files) {
+                let models = Model::ALL.into_iter().flat_map(Model::files);
+                for file in models.chain(&fetch::RERANKER) {
                     fetch::fetch(cache, file)?;
                 }
             }

@@ -42,6 +42,9 @@ pub struct Measured {
     /// The first dense search reads all vectors into memory.
     pub first_dense_ms: f64,
     pub dense: Latency,
+    /// Words and vectors together, the default with vectors.
+    pub hybrid_short: Latency,
+    pub hybrid_long: Latency,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -151,12 +154,12 @@ fn measure(passages: u64) -> Result<Measured> {
     let short = words.queries(SHORT_QUERY_WORDS);
     let long = words.queries(LONG_QUERY_WORDS);
     let lexical = |text: &String| -> Result<()> {
-        store.search(&Query::new(text.as_str()))?;
+        store.search(Query::new(text.as_str()))?;
         Ok(())
     };
     let log = |text: &String| -> Result<()> {
         let defaults = Query::default();
-        baseline.search(text, defaults.limit, Some(defaults.budget))?;
+        baseline.search(text, Query::DEFAULT_LIMIT, defaults.budget)?;
         Ok(())
     };
     let library = System {
@@ -203,11 +206,20 @@ fn measure(passages: u64) -> Result<Measured> {
         })
         .collect();
     let search = |query: &Query| -> Result<()> {
-        store.search(query)?;
+        store.search(query.clone())?;
         Ok(())
     };
     let start = Instant::now();
     search(&queries[0])?;
+    let first_dense_ms = milliseconds(start);
+    let mut both = |texts: &[String]| -> Result<Latency> {
+        let queries: Vec<Query> = texts
+            .iter()
+            .map(|text| Query::new(text.as_str()).vector(vector(&mut random)))
+            .collect();
+        latency(&queries, search)
+    };
+    let (hybrid_short, hybrid_long) = (both(&short)?, both(&long)?);
     Ok(Measured {
         passages: stored,
         text_mib: bytes as f64 / f64::from(1 << 20),
@@ -215,7 +227,9 @@ fn measure(passages: u64) -> Result<Measured> {
         baseline,
         vector_store_seconds,
         file_mib_with_vectors: mib(store.stats()?.file_bytes),
-        first_dense_ms: milliseconds(start),
+        first_dense_ms,
+        hybrid_short,
+        hybrid_long,
         dense: latency(&queries[1..], search)?,
     })
 }
