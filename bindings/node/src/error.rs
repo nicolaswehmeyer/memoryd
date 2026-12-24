@@ -37,6 +37,10 @@ impl Failure {
                 Ok(thrown) => return *thrown,
                 Err(error) => describe(&Error::Redaction(error)),
             },
+            Self::Library(Error::Model(error)) => match error.downcast::<napi::Error>() {
+                Ok(thrown) => return *thrown,
+                Err(error) => describe(&Error::Model(error)),
+            },
             Self::Library(error) => describe(&error),
             Self::Closed => ("CLOSED", "the store is closed".to_owned(), json!({})),
         };
@@ -88,6 +92,7 @@ fn describe(error: &Error) -> (&'static str, String, Value) {
             json!({ "expected": expected, "given": given }),
         ),
         Error::Redaction(_) => ("REDACTION", json!({})),
+        Error::Model(_) => ("MODEL", json!({})),
         Error::NotAStore(path) => ("NOT_A_STORE", json!({ "path": path.to_string_lossy() })),
         Error::NewerSchema { found, supported } => (
             "NEWER_SCHEMA",
@@ -111,6 +116,9 @@ fn describe_missing(missing: &Missing) -> Value {
             json!({ "kind": "part", "reference": reference, "part": part })
         }
         Missing::Entity(id) => json!({ "kind": "entity", "id": id }),
+        Missing::Observation { subject, relation } => {
+            json!({ "kind": "observation", "subject": subject, "relation": relation })
+        }
         _ => json!({}),
     }
 }

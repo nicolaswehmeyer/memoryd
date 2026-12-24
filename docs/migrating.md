@@ -21,21 +21,22 @@ mem0.
 
 ## What differs everywhere
 
-- **No model.** memoryd calls no language model and no embedding model. What you add is what is stored, word for word.
-  Facts written by a model need a model of yours.
-- **Search matches words.** A question finds a memory that shares words with it. "What do you know about me?" shares
-  none with "I love climbing", so it finds nothing, where a search by embeddings returns whatever is nearest. Names and
-  concrete words work, and stems count: "climbs" finds "climbing". Only the retrievers can use vectors, through
-  `to_query`.
-- **Scores** are the share of the query's words an item has, from 0 to 1, where rare words weigh more. They are not
-  cosine similarities, so a threshold tuned for one has to be chosen again. The order depends on more than this share,
-  so the scores need not fall from one result to the next.
+- **No model of its own.** memoryd calls no language model and no embedding model. What you add is what is stored, word
+  for word. Facts written by a model need a model of yours, and so does the search by meaning.
+- **Search matches words, unless you bring an embedder.** A question finds a memory that shares words with it. "What do
+  you know about me?" shares none with "I love climbing". Names and concrete words work, and stems count: "climbs" finds
+  "climbing". With an `embedder` the mem0 interface compares vectors too, and the retrievers through `to_query`. The
+  other interfaces match words.
+- **Scores** are the share of the query's words an item has, from 0 to 1, where rare words weigh more. With an embedder
+  the similarity counts if it is higher. A threshold tuned for cosine similarities has to be chosen again. The order
+  depends on more than this score, so scores need not fall from one result to the next.
 - **Common words.** How rare a word is depends on the whole file, so on the memories of all users in it. A word that is
-  in every memory selects nothing once there are about a hundred, even when it is the only word of the query.
-- **At most 100 results.** A search considers the 100 best candidates (`Tuning.candidates`), whatever the limit.
-- **Users.** Interfaces with user ids keep all users in one store, each in collections of their own, and a search for
-  one never returns anything of another. Only the word statistics are common. For tenants that must not share a file,
-  open one store for each.
+  in most memories selects little.
+- **At most 10,000 results.** That is the highest limit of a search, and what is asked for beyond it is left out. Lists
+  have no limit.
+- **Users.** Interfaces with user ids keep all users in one store. The ids are the levels of a collection, such as
+  `mem0/items/user_id=noor/agent_id=diet`, and a search for one user never returns anything of another. Only the word
+  statistics are common. For tenants that must not share a file, open one store for each.
 - **Secrets** in common formats are replaced before storing. Pass `Options(redaction="off")` to store everything as it
   is.
 - **Deleting** removes the text from the file, including earlier versions of it.
@@ -90,9 +91,10 @@ filters; `threshold`, `top_k` and expiration dates. A test runs the same calls a
 | mem0 | memoryd | Why |
 |---|---|---|
 | `add` has a model extract facts (`infer=True` is the default). | Every message becomes a memory as it is, as with `infer=False`. `infer=True` is an `UnsupportedError`, unless you pass an `extractor`. | No model is called. |
-| `search` compares embeddings, and words where the vector store can. | Only words. | See above. |
+| `search` compares embeddings, and words where the vector store can. | Words, and vectors if you pass an `embedder`. | No model is called on its own. |
+| `search` returns the nearest memories, whatever they are about. | Without an embedder a question can share no word with any memory. Then it returns the memories changed most recently, with the score 0. | The quickstart asks "What do you know about me?". A `threshold` above the default 0.1 turns this off. |
 | `history` of a deleted memory still has its text. | It is empty. Before the deletion it has every version. | Deleted text has to be gone. |
-| `Memory(config)` and `from_config` choose models and databases. | Both take `path`, `extractor` and `options`. A setting of mem0 is an `UnsupportedError`. | There is nothing to choose, and ignoring a setting would hide that. |
+| `Memory(config)` and `from_config` choose models and databases. | Both take `path`, `extractor`, `embedder` and `options`. A setting of mem0 is an `UnsupportedError`. | There is nothing to choose, and ignoring a setting would hide that. |
 | `prompt`, `memory_type="procedural_memory"` | `UnsupportedError` | They instruct a model. |
 | `rerank=True` uses the configured reranker. | Changes nothing, as in mem0 without a reranker. | There is none. |
 | `explain=True` adds the scores of mem0. | Adds `fused`, `evidence` and `similarity`. | The ranking works differently. |
@@ -113,7 +115,7 @@ def extract(messages):  # Call your model here.
 with Memory("facts.db", extractor=extract) as m:
     m.add("I started to play chess again", user_id="noor")
     [memory] = m.get_all(filters={"user_id": "noor"})["results"]
-    source = m.store.document(memory["id"]).meta["messages"]
+    source = m.store.document(memory["id"]).metadata["_memoryd"]["messages"]
     print(memory["memory"], "|", m.store.turns(source)[0].text)
 ```
 
@@ -121,13 +123,48 @@ with Memory("facts.db", extractor=extract) as m:
 Noor plays chess | I started to play chess again
 ```
 
-The messages are kept as a conversation of the store, and the field `messages` in the metadata of the document names it.
-They stay when a single memory is deleted, and go with `delete_all` and `reset`. In `AsyncMemory` and in Node.js the
-function can be asynchronous.
+The messages are kept as a conversation of the store, and the metadata of the document names it. They stay when a single
+memory is deleted, and go with `delete_all` and `reset`. In `AsyncMemory` and in Node.js the function can be
+asynchronous.
+
+**Your own embedder** adds the search by meaning. It has a `model`, the name of the model with its revision, and two
+methods, `embed_passages` and `embed_query`, in Node.js `embedPassages` and `embedQuery`:
+
+```python
+from array import array
+
+from memoryd.compat.mem0 import Memory
+
+
+class Embedder:  # Call your model here. This one knows a single thing.
+    model = "colours@1"
+
+    def embed_query(self, text):
+        return array("f", [1, 0] if "red" in text or "crimson" in text else [0, 1])
+
+    def embed_passages(self, texts):
+        return [self.embed_query(text) for text in texts]
+
+
+with Memory("meaning.db", embedder=Embedder()) as m:
+    m.add("The door is crimson", user_id="noor")
+    m.add("It rains a lot", user_id="noor")
+    for result in m.search("Is anything red?", filters={"user_id": "noor"})["results"]:
+        print(result["memory"], result["score"])
+```
+
+```text
+The door is crimson 1.0
+```
+
+A memory is found if its words or its vector reach the `threshold`. With real models unrelated texts have a similarity
+of 0.1 to 0.7, so choose a threshold for yours. Every `add` and `update` gives whatever has no vector yet one, also what
+else is in the store. If the embedder fails the call does too; the memory is stored, and gets its vector with the next
+one.
 
 **You gain** a single file, no calls to a model or an embedding service when adding or searching, the original words,
-and the rest of memoryd through `m.store`. **You lose** search by meaning, and the consolidation of what was said into
-facts, unless your extractor does it.
+and the rest of memoryd through `m.store`. **You lose** the consolidation of what was said into facts, unless your
+extractor does it, and an embedding model that is already set up.
 
 Existing memories can be copied through the interface:
 
@@ -193,11 +230,11 @@ doc:retries.md#0 | Retry policy | Payments are retried three times.
 ```
 
 `to_query` makes the query from the text, so a limit, a filter, a budget or a vector go there. The metadata has where a
-hit comes from and its `evidence`.
+hit comes from, its `evidence`, `similarity` and `confidence`.
 
-`MemorydChatMessageHistory(session_id, store)` keeps the messages of a session, with their tool calls. LangChain has
-deprecated the base class and `RunnableWithMessageHistory` in favour of the checkpointers of LangGraph, so use it for
-code that has it already.
+`MemorydChatMessageHistory(session_id, store)` keeps the messages of a session as the turns of a conversation, with
+their tool calls. LangChain has deprecated the base class and `RunnableWithMessageHistory` in favour of the
+checkpointers of LangGraph, so use it for code that has it already.
 
 ## LlamaIndex
 
@@ -250,9 +287,10 @@ My flight leaves from Port Ellery
 ```
 
 Items come back unchanged, apart from the order of their fields and secrets that the redaction has replaced: open the
-store with `Options(redaction="off")` if the model has to see those again. The text of messages is searched, that of
-tool calls and reasoning is only kept. You gain a search over all sessions. The additional methods of other sessions,
-such as branches or usage statistics, are not there.
+store with `Options(redaction="off")` if the model has to see those again. The items are the turns of a conversation, so
+a hit has its role, and `store.open_item` shows what was said before and after it. The text of messages is searched,
+that of tool calls and reasoning is only kept. You gain a search over all sessions. The additional methods of other
+sessions, such as branches or usage statistics, are not there.
 
 ## Anthropic's memory tool
 
@@ -328,5 +366,5 @@ other tools, described in [mcp.md](mcp.md), so a prompt that names the tools of 
 | `search_nodes` | `memory_search` |
 | `open_nodes` | `memory_entity` |
 | `delete_entities` | `memory_forget` |
-| `delete_observations`, `delete_relations` | delete the source of the fact with `memory_forget` |
+| `delete_observations`, `delete_relations` | delete the source of the fact with `memory_forget`, or a single fact with `delete_observation` of the API |
 | `read_graph` | no counterpart; a search with a budget instead of the whole graph |

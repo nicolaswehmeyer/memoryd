@@ -88,8 +88,16 @@ pub struct Tuning {
     pub saturation: Option<f64>,
     /// How much a match in a long passage counts less, from 0 to 1: the `b` of BM25.
     pub length_penalty: Option<f64>,
-    /// A query term that occurs in more than this share of all passages is dropped while a rarer one remains.
+    /// Words that are added to the length of every passage before lengths are compared, so that the length matters less
+    /// in a store of short messages.
+    pub length_prior: Option<f64>,
+    /// How much of the score by words of the turn before or after it a turn gets, whichever is better.
+    pub neighbour_weight: Option<f64>,
+    /// A query term that occurs in more than this share of all passages is common: while a rarer one remains it is no
+    /// evidence.
     pub common_term_share: Option<f64>,
+    /// A common term still counts for the order of the passages when it has at most this many matches.
+    pub common_matches: Option<f64>,
     /// At most this many query terms are scored; the rarest are kept.
     pub max_query_terms: Option<f64>,
     /// Bounds the work of one search in a large store: terms are scored from the rarest on until their matches add up
@@ -101,7 +109,7 @@ pub struct Tuning {
     pub min_prefix_chars: Option<Either<f64, Null>>,
     /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
     pub prefix_weight: Option<f64>,
-    /// A store with fewer passages is scored as if it had this many.
+    /// The evidence in a store with fewer passages is worked out as if it had this many.
     pub min_collection: Option<f64>,
     /// The evidence a query can ask for: as much as this many of its rarest terms.
     pub evidence_terms: Option<f64>,
@@ -111,14 +119,15 @@ pub struct Tuning {
     pub inject_gate: Option<f64>,
     /// How many different terms of the query a passage must contain in mode `'inject'`.
     pub inject_min_terms: Option<f64>,
-    /// Cosine similarity from which a vector alone is enough in mode `'ask'`. Without it never. It depends on the
-    /// embedding model.
+    /// Cosine similarity from which a vector alone is enough in mode `'ask'`, where `Query.minSimilarity` does not say.
+    /// Without it every similarity is.
     pub ask_similarity: Option<f64>,
-    /// The same threshold for mode `'inject'`.
+    /// The same for mode `'inject'`. Without it the value of `setMinSimilarity`, and never if there is none.
     pub inject_similarity: Option<f64>,
-    /// How many candidates each channel hands to the fusion.
+    /// How many candidates each channel hands to the fusion, or as many as `Query.limit` if that is more.
     pub candidates: Option<f64>,
-    /// How many candidates of one channel may come from the same source.
+    /// How many candidates of one channel may come from the same source, or as many as `Query.perSource` if that is
+    /// more.
     pub candidates_per_source: Option<f64>,
     /// How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
     /// in the text of an entity hit.
@@ -138,7 +147,14 @@ impl TryFrom<Tuning> for memoryd::Tuning {
         }
         set(&mut t.saturation, tuning.saturation);
         set(&mut t.length_penalty, tuning.length_penalty);
+        set(&mut t.length_prior, tuning.length_prior);
+        set(&mut t.neighbour_weight, tuning.neighbour_weight);
         set(&mut t.common_term_share, tuning.common_term_share);
+        set_whole(
+            &mut t.common_matches,
+            "tuning.common_matches",
+            tuning.common_matches,
+        )?;
         set_whole(
             &mut t.max_query_terms,
             "tuning.max_query_terms",

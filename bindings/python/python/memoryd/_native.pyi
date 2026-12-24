@@ -5,10 +5,12 @@ from typing import Any, Self, final
 from _typeshed import SupportsRead, SupportsWrite
 
 from ._types import (
+    CollectionInfo,
     Conversation,
     Deleted,
     Document,
     Edge,
+    Embedder,
     Entity,
     EntityInfo,
     Filter,
@@ -26,6 +28,7 @@ from ._types import (
     PendingVector,
     Query,
     RelationSpec,
+    Reranker,
     SourceInfo,
     Stats,
     Stored,
@@ -63,7 +66,7 @@ class Store:
         version.
 
         Raises :class:`NewerSchemaError` for a file from a newer version and :class:`NotAStoreError` for any other
-        file; neither is changed.
+        file; neither is changed. A version that is older than an upgraded file refuses it from then on.
         """
 
     @staticmethod
@@ -154,6 +157,14 @@ class Store:
         because of them.
         """
 
+    def delete_turn(self, reference: str) -> Deleted:
+        """Deletes a single turn with everything derived from it, as :meth:`delete_source` does for a whole
+        conversation.
+
+        The other turns keep their references, and no later turn gets that of the deleted one. A conversation
+        without turns stays until it is deleted itself.
+        """
+
     def turns(self, conversation: str) -> list[StoredTurn]:
         """Every turn of a conversation in order."""
 
@@ -166,17 +177,34 @@ class Store:
     def source(self, id: str) -> SourceInfo:
         """The document or conversation with this id."""
 
+    def collections(self, filter: Filter) -> list[CollectionInfo]:
+        """The collections in use and how many documents and conversations each has, by name."""
+
     def sources(self, filter: Filter, limit: int) -> list[SourceInfo]:
         """Documents and conversations that pass the filter, most recently updated first.
 
         The time limits apply to :attr:`SourceInfo.updated`.
         """
 
-    def search(self, query: Query) -> list[Hit]:
+    def search(self, query: str | Query) -> list[Hit]:
         """Searches documents, conversations and the graph together.
 
         Returns the best hits first, never more text than :attr:`Query.budget`, and nothing when nothing is good
-        enough.
+        enough. A string stands for a query with that text.
+        """
+
+    def search_reranked(self, query: str | Query, reranker: Reranker, depth: int) -> list[Hit]:
+        """Like :meth:`search`, with a model that puts the best passages into a new order.
+
+        The reranker gets the text of the query and the first ``depth`` passages that are good enough to be
+        returned, in one call, and its scores alone decide their order. Everything behind them stays as it was, and
+        so do entities. Then the budget is filled. A reranker finds nothing new: raise ``depth`` to let it look
+        further down, at a cost in proportion. The same input should give the same scores, or two equal searches can
+        differ. A turn has its author in front, as in :attr:`PendingVector.text_to_embed`.
+
+        What the reranker raises is passed on unchanged. Raises :class:`ModelError` when it returns another number
+        of scores than it got passages, or one that is not a number. It runs while the search is reading, so a
+        deletion meanwhile reports ``purged`` false.
         """
 
     def open_item(self, reference: str) -> Item:
@@ -188,12 +216,35 @@ class Store:
         The first call decides model and dimension; :meth:`clear_vectors` allows others again. All vectors are kept
         in memory from the first search with a vector on, 4 bytes per dimension and passage.
 
-        A search finds a passage by its vector alone only when it says how similar is similar enough, see
-        :attr:`Query.min_similarity`.
+        Embed :attr:`PendingVector.text_to_embed`, which has the author of a turn in front of what they said;
+        :meth:`embed_pending` does all of this. In mode ``"ask"`` the nearest passages are then found without a word
+        in common. A strict search finds nothing by its vector alone until somebody says how similar is similar
+        enough, see :meth:`set_min_similarity`.
         """
 
     def pending_vectors(self, limit: int) -> list[PendingVector]:
         """Passages that have no vector yet, oldest first."""
+
+    def embed_pending(self, embedder: Embedder) -> int:
+        """Gives every passage without a vector one, and returns how many there were.
+
+        The embedder gets the texts of :attr:`PendingVector.text_to_embed` in batches. It runs outside of any
+        transaction, so other reads and writes go on, and what was done before an error stays. What the embedder
+        raises is passed on unchanged. Raises :class:`ModelError` when it returns another number of vectors than it
+        got texts.
+        """
+
+    def vector_model(self) -> str | None:
+        """The model the stored vectors come from; ``None`` while there are none."""
+
+    def set_min_similarity(self, similarity: float | None) -> None:
+        """Records the cosine similarity from which a vector alone is enough in mode ``"inject"``.
+
+        It applies to queries that do not say it themselves. ``None`` removes it; then only words and facts are
+        enough there. The value belongs to the embedding model: unrelated texts have a similarity of 0.1 with one
+        and 0.7 with another. Choose it so that questions the store knows nothing about stay below it. It is kept
+        with the vectors, exported with them, and forgotten with the last one.
+        """
 
     def clear_vectors(self) -> int:
         """Removes all vectors, for example to change the model. Returns how many there were."""
@@ -244,6 +295,13 @@ class Store:
 
     def unmerge(self, duplicate: str) -> None:
         """Makes a merged entity independent again, with the facts that were observed for it."""
+
+    def delete_observation(self, observation: Observation) -> Deleted:
+        """Deletes one observation, and with it the entities that only existed because of it.
+
+        What the others say about the same fact stays, and a state that this one had ended goes on. The observation
+        has to be the stored one in every field, as :meth:`history` returns it.
+        """
 
     def delete_entity(self, id: str) -> Deleted:
         """Deletes an entity, everything merged into it and every observation about them.

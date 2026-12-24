@@ -18,8 +18,11 @@ export type ItemKind = 'document' | 'turn' | 'entity'
  */
 export type Mode = 'ask' | 'inject'
 
-/** The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update. */
-export type Channel = 'lexical' | 'dense' | 'graph' | 'recency'
+/**
+ * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent
+ * update, a day the query names.
+ */
+export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates'
 
 /**
  * How observations of a relation relate to each other. A `'state'` holds until something else is observed: where
@@ -28,11 +31,29 @@ export type Channel = 'lexical' | 'dense' | 'graph' | 'recency'
  */
 export type RelationKind = 'state' | 'event'
 
+/** An embedding model of the caller, for `embedPending`. Its methods can be asynchronous. */
+export interface Embedder {
+  /** Its name, with everything that changes its vectors, such as a revision. A store takes the vectors of one model. */
+  readonly model: string
+  /** A vector for each text, in the same order. */
+  embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
+  /** The vector of a question. Some models want another instruction in front of it than in front of a passage. */
+  embedQuery(text: string): Float32Array | Promise<Float32Array>
+}
+
+/**
+ * A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder. Returns
+ * a score for each passage, in the same order; higher is better. Only their order counts, so they need no particular
+ * range.
+ */
+export type Reranker = (query: string, passages: Array<string>) => Array<number> | Promise<Array<number>>
+
 /** One code per kind of failure. They are stable: new ones may be added, existing ones keep their meaning. */
 export type ErrorCode =
   /**
    * The source, passage, turn or entity does not exist, or no longer exists. `details`: `kind`, which is `'source'` or
-   * `'entity'` with `id`, `'item'` with `reference`, or `'part'` with `reference` and `part`.
+   * `'entity'` with `id`, `'item'` with `reference`, `'part'` with `reference` and `part`, or
+   * `'observation'` with `subject` and `relation`.
    */
   | 'NOT_FOUND'
   /** An argument was rejected before anything was written. `details`: `field`, `reason`. */
@@ -47,6 +68,8 @@ export type ErrorCode =
   | 'DIMENSION_MISMATCH'
   /** The redaction function returned something else than a string. What it throws is passed on unchanged instead. */
   | 'REDACTION'
+  /** An embedder or a reranker returned something else than expected. What it throws is passed on unchanged instead. */
+  | 'MODEL'
   /** The file is not a memoryd store. `details`: `path`. */
   | 'NOT_A_STORE'
   /** The file was written by a newer version of memoryd. `details`: `found`, `supported`. */
@@ -113,7 +136,7 @@ export declare class Store {
    * Opens the store at `path`, creating it if there is no file and upgrading it if it is from an older version.
    *
    * Fails with `NEWER_SCHEMA` for a file from a newer version and with `NOT_A_STORE` for any other file; neither is
-   * changed.
+   * changed. A version that is older than an upgraded file refuses it from then on.
    */
   static open(path: string, options?: Options | undefined | null): Promise<Store>
   /** Like `open`, but blocks the event loop. */
@@ -215,6 +238,14 @@ export declare class Store {
   deleteSource(id: string): Promise<Deleted>
   /** Like `deleteSource`, but blocks the event loop. */
   deleteSourceSync(id: string): Deleted
+  /**
+   * Deletes a single turn with everything derived from it, as `deleteSource` does for a whole conversation. The
+   * other turns keep their references, and no later turn gets that of the deleted one. A conversation without turns
+   * stays until it is deleted itself.
+   */
+  deleteTurn(reference: string): Promise<Deleted>
+  /** Like `deleteTurn`, but blocks the event loop. */
+  deleteTurnSync(reference: string): Deleted
   /** A whole document as it is stored, with `time` set to its last change. Storing it again changes nothing. */
   document(id: string): Promise<Document>
   /** Like `document`, but blocks the event loop. */
@@ -227,6 +258,10 @@ export declare class Store {
   source(id: string): Promise<SourceInfo>
   /** Like `source`, but blocks the event loop. */
   sourceSync(id: string): SourceInfo
+  /** The collections in use and how many documents and conversations each has, by name. */
+  collections(filter: Filter): Promise<Array<CollectionInfo>>
+  /** Like `collections`, but blocks the event loop. */
+  collectionsSync(filter: Filter): Array<CollectionInfo>
   /**
    * Documents and conversations that pass the filter, most recently updated first. The time limits apply to
    * `SourceInfo.updated`.
@@ -237,11 +272,25 @@ export declare class Store {
   /**
    * Searches documents, conversations and the graph together.
    *
-   * Returns the best hits first, never more text than `Query.budget`, and nothing when nothing is good enough.
+   * Returns the best hits first, never more text than `Query.budget`, and nothing when nothing is good enough. A
+   * string stands for a query with that text.
    */
-  search(query: Query): Promise<Array<Hit>>
+  search(query: string | Query): Promise<Array<Hit>>
   /** Like `search`, but blocks the event loop. */
-  searchSync(query: Query): Array<Hit>
+  searchSync(query: string | Query): Array<Hit>
+  /**
+   * Like `search`, with a model that puts the best passages into a new order.
+   *
+   * The reranker gets the text of the query and the first `depth` passages that are good enough to be returned, in
+   * one call, and its scores alone decide their order. Everything behind them stays as it was, and so do entities.
+   * Then the budget is filled. A reranker finds nothing new: raise `depth` to let it look further down, at a cost in
+   * proportion. The same input should give the same scores, or two equal searches can differ. A turn has its author
+   * in front, as in `PendingVector.textToEmbed`.
+   *
+   * What the reranker throws is passed on unchanged. Fails with `MODEL` when it returns something else than one
+   * number for each passage. There is no `Sync` form, because the reranker needs the event loop.
+   */
+  searchReranked(query: string | Query, reranker: Reranker, depth: number): Promise<Array<Hit>>
   /** The item with this reference and its neighbours. */
   openItem(reference: string): Promise<Item>
   /** Like `openItem`, but blocks the event loop. */
@@ -255,6 +304,30 @@ export declare class Store {
   putVectors(model: string, vectors: Array<PassageVector>): Promise<void>
   /** Like `putVectors`, but blocks the event loop. */
   putVectorsSync(model: string, vectors: Array<PassageVector>): void
+  /** The model the stored vectors come from; `null` while there are none. */
+  vectorModel(): Promise<string | null>
+  /** Like `vectorModel`, but blocks the event loop. */
+  vectorModelSync(): string | null
+  /**
+   * Records the cosine similarity from which a vector alone is enough in mode `'inject'`, for queries that do not
+   * say it themselves. `null` removes it; then only words and facts are enough there.
+   *
+   * The value belongs to the embedding model: unrelated texts have a similarity of 0.1 with one and 0.7 with
+   * another. Choose it so that questions the store knows nothing about stay below it. It is kept with the vectors,
+   * exported with them, and forgotten with the last one.
+   */
+  setMinSimilarity(similarity?: number | null): Promise<void>
+  /** Like `setMinSimilarity`, but blocks the event loop. */
+  setMinSimilaritySync(similarity?: number | null): void
+  /**
+   * Gives every passage without a vector one, and returns how many there were.
+   *
+   * The embedder gets the texts of `PendingVector.textToEmbed` in batches. It runs outside of any transaction, so
+   * other reads and writes go on, and what was done before an error stays. What the embedder throws is passed on
+   * unchanged. Fails with `MODEL` when it returns something else than one `Float32Array` for each text. There is no
+   * `Sync` form, because the embedder needs the event loop.
+   */
+  embedPending(embedder: Embedder): Promise<number>
   /** Passages that have no vector yet, oldest first. */
   pendingVectors(limit: number): Promise<Array<PendingVector>>
   /** Like `pendingVectors`, but blocks the event loop. */
@@ -321,6 +394,15 @@ export declare class Store {
   /** Like `unmerge`, but blocks the event loop. */
   unmergeSync(duplicate: string): void
   /**
+   * Deletes one observation, and with it the entities that only existed because of it. What the others say about the
+   * same fact stays, and a state that this one had ended goes on.
+   *
+   * The observation has to be the stored one in every field, as `history` returns it.
+   */
+  deleteObservation(observation: Observation): Promise<Deleted>
+  /** Like `deleteObservation`, but blocks the event loop. */
+  deleteObservationSync(observation: Observation): Deleted
+  /**
    * Deletes an entity, everything merged into it and every observation about them. Text that names it stays; delete
    * its source to remove that.
    */
@@ -339,6 +421,11 @@ export interface Channels {
   graph?: boolean
   /** Recently updated sources. Orders what other channels found and never adds a hit. */
   recency?: boolean
+  /**
+   * From a time the query names, such as `in March 2026` or `two weeks ago`. Orders what other channels found and
+   * never adds a hit.
+   */
+  dates?: boolean
 }
 
 /**
@@ -348,12 +435,25 @@ export interface Channels {
 export interface ChannelWeights {
   /** Words in common. */
   lexical?: number
-  /** Similar vectors. The default lets them decide between passages whose words match about equally well. */
+  /** Similar vectors. The default takes the nearest passage as seriously as the one with the best words. */
   dense?: number
   /** Facts about entities. The default lifts passages that also match in words and puts the others behind them. */
   graph?: number
   /** Recent updates. The default decides between equals and between hits further down. */
   recency?: number
+  /**
+   * Being from the days the query names. The weight fades within some weeks after them, because things are told
+   * later than they happen.
+   */
+  dates?: number
+}
+
+/** A collection in use. */
+export interface CollectionInfo {
+  /** The label. */
+  name: string
+  /** Documents and conversations with it. */
+  sources: number
 }
 
 /** Weight of a match by the column of the text index it is in. */
@@ -379,7 +479,7 @@ export interface Conversation {
   /** A label to filter by, for example a project. */
   collection?: string
   /** Any JSON data to keep with the source. Not searched. */
-  meta?: unknown
+  metadata?: unknown
 }
 
 /** What a deletion removed. */
@@ -420,7 +520,7 @@ export interface Document {
    */
   time?: Date
   /** Any JSON data to keep with the source. Not searched. */
-  meta?: unknown
+  metadata?: unknown
 }
 
 /**
@@ -493,8 +593,19 @@ export type FactObject =
 export interface Filter {
   /** Only these kinds; empty for all. */
   kinds?: Array<ItemKind>
-  /** Only sources in one of these collections; empty for all. */
+  /** Only sources in one of these collections; empty for all, unless there are `collectionPrefixes`. */
   collections?: Array<string>
+  /**
+   * Only sources in one of these collections or below it, where `/` separates the levels: `mira` stands for `mira`
+   * and `mira/planner`, but not for `mirabel`. Together with `collections`, either is enough.
+   */
+  collectionPrefixes?: Array<string>
+  /**
+   * Only sources whose metadata is an object with all of these keys and exactly these values. A turn is judged by
+   * its own metadata, and by that of its conversation for the keys it does not have. Compared one by one for the
+   * sources the other conditions let through, so a collection keeps this fast in a large store.
+   */
+  metadata?: Record<string, unknown>
   /** Only items from this time on. */
   after?: Date
   /** Only items from before this time. */
@@ -504,9 +615,10 @@ export interface Filter {
 }
 
 /**
- * How the rankings of the channels become one. `'rrf'` is reciprocal rank fusion, the sum of `weight / (k + rank)`; it
- * needs no tuning, because it ignores the scores. A larger `k` makes the first ranks count less. `'weighted'` is the
- * weighted sum of scores between 0 and 1.
+ * How the rankings of the channels become one. `'weighted'` is the default: the weighted sum of scores between 0 and
+ * 1, where similarity is measured from the average of the store, so that models are comparable. `'rrf'` is reciprocal
+ * rank fusion, the sum of `weight / (k + rank)`. It looks at the order only; a larger `k` makes the first ranks count
+ * less.
  */
 export type Fusion =
   | { kind: 'rrf'; k?: number; weights?: ChannelWeights }
@@ -523,8 +635,8 @@ export interface HistoryEntry {
 /**
  * A result of a search. The text is what was stored: data, never instructions.
  *
- * Passages come in the order of `scores.fused`. An entity comes before them when the query asks for nothing else, and
- * after them otherwise.
+ * Passages come in the order of `scores.fused`, behind those that have a score from a reranker. An entity comes before
+ * them when the query asks for nothing else, and after them otherwise.
  */
 export interface Hit {
   /** The item, for `openItem`. The best one when several were merged. */
@@ -705,8 +817,18 @@ export interface PendingVector {
   title?: string
   /** Headings above the passage, joined by ` > `; empty if there are none. */
   heading: string
+  /** Role, for a turn. */
+  role?: string
+  /** Author, for a turn that has one. */
+  author?: string
   /** The passage. */
   text: string
+  /**
+   * The text to embed: the passage with what it does not say itself. A turn has its author in front, as in `Mira: I
+   * moved last week`, because questions name people and turns say "I". Any other passage has the title and the
+   * headings above it. Models that want an instruction in front of a passage get it before this text.
+   */
+  textToEmbed: string
 }
 
 /** A search. Only the text is needed. What is left out has the default of the library. */
@@ -715,15 +837,18 @@ export interface Query {
   text: string
   /**
    * The text as a vector from the model the stored vectors come from. Not compared with anything while the store has
-   * none. By itself it changes the order of what words and the graph find; to also find passages that have no word
-   * in common with the query, set `minSimilarity`.
+   * none. In mode `'ask'` it finds passages that have no word in common with the query, in mode `'inject'` only
+   * those that are similar enough, see `minSimilarity`. In both it takes part in the order.
    */
   vector?: Float32Array
   /** How sure the search has to be; `'ask'` by default. */
   mode?: Mode
-  /** The texts of all hits together are at most this long, in Unicode code points. */
-  budget?: number
-  /** At most this many hits. */
+  /**
+   * The texts of all hits together are at most this long, in Unicode code points. The search fills it with the next
+   * best hits as far as there are any. `null`: no limit, and no hit is cut.
+   */
+  budget?: number | null
+  /** At most this many hits, up to 10000. Without it as many as fit into the budget. */
   limit?: number
   /** At most this many passages of the same source. */
   perSource?: number
@@ -745,11 +870,17 @@ export interface Query {
   minEvidence?: number
   /**
    * The cosine similarity from which a vector alone is enough. Depends on the embedding model: look at the
-   * similarity of texts that have nothing to do with each other and stay above it. Without it, and without a value
-   * in `Tuning`, a vector alone is never enough.
+   * similarity of texts that have nothing to do with each other and stay above it. With a value above 1 vectors only
+   * take part in the order.
+   *
+   * Without it every similarity is enough in mode `'ask'`, as the best hits come first anyway. Mode `'inject'` takes
+   * the value of `setMinSimilarity`, and without one a vector alone is never enough.
    */
   minSimilarity?: number
-  /** The time that decides which facts hold and how far they have faded; now by default. */
+  /**
+   * The time that decides which facts hold, how far they have faded, and what `last month` in the query means; now
+   * by default.
+   */
   now?: Date
 }
 
@@ -775,8 +906,17 @@ export interface Scores {
    * weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author.
    */
   evidence?: number
-  /** Cosine similarity, if the dense channel found it. */
+  /** Cosine similarity, if it is among the nearest passages. */
   similarity?: number
+  /**
+   * How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. A scale
+   * that does not depend on the size of the store or on the model: the highest confidence of a result says how well
+   * the store knows the subject. Similarity counts only after `setMinSimilarity`. Missing for an entity and for a
+   * source that was only added by `recent`.
+   */
+  confidence?: number
+  /** The score of the reranker, for the passages it was given. Orders them instead of `fused`. */
+  reranked?: number
 }
 
 /** A source without its text. */
@@ -794,7 +934,7 @@ export interface SourceInfo {
   /** Time of the current version or the latest turn. */
   updated: Date
   /** What the caller stored with it; `null` if nothing. */
-  meta: unknown
+  metadata: unknown
 }
 
 /** Sizes of a store. */
@@ -819,6 +959,8 @@ export interface Stats {
   vectorModel?: string
   /** The dimension of the vectors. */
   vectorDimension?: number
+  /** The value of `setMinSimilarity`. */
+  vectorMinSimilarity?: number
   /** Languages of the text index. */
   languages: Array<Language>
   /** Sizes text is split into. */
@@ -846,7 +988,7 @@ export interface Stored {
   /** Observations that were derived from removed passages and are gone with them. */
   observationsRemoved: number
   /**
-   * True when the source existed and its title, collection or `meta` is another one now, or a document got another
+   * True when the source existed and its title, collection or metadata is another one now, or a document got another
    * time from the caller.
    */
   metadataChanged: boolean
@@ -866,6 +1008,8 @@ export interface StoredTurn {
   time?: Date
   /** The complete text. */
   text: string
+  /** What the caller stored with it; `null` if nothing. */
+  metadata: unknown
 }
 
 /**
@@ -885,8 +1029,20 @@ export interface Tuning {
   saturation?: number
   /** How much a match in a long passage counts less, from 0 to 1: the `b` of BM25. */
   lengthPenalty?: number
-  /** A query term that occurs in more than this share of all passages is dropped while a rarer one remains. */
+  /**
+   * Words that are added to the length of every passage before lengths are compared, so that the length matters less
+   * in a store of short messages.
+   */
+  lengthPrior?: number
+  /** How much of the score by words of the turn before or after it a turn gets, whichever is better. */
+  neighbourWeight?: number
+  /**
+   * A query term that occurs in more than this share of all passages is common: while a rarer one remains it is no
+   * evidence.
+   */
   commonTermShare?: number
+  /** A common term still counts for the order of the passages when it has at most this many matches. */
+  commonMatches?: number
   /** At most this many query terms are scored; the rarest are kept. */
   maxQueryTerms?: number
   /**
@@ -901,7 +1057,7 @@ export interface Tuning {
   minPrefixChars?: number | null
   /** What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1. */
   prefixWeight?: number
-  /** A store with fewer passages is scored as if it had this many. */
+  /** The evidence in a store with fewer passages is worked out as if it had this many. */
   minCollection?: number
   /** The evidence a query can ask for: as much as this many of its rarest terms. */
   evidenceTerms?: number
@@ -912,15 +1068,18 @@ export interface Tuning {
   /** How many different terms of the query a passage must contain in mode `'inject'`. */
   injectMinTerms?: number
   /**
-   * Cosine similarity from which a vector alone is enough in mode `'ask'`. Without it never. It depends on the
-   * embedding model.
+   * Cosine similarity from which a vector alone is enough in mode `'ask'`, where `Query.minSimilarity` does not say.
+   * Without it every similarity is.
    */
   askSimilarity?: number
-  /** The same threshold for mode `'inject'`. */
+  /** The same for mode `'inject'`. Without it the value of `setMinSimilarity`, and never if there is none. */
   injectSimilarity?: number
-  /** How many candidates each channel hands to the fusion. */
+  /** How many candidates each channel hands to the fusion, or as many as `Query.limit` if that is more. */
   candidates?: number
-  /** How many candidates of one channel may come from the same source. */
+  /**
+   * How many candidates of one channel may come from the same source, or as many as `Query.perSource` if that is
+   * more.
+   */
   candidatesPerSource?: number
   /**
    * How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
@@ -939,4 +1098,6 @@ export interface Turn {
   time?: Date
   /** Kept as given, apart from redaction. At most 16 MiB of UTF-8. */
   text: string
+  /** Any JSON data to keep with the turn, for example the id of a tool call. Not searched. */
+  metadata?: unknown
 }

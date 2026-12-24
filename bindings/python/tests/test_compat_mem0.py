@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from array import array
 from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
@@ -69,7 +70,7 @@ def test_the_quickstart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     assert changed["memory"] == "I gave up chess for sailing."
     assert changed["metadata"] == {"topic": "hobbies"}
     assert changed["updated_at"] > changed["created_at"] == result["created_at"]
-    assert texts(m.search("climbing", filters=NOOR)) == []
+    assert texts(m.search("climbing", filters=NOOR, threshold=0.2)) == []
 
     first, second = m.history(ids[0])
     assert re.fullmatch("[0-9a-f-]{36}", first.pop("id")) and second.pop("id")
@@ -126,6 +127,79 @@ def test_the_path_can_come_from_the_environment(path: Path, monkeypatch: pytest.
         memory.add("One", user_id="noor")
     with Memory.from_config({"path": path}) as memory:
         assert texts(memory.get_all(filters=NOOR)) == ["One"]
+
+
+def test_a_question_without_a_common_word_gets_the_latest_memories(memory: Memory) -> None:
+    question = "What do you know about me?"
+    assert memory.search(question, filters=NOOR) == {"results": []}
+    memory.add("I love climbing", user_id="noor", metadata={"topic": "hobbies"})
+    memory.add("My sister lives in Quillhaven", user_id="noor")
+    memory.add("Bram plays chess", user_id="bram")
+    found = memory.search(question, filters=NOOR, explain=True)["results"]
+    assert [item["memory"] for item in found] == ["My sister lives in Quillhaven", "I love climbing"]
+    assert {item["score"] for item in found} == {0.0}
+    assert texts(memory.search(question, filters=NOOR, top_k=1)) == ["My sister lives in Quillhaven"]
+    assert texts(memory.search(question, filters={**NOOR, "topic": "hobbies"})) == ["I love climbing"]
+    assert memory.search(question, filters=NOOR, threshold=0.2) == {"results": []}
+
+
+class Colours:
+    """Knows that two words mean the same."""
+
+    model = "colours@1"
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def embed_passages(self, texts: list[str]) -> list[array[float]]:
+        self.texts += texts
+        return [self.embed_query(text) for text in texts]
+
+    def embed_query(self, text: str) -> array[float]:
+        red = any(word in text.lower() for word in ("red", "crimson"))
+        return array("f", [1, 0] if red else [0, 1])
+
+
+def test_an_embedder_finds_memories_by_meaning(path: Path) -> None:
+    embedder = Colours()
+    with Memory(path, embedder=embedder) as memory:
+        [added, _] = memory.add(
+            [{"role": "user", "content": "The door is crimson"}, {"role": "user", "content": "It rains"}],
+            user_id="noor",
+        )["results"]
+        [found] = memory.search("Anything red?", filters=NOOR)["results"]
+        assert (found["memory"], found["score"]) == ("The door is crimson", 1.0)
+        assert 0 < memory.search("rains", filters=NOOR)["results"][0]["score"] <= 1
+        memory.update(added["id"], text="The door is blue")
+        assert embedder.texts == ["The door is crimson", "It rains", "The door is blue"]
+        assert memory.search("Anything red?", filters=NOOR) == {"results": []}
+        assert memory.search("Anything red?", filters={"user_id": "bram"}) == {"results": []}
+
+
+def test_an_embedder_can_be_asynchronous(path: Path) -> None:
+    class Remote:
+        """Uses threads itself, so the ones of the store must not take them all."""
+
+        model = "colours@1"
+        local = Colours()
+
+        async def embed_passages(self, texts: list[str]) -> list[array[float]]:
+            return await asyncio.to_thread(self.local.embed_passages, texts)
+
+        async def embed_query(self, text: str) -> array[float]:
+            return await asyncio.to_thread(self.local.embed_query, text)
+
+    async def run(memory: AsyncMemory, first: int) -> None:
+        await asyncio.gather(*(memory.add(f"Crimson {first + number}", user_id="noor") for number in range(100)))
+        found = await memory.search("Anything red?", filters=NOOR, top_k=500)
+        assert len(found["results"]) == first + 100
+
+    memory = AsyncMemory(path, embedder=Remote())
+    asyncio.run(run(memory, 0))
+    # Another event loop.
+    asyncio.run(run(memory, 100))
+    memory.close()
+    assert len(Remote.local.texts) == 200
 
 
 def test_ids_scope_memories(memory: Memory) -> None:
@@ -336,9 +410,9 @@ def test_an_extractor_makes_the_memories_and_the_messages_are_kept(path: Path) -
         assert seen == [CHAT]
         assert [item.keys() for item in result["results"]] == [{"id", "memory", "event"}] * 2
         assert texts(memory.get_all(filters=NOOR)) == ["Enjoys climbing", "Name is Noor"]
-        assert texts(memory.search("chess", filters=NOOR)) == []
+        assert texts(memory.search("chess", filters=NOOR, threshold=0.2)) == []
 
-        source = memory.store.document(result["results"][0]["id"]).meta["messages"]
+        source = memory.store.document(result["results"][0]["id"]).metadata["_memoryd"]["messages"]
         assert [turn.text for turn in memory.store.turns(source)] == [message["content"] for message in CHAT]
 
         memory.add("Word for word", user_id="noor", infer=False)
@@ -381,6 +455,16 @@ def test_other_content_of_the_store_is_left_alone(memory: Memory) -> None:
     assert memory.get_all(filters=NOOR) == {"results": []}
     assert memory.store.stats().documents == 1
     assert len(memory.store.search(Query("quartz"))) == 1
+
+
+def test_the_redaction_does_not_hide_memories_from_their_user(path: Path) -> None:
+    with Memory(path, options=Options(redaction=lambda text: text.replace("noor", "[name]"))) as memory:
+        memory.add("One of noor", user_id="noor", agent_id="a")
+        for filters in (NOOR, {"agent_id": "a"}, {**NOOR, "agent_id": "a"}):
+            [item] = memory.get_all(filters=filters)["results"]
+            assert (item["memory"], item["user_id"]) == ("One of [name]", "noor")
+        memory.delete_all(user_id="noor")
+        assert memory.store.stats().documents == 0
 
 
 def test_secrets_are_redacted_as_in_the_store(path: Path) -> None:
@@ -467,4 +551,4 @@ def test_two_memories_share_a_file(path: Path) -> None:
         first.add("One", user_id="noor")
         second.add("Two", user_id="noor", agent_id="a")
         assert texts(first.get_all(filters=NOOR)) == texts(second.get_all(filters=NOOR)) == ["One", "Two"]
-        assert store.stats().documents == 5
+        assert store.stats().documents == 2

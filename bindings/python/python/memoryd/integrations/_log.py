@@ -1,72 +1,63 @@
 from __future__ import annotations
 
-import threading
-import time
-import uuid
 from collections.abc import Iterable
 from contextlib import suppress
-from typing import Any
+from typing import Any, NamedTuple
 
 from .._errors import NotFoundError
 from .._native import Store
-from .._partitions import UNLIMITED
-from .._types import Document, Filter, SourceInfo
-
-_clock = threading.Lock()
-_last = 0
+from .._types import Conversation, Turn
 
 
-def _now(count: int) -> range:
-    """``count`` nanoseconds that no other call in this process gets, later than all before."""
-    global _last
-    with _clock:
-        first = max(time.time_ns(), _last + 1)
-        _last = first + count - 1
-        return range(first, first + count)
+class Entry(NamedTuple):
+    """A message of an agent framework, and what of it is searched."""
+
+    value: Any
+    """The message as JSON. It has more to it than a turn, for example tool calls, and has to come back unchanged."""
+    role: str
+    text: str
+    author: str | None = None
 
 
 class Log:
-    """JSON values in the order they were added, one document for each in a collection of their own.
+    """The messages of a session as the turns of a conversation, with the whole message as metadata.
 
-    Turns of a conversation hold a role and a text only, and cannot be deleted one by one. The messages of agent
-    frameworks have more to them, for example tool calls, and have to come back unchanged.
+    The conversation and its collection have the same name.
     """
 
-    def __init__(self, store: Store, collection: str) -> None:
-        self.collection = collection
+    def __init__(self, store: Store, id: str) -> None:
+        self.id = id
         self._store = store
 
-    def add(self, entries: Iterable[tuple[str, Any]]) -> None:
-        """Adds values, each with the text it is found by."""
-        entries = list(entries)
-        # The ids sort by time. Processes that add in the same moment are kept apart by the random part.
-        documents = [
-            Document(f"{self.collection}/{moment:020}-{uuid.uuid4().hex}", text, collection=self.collection, meta=value)
-            for moment, (text, value) in zip(_now(len(entries)), entries, strict=True)
-        ]
-        self._store.put_documents(documents)
+    def add(self, entries: Iterable[Entry]) -> None:
+        """Adds messages, all or none."""
+        # Without a time, equal messages stay two.
+        turns = [Turn(entry.role, entry.text, author=entry.author, metadata=entry.value) for entry in entries]
+        if turns:
+            self._store.put_turns(Conversation(self.id, collection=self.id), turns)
 
     def values(self) -> list[Any]:
-        """All values, oldest first."""
-        return [source.meta for source in self._sources()]
+        """All messages, oldest first."""
+        try:
+            return [turn.metadata for turn in self._store.turns(self.id)]
+        except NotFoundError:
+            return []
 
     def pop(self) -> Any | None:
-        """Removes the last value and returns it, or ``None`` if there is none."""
-        for source in reversed(self._sources()):
+        """Removes the last message and returns it, or ``None`` if there is none."""
+        while True:
             try:
-                self._store.delete_source(source.id)
+                turns = self._store.turns(self.id)
             except NotFoundError:
-                # Somebody else has taken it since.
-                continue
-            return source.meta
-        return None
+                return None
+            if not turns:
+                return None
+            # Not found means that somebody else has taken it since.
+            with suppress(NotFoundError):
+                self._store.delete_turn(turns[-1].reference)
+                return turns[-1].metadata
 
     def clear(self) -> None:
-        """Deletes all values."""
-        for source in self._sources():
-            with suppress(NotFoundError):
-                self._store.delete_source(source.id)
-
-    def _sources(self) -> list[SourceInfo]:
-        sources = self._store.sources(Filter(collections=[self.collection]), UNLIMITED)
-        return sorted(sources, key=lambda source: source.id)
+        """Deletes all messages."""
+        with suppress(NotFoundError):
+            self._store.delete_source(self.id)

@@ -18,7 +18,7 @@ FRAMEWORKS = {
 
 
 def test_every_section_has_an_example() -> None:
-    assert len(EXAMPLES) == 7
+    assert len(EXAMPLES) == 8
 
 
 @pytest.mark.parametrize(("code", "expected"), EXAMPLES)

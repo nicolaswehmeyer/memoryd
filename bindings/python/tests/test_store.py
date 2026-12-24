@@ -7,6 +7,7 @@ from array import array
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ import memoryd
 from memoryd import (
     Channels,
     ChannelWeights,
+    CollectionInfo,
     Conversation,
     Deleted,
     Document,
@@ -52,7 +54,7 @@ MARCH = datetime(2026, 3, 2, 9, 0, 0, 123_000, tzinfo=timezone.utc)
 
 
 def test_a_document_is_stored_found_opened_and_deleted(store: Store) -> None:
-    meta = {"tags": ["payments"], "nested": {"count": 2, "ratio": 0.5}, "none": None}
+    metadata = {"tags": ["payments"], "nested": {"count": 2, "ratio": 0.5}, "none": None}
     stored = store.put_document(
         Document(
             "notes/retries.md",
@@ -60,7 +62,7 @@ def test_a_document_is_stored_found_opened_and_deleted(store: Store) -> None:
             title="Retry policy",
             collection="heron",
             time=MARCH,
-            meta=meta,
+            metadata=metadata,
         )
     )
     assert stored == Stored(
@@ -96,7 +98,7 @@ def test_a_document_is_stored_found_opened_and_deleted(store: Store) -> None:
         collection="heron",
         created=MARCH,
         updated=MARCH,
-        meta=meta,
+        metadata=metadata,
     )
 
     deleted = store.delete_source("notes/retries.md")
@@ -106,7 +108,7 @@ def test_a_document_is_stored_found_opened_and_deleted(store: Store) -> None:
 
 def test_several_documents_are_stored_together_and_read_back_whole(store: Store) -> None:
     text = "# One\n\nHerons.\n\n# Two\n\n" + "Lakes and rivers. " * 100
-    first = Document("a", text, title="Birds", collection="nature", time=MARCH, meta={"n": 1})
+    first = Document("a", text, title="Birds", collection="nature", time=MARCH, metadata={"n": 1})
     stored = store.put_documents([first, Document("b", "Short.")])
     assert [one.source for one in stored] == ["a", "b"]
     assert store.document("a") == first
@@ -123,7 +125,7 @@ def test_several_documents_are_stored_together_and_read_back_whole(store: Store)
 
 def test_turns_are_added_once(store: Store) -> None:
     turn = Turn("user", "Move the release to Thursday.", author="mira", time=MARCH)
-    first = store.put_turns(Conversation("standup", title="Planning", meta=[1]), [turn])
+    first = store.put_turns(Conversation("standup", title="Planning", metadata=[1]), [turn])
     assert first.added == 1
     second = store.put_turns("standup", (t for t in [turn, Turn("assistant", "Done.")]))
     assert (second.unchanged, second.added) == (1, 1)
@@ -133,7 +135,7 @@ def test_turns_are_added_once(store: Store) -> None:
     assert (item.turn.role, item.turn.author, item.turn.time) == ("user", "mira", MARCH)
     assert item.turn.text == turn.text
     assert item.after is not None and item.after.text == "Done."
-    assert (item.source.kind, item.source.title, item.source.meta) == ("conversation", "Planning", [1])
+    assert (item.source.kind, item.source.title, item.source.metadata) == ("conversation", "Planning", [1])
     assert store.turns("standup") == [item.turn, item.after]
     [hit] = store.search(Query("release Thursday"))
     assert (hit.kind, hit.role, hit.author) == ("turn", "user", "mira")
@@ -175,6 +177,55 @@ def test_sources_and_searches_are_filtered(store: Store) -> None:
     assert [hit.source for hit in hits] == ["old"]
 
 
+def test_sources_are_filtered_by_collection_prefix_and_by_metadata(store: Store) -> None:
+    text = "The heron nests early."
+    store.put_documents(
+        [
+            Document("a", text, collection="mira", metadata={"topic": "birds", "year": 2026}),
+            Document("b", text, collection="mira/planner", metadata={"topic": "birds"}),
+            Document("c", text, collection="mirabel"),
+        ]
+    )
+    store.put_turns(
+        Conversation("chat", collection="mira", metadata={"topic": "birds"}),
+        [Turn("user", text, metadata={"year": 2026}), Turn("user", f"{text} Again.", metadata={"topic": "none"})],
+    )
+
+    def found(filter: Filter) -> list[str]:
+        return sorted(hit.reference for hit in store.search(Query("heron", filter=filter)))
+
+    assert found(Filter(collection_prefixes=["mira"])) == ["doc:a#0", "doc:b#0", "turn:chat#0", "turn:chat#1"]
+    assert found(Filter(collections=["mirabel"], collection_prefixes=["mira/planner"])) == ["doc:b#0", "doc:c#0"]
+    assert found(Filter(metadata=MappingProxyType({"topic": "birds", "year": 2026}))) == ["doc:a#0", "turn:chat#0"]
+    assert store.collections(Filter(collection_prefixes=["mira"])) == [
+        CollectionInfo(name="mira", sources=2),
+        CollectionInfo(name="mira/planner", sources=1),
+    ]
+
+
+def test_a_single_turn_is_deleted_and_its_number_is_not_given_again(store: Store) -> None:
+    metadata = {"call": {"id": "c1"}}
+    store.put_turns("chat", [Turn("user", "One"), Turn("tool", "Two", metadata=metadata)])
+    assert [turn.metadata for turn in store.turns("chat")] == [None, metadata]
+    assert store.delete_turn("turn:chat#1").turns == 1
+    with pytest.raises(memoryd.NotFoundError):
+        store.delete_turn("turn:chat#1")
+    with pytest.raises(memoryd.InvalidInputError):
+        store.delete_turn("doc:a#0")
+    assert store.put_turns("chat", [Turn("user", "Three")]).references == ["turn:chat#2"]
+
+
+def test_a_budget_and_a_limit_can_be_left_open(store: Store) -> None:
+    text = ("The heron was seen at the lake. " * 30).strip()
+    store.put_documents(Document(f"d{number}", text) for number in range(20))
+    assert len(store.search("heron")) < 10
+    assert len(store.search(Query("heron", budget=None))) == 10
+    assert len(store.search(Query("heron", budget=None, limit=15))) == 15
+    assert len(store.search(Query("heron", budget=None, limit=Query.MAX_LIMIT))) == 20
+    with pytest.raises(memoryd.InvalidInputError, match=r"^invalid query\.limit: "):
+        store.search(Query("heron", limit=Query.MAX_LIMIT + 1))
+
+
 def test_every_option_of_a_query_reaches_the_library(store: Store) -> None:
     store.put_document(Document("lakes", " ".join(f"The heron was seen at lake number {i}." for i in range(12))))
     store.put_document(Document("other", "Something else entirely."))
@@ -192,6 +243,7 @@ def test_every_option_of_a_query_reaches_the_library(store: Store) -> None:
         return hit.scores.fused
 
     assert fused(RrfFusion()) == pytest.approx(1 / (RrfFusion().k + 1))
+    assert fused(Query("").fusion) == fused(WeightedFusion())
     assert fused(RrfFusion(k=1, weights=ChannelWeights(lexical=3))) == pytest.approx(3 / 2)
     assert fused(WeightedFusion(weights=ChannelWeights(lexical=2))) == pytest.approx(2)
 
@@ -202,7 +254,14 @@ def test_vectors_are_stored_searched_and_cleared(store: Store) -> None:
     pending = store.pending_vectors(10)
     assert len(pending) == 2 and len(store.pending_vectors(1)) == 1
     assert pending[0] == PendingVector(
-        reference="doc:a#0", part=0, title="Birds", heading="Nests", text=pending[0].text
+        reference="doc:a#0",
+        part=0,
+        title="Birds",
+        heading="Nests",
+        role=None,
+        author=None,
+        text=pending[0].text,
+        text_to_embed=f"Birds\nNests\n{pending[0].text}",
     )
 
     # Every second number of a larger array, and the standard library's array.
@@ -212,7 +271,14 @@ def test_vectors_are_stored_searched_and_cleared(store: Store) -> None:
     )
     assert store.pending_vectors(10) == []
     spring = memoryview(array("f", [2, 0]))
-    assert store.search(Query("spring", vector=spring)) == [], "a vector alone is not enough without a limit"
+    assert len(store.search(Query("spring", vector=spring))) == 2
+    assert store.search(Query("spring", vector=spring, mode="inject")) == []
+    store.set_min_similarity(0.9)
+    assert store.stats().vector_min_similarity == 0.9
+    [strict] = store.search(Query("spring", vector=spring, mode="inject"))
+    assert strict.reference == "doc:a#0" and strict.scores.confidence
+    store.set_min_similarity(None)
+    assert store.vector_model() == "model"
     [hit] = store.search(Query("spring", vector=spring, min_similarity=0.9))
     assert hit.reference == "doc:a#0"
     assert hit.scores.similarity == pytest.approx(1)
@@ -225,7 +291,9 @@ def test_vectors_are_stored_searched_and_cleared(store: Store) -> None:
     stats = store.stats()
     assert (stats.vectors, stats.vector_model, stats.vector_dimension) == (2, "model", 2)
     assert store.clear_vectors() == 2
-    assert store.stats().vector_model is None
+    assert store.stats().vector_model is None and store.vector_model() is None
+    with pytest.raises(memoryd.InvalidInputError, match="^invalid similarity: "):
+        store.set_min_similarity(0.5)
 
 
 def test_the_graph_keeps_states_events_and_origins(store: Store) -> None:
@@ -271,8 +339,15 @@ def test_the_graph_keeps_states_events_and_origins(store: Store) -> None:
     assert isinstance(item, EntityItem)
     assert item.entity == store.entity("person:mira") and len(item.edges) == 1
 
+    [entry] = store.history("person:mira", "lives_in")[1:]
+    assert store.delete_observation(entry.observations[0]).observations == 1
+    with pytest.raises(memoryd.NotFoundError) as raised:
+        store.delete_observation(entry.observations[0])
+    error = raised.value
+    assert (error.kind, error.subject, error.relation) == ("observation", "person:mira", "lives_in")
+
     store.observe([Observation("person:mira", "met", ValueObject("Otto"), source=SourceOrigin("standup"))])
-    assert store.delete_source("standup").observations == 2
+    assert store.delete_source("standup").observations == 1
 
 
 def test_entities_are_found_linked_merged_and_deleted(store: Store) -> None:

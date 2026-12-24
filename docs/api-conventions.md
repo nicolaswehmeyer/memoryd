@@ -1,7 +1,7 @@
 # Memory APIs in use, and what follows for memoryd
 
 Which interfaces developers of agents know, how far memoryd can offer them, and what its own API and its MCP server
-could take from them. [migrating.md](migrating.md) is the guide for users. This page has the evidence and the proposals,
+could take from them. [migrating.md](migrating.md) is the guide for users. This page has the evidence and the decisions,
 for whoever works on memoryd.
 
 Everything was read on 2026-12-24 from the published packages and the documentation of each project, not from
@@ -9,10 +9,10 @@ descriptions by others.
 
 ## What is used
 
-Stars are those of GitHub. Downloads are of the last month, from the public statistics of
-[PyPI](https://pypistats.org) and [npm](https://api.npmjs.org/downloads/point/last-month/mem0ai). They count installs by
-build servers too, and a package such as `langchain-core` is installed as a dependency of others, so they show an order
-of magnitude and not a number of users. GitHub does not offer the number of dependents in its API, so it is left out.
+Stars are those of GitHub. Downloads are of the last month, from the public statistics of [PyPI](https://pypistats.org)
+and [npm](https://api.npmjs.org/downloads/point/last-month/mem0ai). They count installs by build servers too, and a
+package such as `langchain-core` is installed as a dependency of others, so they show an order of magnitude and not a
+number of users. GitHub does not offer the number of dependents in its API, so it is left out.
 
 | System | Stars | PyPI | Version | npm | Version |
 |---|---:|---:|---|---:|---|
@@ -33,10 +33,10 @@ of magnitude and not a number of users. GitHub does not offer the number of depe
 
 ### mem0
 
-[Python source](https://github.com/mem0ai/mem0/blob/v2.2.1/mem0/memory/main.py),
-[Node.js source](https://github.com/mem0ai/mem0/blob/ts-v3.3.1/mem0-ts/src/oss/src/memory/index.ts),
-[quickstart](https://docs.mem0.ai/open-source/python-quickstart),
-[changes between major versions](https://docs.mem0.ai/migration/oss-v2-to-v3).
+[Python source](https://github.com/mem0ai/mem0/blob/v2.2.1/mem0/memory/main.py), [Node.js
+source](https://github.com/mem0ai/mem0/blob/ts-v3.3.1/mem0-ts/src/oss/src/memory/index.ts),
+[quickstart](https://docs.mem0.ai/open-source/python-quickstart), [changes between major
+versions](https://docs.mem0.ai/migration/oss-v2-to-v3).
 
 Open-source `Memory` in Python; `AsyncMemory` has the same methods as coroutines, except `close`:
 
@@ -64,9 +64,8 @@ close()
 
 Node.js (`mem0ai/oss`) has the methods `add`, `search`, `get`, `getAll`, `update`, `delete`, `deleteAll`, `history` and
 `reset` with an options object: `userId`, `agentId`, `runId`, `topK`, `showExpired`, but `user_id`, `agent_id` and
-`run_id` inside `filters` and in results. Items have `createdAt` and `updatedAt`, `add` returns
-`{ id, memory, metadata: { event } }`, and the rows of `history` have `previous_value`, `new_value` and `action`, newest
-first.
+`run_id` inside `filters` and in results. Items have `createdAt` and `updatedAt`, `add` returns `{ id, memory, metadata:
+{ event } }`, and the rows of `history` have `previous_value`, `new_value` and `action`, newest first.
 
 What the major versions changed (Python 1.x to 2.x, Node.js 2.x to 3.x): the ids of `search` and `get_all` moved from
 arguments into `filters`; `limit` became `top_k` and `topK`, with a default of 20 instead of 100; the threshold is 0.1
@@ -77,14 +76,14 @@ The hosted `MemoryClient` is another interface: `add(messages, options)` and `se
 the ids of `add` belong into `filters` in the typed options, and there are methods for exports, webhooks, profiles and
 batches. It talks to a service, so there is nothing to replace in a local library.
 
-**memoryd can honour** all of the open-source interface except what needs a model: `infer=True`, `prompt` and procedural
-memories. These are errors, or work with an extractor of the caller.
+**memoryd can honour** all of the open-source interface except what needs a model: `infer=True`, `prompt`, procedural
+memories and the search by meaning. These are errors, or work with an extractor and an embedder of the caller.
 
 ### Zep and Graphiti
 
-[Graphiti source](https://github.com/getzep/graphiti/blob/v1.0.1/graphiti_core/graphiti.py),
-[Zep source](https://github.com/getzep/zep-python/blob/v4.2.0/src/zep_cloud/thread/client.py),
-[Zep on messages](https://help.getzep.com/adding-messages), [on search](https://help.getzep.com/searching-the-graph).
+[Graphiti source](https://github.com/getzep/graphiti/blob/v1.0.1/graphiti_core/graphiti.py), [Zep
+source](https://github.com/getzep/zep-python/blob/v4.2.0/src/zep_cloud/thread/client.py), [Zep on
+messages](https://help.getzep.com/adding-messages), [on search](https://help.getzep.com/searching-the-graph).
 
 - Graphiti: `add_episode(name, episode_body, source_description, reference_time, source, ..., *, group_id)`,
   `add_episode_bulk`, `add_triplet`, `search(query, *, group_ids, scope, search_methods, reranker, limit=10,
@@ -103,8 +102,8 @@ guide has a table of counterparts.
 ### Letta
 
 [Client source](https://github.com/letta-ai/letta-python/blob/v1.12.1/src/letta_client/resources/agents/passages.py),
-[memory blocks](https://docs.letta.com/guides/agents/memory-blocks),
-[archival memory](https://docs.letta.com/guides/agents/archival-memory).
+[memory blocks](https://docs.letta.com/guides/agents/memory-blocks), [archival
+memory](https://docs.letta.com/guides/agents/archival-memory).
 
 `blocks.create(label, value, description, limit, read_only, ...)`, `agents.blocks.retrieve`, `update`, `attach` and
 `detach`; `agents.passages.create(agent_id, text, tags, created_at)`, `list`, `delete(memory_id, agent_id)` and
@@ -115,9 +114,10 @@ has no runtime. No adapter: the client talks to a server, and code that uses it 
 
 ### LangGraph and LangMem
 
-[Source of `BaseStore`](https://github.com/langchain-ai/langgraph/blob/checkpoint==4.4.2/libs/checkpoint/langgraph/store/base/__init__.py),
-[documentation](https://docs.langchain.com/oss/python/langgraph/stores),
-[tools of LangMem](https://github.com/langchain-ai/langmem/blob/main/src/langmem/knowledge/tools.py).
+[Source of
+`BaseStore`](https://github.com/langchain-ai/langgraph/blob/checkpoint==4.4.2/libs/checkpoint/langgraph/store/base/__init__.py),
+[documentation](https://docs.langchain.com/oss/python/langgraph/stores), [tools of
+LangMem](https://github.com/langchain-ai/langmem/blob/main/src/langmem/knowledge/tools.py).
 
 - Two abstract methods, `batch(ops)` and `abatch(ops)`, with `GetOp(namespace, key, refresh_ttl)`, `PutOp(namespace,
   key, value, index, ttl)`, `SearchOp(namespace_prefix, filter, limit=10, offset=0, query, refresh_ttl)` and
@@ -133,7 +133,8 @@ has no runtime. No adapter: the client talks to a server, and code that uses it 
 ### LangChain
 
 [Retriever](https://github.com/langchain-ai/langchain/blob/langchain-core==1.9.6/libs/core/langchain_core/retrievers.py),
-[chat history](https://github.com/langchain-ai/langchain/blob/langchain-core==1.9.6/libs/core/langchain_core/chat_history.py).
+[chat
+history](https://github.com/langchain-ai/langchain/blob/langchain-core==1.9.6/libs/core/langchain_core/chat_history.py).
 
 `BaseRetriever` asks for `_get_relevant_documents(query, *, run_manager) -> list[Document]`. `BaseChatMessageHistory`
 asks for `messages`, `add_messages` and `clear`. It is deprecated since `langchain-core` 1.6.4 and will be removed in
@@ -155,8 +156,8 @@ model.
 
 ### OpenAI Agents SDK
 
-[Python source](https://github.com/openai/openai-agents-python/blob/v0.30.0/src/agents/memory/session.py),
-[Node.js source](https://github.com/openai/openai-agents-js/blob/v0.25.0/packages/agents-core/src/memory/session.ts),
+[Python source](https://github.com/openai/openai-agents-python/blob/v0.30.0/src/agents/memory/session.py), [Node.js
+source](https://github.com/openai/openai-agents-js/blob/v0.25.0/packages/agents-core/src/memory/session.ts),
 [documentation](https://openai.github.io/openai-agents-python/sessions/).
 
 `Session` is a protocol: `session_id`, `session_settings`, and the coroutines `get_items(limit)`, `add_items(items)`,
@@ -165,13 +166,13 @@ optional methods. Items are those of the Responses API, with tool calls and reas
 For long-term memory the SDK has only the capability `Memory` of its sandbox agents, which writes files into the
 workspace with a model; no other storage can be plugged in there.
 
-**memoryd can honour** the protocol, but not with turns: see [the proposals](#gaps-the-adapters-work-around). Only
-Python has an adapter so far.
+**memoryd can honour** the protocol: an item is a turn, with the whole item as its metadata. Only Python has an adapter
+so far.
 
 ### Anthropic's memory tool
 
-[Documentation](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool),
-[Python helper](https://github.com/anthropics/anthropic-sdk-python/blob/v2.25.0/src/anthropic/lib/tools/_beta_builtin_memory_tool.py),
+[Documentation](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), [Python
+helper](https://github.com/anthropics/anthropic-sdk-python/blob/v2.25.0/src/anthropic/lib/tools/_beta_builtin_memory_tool.py),
 [TypeScript helper](https://github.com/anthropics/anthropic-sdk-typescript/blob/main/src/helpers/beta/memory.ts).
 
 The tool `{"type": "memory_20250818", "name": "memory"}` runs in the application. The model sends one of these:
@@ -192,15 +193,15 @@ documentation has their wording.
 
 ### Vercel AI SDK
 
-[Documentation](https://ai-sdk.dev/docs/agents/memory). It has no interface for memory or retrieval. It names three ways:
-tools defined by a provider, for which it shows Anthropic's memory tool with an `execute` function; providers with
+[Documentation](https://ai-sdk.dev/docs/agents/memory). It has no interface for memory or retrieval. It names three
+ways: tools defined by a provider, for which it shows Anthropic's memory tool with an `execute` function; providers with
 memory of their own; and tools you write. The handler for the memory tool covers the first.
 
 ### The MCP reference memory server
 
-[Source](https://github.com/modelcontextprotocol/servers/blob/main/src/memory/index.ts), version 2.2.4 on npm. Nine tools
-over a graph of entities, each with a list of observations, and relations. [Below](#a-profile-for-the-mcp-server) is
-what memoryd would need to answer to them.
+[Source](https://github.com/modelcontextprotocol/servers/blob/main/src/memory/index.ts), version 2.2.4 on npm. Nine
+tools over a graph of entities, each with a list of observations, and relations. [Below](#a-profile-for-the-mcp-server)
+is what memoryd would need to answer to them.
 
 ## What memoryd offers
 
@@ -209,23 +210,33 @@ what memoryd would need to answer to them.
 | mem0 | `memoryd.compat.mem0` | `memoryd/compat/mem0` | A memory is a document with a random id. A scope is a collection. |
 | LangGraph | `memoryd.integrations.langgraph` | | An item is a document with the value as metadata. A namespace is a collection. |
 | Retrievers | `memoryd.integrations.langchain`, `.llama_index` | | A hit becomes a document or a node, its reference the id. |
-| Histories | `memoryd.integrations.langchain`, `.openai_agents` | | A message is a document with the whole message as metadata. |
+| Histories | `memoryd.integrations.langchain`, `.openai_agents` | | A session is a conversation. A message is a turn with the whole message as metadata. |
 | Memory tool | `memoryd.integrations.memory_tool`, `.anthropic` | `memoryd/integrations/memory-tool` | A file is a document. |
 
 The layers map names and errors and contain no ranking. Decisions with alternatives:
 
 - **All scopes in one store, not a store for each.** `design.md` says that isolation is by file. mem0 asks for
   everything of a user across agents and runs, `get(memory_id)` names no scope, and LangGraph searches by prefix; with a
-  file for each scope every such call would have to open and merge many. A search is always limited to the exact
-  collections of the scope, and tests check that nothing crosses. What crosses are word frequencies: how rare a word is
-  depends on all users. Who needs more than that opens a store for each tenant, which every constructor allows.
-- **Scopes are found through documents without text.** A filter takes exact names of collections. Everything of a user
-  can be many collections, so each is entered under every id, or every prefix of a namespace, in the transaction that
-  stores its first item. The entries go with the last item.
+  file for each scope every such call would have to open and merge many. A search is always limited to the collections
+  of the scope, and tests check that nothing crosses. What crosses are word frequencies: how rare a word is depends on
+  all users. Who needs more than that opens a store for each tenant, which every constructor allows.
+- **A scope is a path of collections.** The ids of mem0 are levels, the user first: `mem0/items/user_id=noor/run_id=r1`.
+  A namespace of LangGraph is one as well. Everything of a user or below a namespace is then a filter by prefix. When
+  only an agent or a run is named, the list of collections says which have it. Ids are percent-encoded, so none can
+  contain a level of another. They are not looked up in the metadata, because a redaction hook could have changed them
+  there.
+- **What a filter can check, the store checks.** Conditions of mem0 that compare a text for equality become
+  `Filter.metadata`, and mem0's fields are kept flat in the metadata for that. Everything else is checked for each hit,
+  and a search that comes back with too little is repeated with the highest limit.
 - **The id of a memory is that of its document**, not a reference such as `doc:<id>#0`. An update changes the number of
   a reference, and a long memory has several.
 - **`score` is `scores.evidence`, not `scores.fused`.** mem0 and LangGraph users compare scores with a threshold from 0
-  to 1. Only the evidence is such a number. The order still follows `fused`.
+  to 1. Only the evidence is such a number. With an embedder the score is the similarity if that is higher, and the
+  threshold is the limit for both, so an item is found exactly if its score reaches it. The order still follows `fused`.
+- **mem0 without an embedder falls back to the latest memories.** Its quickstart asks "What do you know about me?", and
+  code written for it takes some answer for granted. An empty one would be right for memoryd and useless there. The
+  alternatives were an error, which breaks the quickstart, and a made-up score, which would hide that nothing matched.
+  The score of these results is 0, and a threshold above the default asks for matches only.
 - **Refuse instead of ignore.** A setting or argument that would change the result in the original and cannot be
   honoured is an `UnsupportedError`. The exception is `rerank`, which mem0 itself ignores without a reranker.
 - **`infer` has no default of `True`.** Left out, it means "with the extractor, if there is one". Otherwise the
@@ -236,17 +247,28 @@ Tests run the same calls against the original and the layer, and compare shapes 
 model, `InMemoryStore`, `SQLiteSession` and the file system tools of the Anthropic SDKs. The pinned versions are in the
 dependency group `integrations` of `bindings/python/pyproject.toml` and at the top of the tests of `bindings/node`.
 
-## Proposals for the API of memoryd
+## What the API of memoryd took from this
 
-For the owner of the library. Nothing of this is done. Version 0.1 is not published, so a rename costs nobody anything
-now, and a release later it does.
+The library has since closed most of the gaps the layers had to work around, so they are thin now:
 
-### Familiar names at no cost
+| Gap | What there is now |
+|---|---|
+| A search needed a `Query`. | `store.search("text")` works in Rust, Python and Node.js. Further settings still go into a `Query`. |
+| `meta` was guessed wrong. | It is called `metadata` everywhere, as in all systems above. |
+| Collections could only be found by their exact name. | `Filter.collection_prefixes` and `Store::collections`. |
+| Metadata could not be filtered. | `Filter.metadata`, for equality of fields on the first level. |
+| A turn had no metadata and could not be deleted alone. | `Turn.metadata` and `Store::delete_turn`. |
+| A fact could only be deleted with its source or its entity. | `Store::delete_observation` |
+| A search returned at most 100 hits, whatever its limit. | The limit goes up to 10,000, and above it is an error. |
+| A budget could not be left out. | `Query::no_budget`, `budget=None` in Python and `budget: null` in Node.js. |
 
-| Now | Proposal | Why |
-|---|---|---|
-| `store.search(Query("text", limit=5))` in Python, `store.search({ text, limit })` in Node.js | Also accept `store.search("text", limit=5)` and `store.search('text', { limit: 5 })`, and `impl From<&str> for Query` in Rust. | All systems above take the text as a string and the rest as named arguments. It is the first call everybody writes. |
-| `Document.meta`, `Conversation.meta`, `SourceInfo.meta` | Rename to `metadata`. | mem0, LangChain, LlamaIndex, Zep and Letta all say `metadata`. The short form saves four letters and is guessed wrong. The export has record types of its own and can keep its name. |
+### Still open
+
+- **`store.search("text", limit=5)` in Python and `store.search('text', { limit: 5 })` in Node.js.** The systems above
+  take the settings as named arguments next to the text. Here a query with settings is an object of its own, as in Rust.
+- **Conditions other than equality** in `Filter.metadata`. The layers check them for each hit.
+- **Frequencies by filter.** With many users in one store, a word that all of them use is common for each of them. Until
+  frequencies can be counted within a filter, a store for each tenant is the way to keep them apart.
 
 ### Names to keep
 
@@ -254,37 +276,11 @@ now, and a release later it does.
 |---|---|---|
 | `put_document` | An alias `add`. | `add` appends in mem0 and Letta, and can store the same text twice. `put` replaces by key, in LangGraph and here. An alias would promise the other behaviour. |
 | `scores.fused`, `scores.evidence` | A field `score` on a hit. | Elsewhere one number both orders results and is compared with a threshold. Here these are two. A `score` with either would be wrong for the other use, and the first bug report would be about the order or about the threshold. |
-| `collection` | The arguments `user_id`, `agent_id` and `run_id`. | They are one convention among several: LangGraph has namespaces, Graphiti groups, the memory tool paths. A label serves them all, if collections can be found by prefix, see below. |
+| `collection` | The arguments `user_id`, `agent_id` and `run_id`. | They are one convention among several: LangGraph has namespaces, Graphiti groups, the memory tool paths. A label serves them all, because collections can be found by prefix. |
 | `delete_source`, `delete_entity` | One `delete`. | The ids of the two are independent, so a single method would have to guess. |
 | `limit` | `top_k`. | LangGraph, Graphiti and the Agents SDK say `limit`, mem0 and Letta `top_k`. |
 | `Turn.text`, `Turn.author` | `content` and `name`, as in chat messages. | A close call. `text` is what documents, hits and passages say as well, and content that is not text cannot be stored. |
 | `min_evidence` | `threshold`. | It is one of two limits; the other is `min_similarity`. |
-
-### Gaps the adapters work around
-
-Each of these made an adapter longer or slower than its task needs.
-
-1. **Collections by prefix.** `Filter.collection_prefixes`, and a method that lists collections with their number of
-   sources. This replaces the documents without text, two modules in the bindings, and one write for each id of a
-   scope. Those documents also have an empty passage each, which counts in the word statistics.
-2. **A filter on metadata**, at least equality of top-level fields. mem0, LangGraph and Zep have one. The adapters look
-   at the metadata of each hit, and if one is refused they read the metadata of the whole scope and search again without
-   the refused ones.
-3. **Metadata of a turn, and deleting a single turn.** A message of an agent framework has tool calls and ids that have
-   to come back, and a session has to remove its last item. Turns can do neither, so histories are stored as documents.
-   Hits in them have no role and no neighbours.
-4. **Deleting a single observation.** A fact can only be removed by deleting its source or its entity. The profile below
-   gives every fact a source of its own for that reason.
-5. **More than 100 results.** A search returns at most `Tuning::candidates` hits, 100 by default, although `limit` can
-   ask for more. Either the larger of the two should apply, or a larger limit should be an error.
-6. **Budget filling should be optional.** The adapters take only the ids of the hits and pass the largest budget there
-   is, because the systems they stand for have none. If a search starts to fill its budget with neighbouring text, it
-   has to be possible to turn that off, or these searches will load whole documents for nothing.
-7. **Frequencies by filter.** With many users in one store, a word that all of them use is common for each of them.
-   Until frequencies can be counted within a filter, the documentation should recommend a store for each tenant.
-
-If the proposals are taken up, `docs/decisions.md` should get an entry for the layers, and the rule in `CONTRIBUTING.md`
-that bindings add nothing to the library an exception for them.
 
 ## A profile for the MCP server
 

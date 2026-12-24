@@ -24,7 +24,7 @@ pub struct Document {
     pub time: Option<Date>,
     /// Any JSON data to keep with the source. Not searched.
     #[napi(ts_type = "unknown")]
-    pub meta: Option<Json>,
+    pub metadata: Option<Json>,
 }
 
 impl TryFrom<Document> for memoryd::Document {
@@ -35,7 +35,7 @@ impl TryFrom<Document> for memoryd::Document {
             title: document.title,
             collection: document.collection,
             time: document.time.map(TryInto::try_into).transpose()?,
-            meta: document.meta.map_or(Value::Null, |meta| meta.0),
+            metadata: document.metadata.map_or(Value::Null, |metadata| metadata.0),
             ..Self::new(document.id, document.text)
         })
     }
@@ -49,7 +49,7 @@ impl From<memoryd::Document> for Document {
             text: document.text,
             collection: document.collection,
             time: document.time.map(Into::into),
-            meta: Some(Json(document.meta)),
+            metadata: Some(Json(document.metadata)),
         }
     }
 }
@@ -65,7 +65,7 @@ pub struct Conversation {
     pub collection: Option<String>,
     /// Any JSON data to keep with the source. Not searched.
     #[napi(ts_type = "unknown")]
-    pub meta: Option<Json>,
+    pub metadata: Option<Json>,
 }
 
 impl From<Conversation> for memoryd::Conversation {
@@ -73,7 +73,7 @@ impl From<Conversation> for memoryd::Conversation {
         Self {
             title: conversation.title,
             collection: conversation.collection,
-            meta: conversation.meta.map(|meta| meta.0),
+            metadata: conversation.metadata.map(|metadata| metadata.0),
             ..Self::new(conversation.id)
         }
     }
@@ -91,6 +91,9 @@ pub struct Turn {
     pub time: Option<Date>,
     /// Kept as given, apart from redaction. At most 16 MiB of UTF-8.
     pub text: String,
+    /// Any JSON data to keep with the turn, for example the id of a tool call. Not searched.
+    #[napi(ts_type = "unknown")]
+    pub metadata: Option<Json>,
 }
 
 impl TryFrom<Turn> for memoryd::Turn {
@@ -100,6 +103,7 @@ impl TryFrom<Turn> for memoryd::Turn {
         Ok(Self {
             author: turn.author,
             time: turn.time.map(TryInto::try_into).transpose()?,
+            metadata: turn.metadata.map_or(Value::Null, |metadata| metadata.0),
             ..Self::new(turn.role, turn.text)
         })
     }
@@ -122,7 +126,7 @@ pub struct Stored {
     pub removed: f64,
     /// Observations that were derived from removed passages and are gone with them.
     pub observations_removed: f64,
-    /// True when the source existed and its title, collection or `meta` is another one now, or a document got another
+    /// True when the source existed and its title, collection or metadata is another one now, or a document got another
     /// time from the caller.
     pub metadata_changed: bool,
     /// Texts the redaction changed.
@@ -196,7 +200,7 @@ pub struct SourceInfo {
     pub updated: Date,
     /// What the caller stored with it; `null` if nothing.
     #[napi(ts_type = "unknown")]
-    pub meta: Value,
+    pub metadata: Value,
 }
 
 impl From<memoryd::SourceInfo> for SourceInfo {
@@ -208,7 +212,25 @@ impl From<memoryd::SourceInfo> for SourceInfo {
             collection: source.collection,
             created: source.created.into(),
             updated: source.updated.into(),
-            meta: source.meta,
+            metadata: source.metadata,
+        }
+    }
+}
+
+/// A collection in use.
+#[napi(object, object_from_js = false)]
+pub struct CollectionInfo {
+    /// The label.
+    pub name: String,
+    /// Documents and conversations with it.
+    pub sources: f64,
+}
+
+impl From<memoryd::CollectionInfo> for CollectionInfo {
+    fn from(collection: memoryd::CollectionInfo) -> Self {
+        Self {
+            name: collection.name,
+            sources: collection.sources as f64,
         }
     }
 }
@@ -236,6 +258,8 @@ pub struct Stats {
     pub vector_model: Option<String>,
     /// The dimension of the vectors.
     pub vector_dimension: Option<f64>,
+    /// The value of `setMinSimilarity`.
+    pub vector_min_similarity: Option<f64>,
     /// Languages of the text index.
     #[napi(ts_type = "Array<Language>")]
     pub languages: Vec<String>,
@@ -261,6 +285,7 @@ impl From<memoryd::Stats> for Stats {
             vectors: stats.vectors as f64,
             vector_model: stats.vector_model,
             vector_dimension: stats.vector_dimension.map(|dimension| dimension as f64),
+            vector_min_similarity: stats.vector_min_similarity,
             languages: names(&stats.languages),
             passage_sizes: stats.passage_sizes.into(),
             schema_version: stats.schema_version,

@@ -4,12 +4,13 @@ use std::io::{BufReader, BufWriter, Write};
 
 use memoryd::{Conversation as Target, Error};
 use napi::Env;
-use napi::bindgen_prelude::Either;
+use napi::bindgen_prelude::{Either, Function, Object, Unknown};
 use napi_derive::napi;
 
 use crate::call::{Promised, now, promise};
 use crate::error::Failure;
 use crate::handle::{Handle, Running};
+use crate::model::{JsEmbedder, JsReranker, RerankArguments, promise_from_thread};
 use crate::types::graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Observation, Observed,
     RelationSpec,
@@ -17,7 +18,9 @@ use crate::types::graph::{
 use crate::types::item::{Item, StoredTurn};
 use crate::types::options::{self, Options, PassageSizes};
 use crate::types::search::{Filter, Hit, Query};
-use crate::types::source::{Conversation, Deleted, Document, SourceInfo, Stats, Stored, Turn};
+use crate::types::source::{
+    CollectionInfo, Conversation, Deleted, Document, SourceInfo, Stats, Stored, Turn,
+};
 use crate::types::vector::{PassageVector, PendingVector};
 use crate::types::{self, all, try_all};
 
@@ -50,7 +53,7 @@ impl Store {
     /// Opens the store at `path`, creating it if there is no file and upgrading it if it is from an older version.
     ///
     /// Fails with `NEWER_SCHEMA` for a file from a newer version and with `NOT_A_STORE` for any other file; neither is
-    /// changed.
+    /// changed. A version that is older than an upgraded file refuses it from then on.
     #[napi(ts_return_type = "Promise<Store>")]
     pub fn open(path: String, options: Option<Options>) -> Promised<Store> {
         promise(move || Self::create(options, |options| memoryd::Store::open(path, options)))
@@ -94,9 +97,9 @@ impl Store {
     ///
     /// When no other process has the store open, everything is in the single database file afterwards.
     #[napi(ts_return_type = "Promise<void>")]
-    pub fn close(&self) -> Promised<()> {
+    pub fn close<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
         let handle = self.store.take();
-        promise(move || Ok(handle.map_or(Ok(()), Handle::close)?))
+        promise_from_thread(env, move || Ok(handle.map_or(Ok(()), Handle::close)?))
     }
 
     /// Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls are running, because some
@@ -339,6 +342,22 @@ impl Store {
         self.write(&env, |store| Ok(store.delete_source(&id)?.into()))
     }
 
+    /// Deletes a single turn with everything derived from it, as `deleteSource` does for a whole conversation. The
+    /// other turns keep their references, and no later turn gets that of the deleted one. A conversation without turns
+    /// stays until it is deleted itself.
+    #[napi(ts_return_type = "Promise<Deleted>")]
+    pub fn delete_turn(&self, reference: String) -> Promised<Deleted> {
+        self.later(move |store| Ok(store.delete_turn(&reference.parse()?)?.into()))
+    }
+
+    /// Like `deleteTurn`, but blocks the event loop.
+    #[napi]
+    pub fn delete_turn_sync(&self, env: Env, reference: String) -> napi::Result<Deleted> {
+        self.write(&env, |store| {
+            Ok(store.delete_turn(&reference.parse()?)?.into())
+        })
+    }
+
     /// A whole document as it is stored, with `time` set to its last change. Storing it again changes nothing.
     #[napi(ts_return_type = "Promise<Document>")]
     pub fn document(&self, id: String) -> Promised<Document> {
@@ -375,6 +394,20 @@ impl Store {
         self.read(&env, |store| Ok(store.source(&id)?.into()))
     }
 
+    /// The collections in use and how many documents and conversations each has, by name.
+    #[napi(ts_return_type = "Promise<Array<CollectionInfo>>")]
+    pub fn collections(&self, filter: Filter) -> Promised<Vec<CollectionInfo>> {
+        self.later(move |store| Ok(all(store.collections(&filter.try_into()?)?)))
+    }
+
+    /// Like `collections`, but blocks the event loop.
+    #[napi]
+    pub fn collections_sync(&self, env: Env, filter: Filter) -> napi::Result<Vec<CollectionInfo>> {
+        self.read(&env, |store| {
+            Ok(all(store.collections(&filter.try_into()?)?))
+        })
+    }
+
     /// Documents and conversations that pass the filter, most recently updated first. The time limits apply to
     /// `SourceInfo.updated`.
     #[napi(ts_return_type = "Promise<Array<SourceInfo>>")]
@@ -407,16 +440,47 @@ impl Store {
 impl Store {
     /// Searches documents, conversations and the graph together.
     ///
-    /// Returns the best hits first, never more text than `Query.budget`, and nothing when nothing is good enough.
+    /// Returns the best hits first, never more text than `Query.budget`, and nothing when nothing is good enough. A
+    /// string stands for a query with that text.
     #[napi(ts_return_type = "Promise<Array<Hit>>")]
-    pub fn search(&self, query: Query) -> Promised<Vec<Hit>> {
-        self.later(move |store| Ok(all(store.search(&query.try_into()?)?)))
+    pub fn search(&self, query: Either<String, Query>) -> Promised<Vec<Hit>> {
+        self.later(move |store| Ok(all(store.search(to_query(query)?)?)))
     }
 
     /// Like `search`, but blocks the event loop.
     #[napi]
-    pub fn search_sync(&self, env: Env, query: Query) -> napi::Result<Vec<Hit>> {
-        self.read(&env, |store| Ok(all(store.search(&query.try_into()?)?)))
+    pub fn search_sync(&self, env: Env, query: Either<String, Query>) -> napi::Result<Vec<Hit>> {
+        self.read(&env, |store| Ok(all(store.search(to_query(query)?)?)))
+    }
+
+    /// Like `search`, with a model that puts the best passages into a new order.
+    ///
+    /// The reranker gets the text of the query and the first `depth` passages that are good enough to be returned, in
+    /// one call, and its scores alone decide their order. Everything behind them stays as it was, and so do entities.
+    /// Then the budget is filled. A reranker finds nothing new: raise `depth` to let it look further down, at a cost in
+    /// proportion. The same input should give the same scores, or two equal searches can differ. A turn has its author
+    /// in front, as in `PendingVector.textToEmbed`.
+    ///
+    /// What the reranker throws is passed on unchanged. Fails with `MODEL` when it returns something else than one
+    /// number for each passage. There is no `Sync` form, because the reranker needs the event loop.
+    #[napi(ts_return_type = "Promise<Array<Hit>>")]
+    pub fn search_reranked<'env>(
+        &self,
+        env: &'env Env,
+        query: Either<String, Query>,
+        #[napi(ts_arg_type = "Reranker")] reranker: Function<RerankArguments, Unknown<'static>>,
+        depth: f64,
+    ) -> napi::Result<Object<'env>> {
+        let store = self.running();
+        let reranker = JsReranker::new(&reranker)?;
+        promise_from_thread(env, move || {
+            let depth = types::whole("depth", depth)?;
+            Ok(all::<_, Hit>(store?.search_reranked(
+                to_query(query)?,
+                &reranker,
+                depth,
+            )?))
+        })
     }
 
     /// The item with this reference and its neighbours.
@@ -455,6 +519,59 @@ impl Store {
         vectors: Vec<PassageVector>,
     ) -> napi::Result<()> {
         self.write(&env, |store| store.put_vectors(&model, &try_all(vectors)?))
+    }
+
+    /// The model the stored vectors come from; `null` while there are none.
+    #[napi(ts_return_type = "Promise<string | null>")]
+    pub fn vector_model(&self) -> Promised<Option<String>> {
+        self.later(move |store| store.vector_model())
+    }
+
+    /// Like `vectorModel`, but blocks the event loop.
+    #[napi]
+    pub fn vector_model_sync(&self, env: Env) -> napi::Result<Option<String>> {
+        self.read(&env, |store| store.vector_model())
+    }
+
+    /// Records the cosine similarity from which a vector alone is enough in mode `'inject'`, for queries that do not
+    /// say it themselves. `null` removes it; then only words and facts are enough there.
+    ///
+    /// The value belongs to the embedding model: unrelated texts have a similarity of 0.1 with one and 0.7 with
+    /// another. Choose it so that questions the store knows nothing about stay below it. It is kept with the vectors,
+    /// exported with them, and forgotten with the last one.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn set_min_similarity(
+        &self,
+        #[napi(ts_arg_type = "number | null")] similarity: Option<f64>,
+    ) -> Promised<()> {
+        self.later(move |store| store.set_min_similarity(similarity))
+    }
+
+    /// Like `setMinSimilarity`, but blocks the event loop.
+    #[napi]
+    pub fn set_min_similarity_sync(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "number | null")] similarity: Option<f64>,
+    ) -> napi::Result<()> {
+        self.write(&env, |store| store.set_min_similarity(similarity))
+    }
+
+    /// Gives every passage without a vector one, and returns how many there were.
+    ///
+    /// The embedder gets the texts of `PendingVector.textToEmbed` in batches. It runs outside of any transaction, so
+    /// other reads and writes go on, and what was done before an error stays. What the embedder throws is passed on
+    /// unchanged. Fails with `MODEL` when it returns something else than one `Float32Array` for each text. There is no
+    /// `Sync` form, because the embedder needs the event loop.
+    #[napi(ts_return_type = "Promise<number>")]
+    pub fn embed_pending<'env>(
+        &self,
+        env: &'env Env,
+        #[napi(ts_arg_type = "Embedder")] embedder: Object,
+    ) -> napi::Result<Object<'env>> {
+        let store = self.running();
+        let embedder = JsEmbedder::new(&embedder)?;
+        promise_from_thread(env, move || Ok(store?.embed_pending(&embedder)? as f64))
     }
 
     /// Passages that have no vector yet, oldest first.
@@ -660,6 +777,27 @@ impl Store {
         self.write(&env, |store| store.unmerge(&duplicate))
     }
 
+    /// Deletes one observation, and with it the entities that only existed because of it. What the others say about the
+    /// same fact stays, and a state that this one had ended goes on.
+    ///
+    /// The observation has to be the stored one in every field, as `history` returns it.
+    #[napi(ts_return_type = "Promise<Deleted>")]
+    pub fn delete_observation(&self, observation: Observation) -> Promised<Deleted> {
+        self.later(move |store| Ok(store.delete_observation(&observation.try_into()?)?.into()))
+    }
+
+    /// Like `deleteObservation`, but blocks the event loop.
+    #[napi]
+    pub fn delete_observation_sync(
+        &self,
+        env: Env,
+        observation: Observation,
+    ) -> napi::Result<Deleted> {
+        self.write(&env, |store| {
+            Ok(store.delete_observation(&observation.try_into()?)?.into())
+        })
+    }
+
     /// Deletes an entity, everything merged into it and every observation about them. Text that names it stays; delete
     /// its source to remove that.
     #[napi(ts_return_type = "Promise<Deleted>")]
@@ -671,6 +809,13 @@ impl Store {
     #[napi]
     pub fn delete_entity_sync(&self, env: Env, id: String) -> napi::Result<Deleted> {
         self.write(&env, |store| Ok(store.delete_entity(&id)?.into()))
+    }
+}
+
+fn to_query(query: Either<String, Query>) -> memoryd::Result<memoryd::Query> {
+    match query {
+        Either::A(text) => Ok(text.into()),
+        Either::B(query) => query.try_into(),
     }
 }
 

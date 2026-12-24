@@ -12,6 +12,7 @@ use crate::error::{closed, exception};
 use crate::file::PyFile;
 use crate::handle::Handle;
 use crate::input::FromPython;
+use crate::model::{PyEmbedder, PyReranker};
 use crate::output::ToPython;
 
 /// An argument converted by [`FromPython`].
@@ -79,7 +80,7 @@ impl Store {
     /// version.
     ///
     /// Raises :class:`NewerSchemaError` for a file from a newer version and :class:`NotAStoreError` for any other
-    /// file; neither is changed.
+    /// file; neither is changed. A version that is older than an upgraded file refuses it from then on.
     #[staticmethod]
     #[pyo3(signature = (path, options = None))]
     fn open(py: Python<'_>, path: PathBuf, options: Option<Arg<Options>>) -> PyResult<Self> {
@@ -217,6 +218,15 @@ impl Store {
         self.call(py, |store| store.delete_source(id))
     }
 
+    /// Deletes a single turn with everything derived from it, as :meth:`delete_source` does for a whole
+    /// conversation.
+    ///
+    /// The other turns keep their references, and no later turn gets that of the deleted one. A conversation
+    /// without turns stays until it is deleted itself.
+    fn delete_turn<'py>(&self, py: Python<'py>, reference: Arg<Reference>) -> Returned<'py> {
+        self.call(py, |store| store.delete_turn(&reference.0))
+    }
+
     /// Every turn of a conversation in order.
     fn turns<'py>(&self, py: Python<'py>, conversation: &str) -> Returned<'py> {
         self.call(py, |store| store.turns(conversation))
@@ -232,6 +242,11 @@ impl Store {
     /// The document or conversation with this id.
     fn source<'py>(&self, py: Python<'py>, id: &str) -> Returned<'py> {
         self.call(py, |store| store.source(id))
+    }
+
+    /// The collections in use and how many documents and conversations each has, by name.
+    fn collections<'py>(&self, py: Python<'py>, filter: Arg<Filter>) -> Returned<'py> {
+        self.call(py, |store| store.collections(&filter.0))
     }
 
     /// Documents and conversations that pass the filter, most recently updated first.
@@ -250,9 +265,32 @@ impl Store {
     /// Searches documents, conversations and the graph together.
     ///
     /// Returns the best hits first, never more text than :attr:`Query.budget`, and nothing when nothing is good
-    /// enough.
+    /// enough. A string stands for a query with that text.
     fn search<'py>(&self, py: Python<'py>, query: Arg<Query>) -> Returned<'py> {
-        self.call(py, |store| store.search(&query.0))
+        self.call(py, |store| store.search(query.0))
+    }
+
+    /// Like :meth:`search`, with a model that puts the best passages into a new order.
+    ///
+    /// The reranker gets the text of the query and the first ``depth`` passages that are good enough to be
+    /// returned, in one call, and its scores alone decide their order. Everything behind them stays as it was, and
+    /// so do entities. Then the budget is filled. A reranker finds nothing new: raise ``depth`` to let it look
+    /// further down, at a cost in proportion. The same input should give the same scores, or two equal searches can
+    /// differ. A turn has its author in front, as in :attr:`PendingVector.text_to_embed`.
+    ///
+    /// What the reranker raises is passed on unchanged. Raises :class:`ModelError` when it returns another number
+    /// of scores than it got passages, or one that is not a number. It runs while the search is reading, so a
+    /// deletion meanwhile reports ``purged`` false.
+    fn search_reranked<'py>(
+        &self,
+        py: Python<'py>,
+        query: Arg<Query>,
+        reranker: Py<PyAny>,
+        depth: &Bound<'py, PyAny>,
+    ) -> Returned<'py> {
+        let depth = usize::from_python(depth, "depth")?;
+        let reranker = PyReranker(reranker);
+        self.call(py, |store| store.search_reranked(query.0, &reranker, depth))
     }
 
     /// The item with this reference and its neighbours.
@@ -265,8 +303,10 @@ impl Store {
     /// The first call decides model and dimension; :meth:`clear_vectors` allows others again. All vectors are kept
     /// in memory from the first search with a vector on, 4 bytes per dimension and passage.
     ///
-    /// A search finds a passage by its vector alone only when it says how similar is similar enough, see
-    /// :attr:`Query.min_similarity`.
+    /// Embed :attr:`PendingVector.text_to_embed`, which has the author of a turn in front of what they said;
+    /// :meth:`embed_pending` does all of this. In mode ``"ask"`` the nearest passages are then found without a word
+    /// in common. A strict search finds nothing by its vector alone until somebody says how similar is similar
+    /// enough, see :meth:`set_min_similarity`.
     fn put_vectors<'py>(
         &self,
         py: Python<'py>,
@@ -280,6 +320,31 @@ impl Store {
     fn pending_vectors<'py>(&self, py: Python<'py>, limit: &Bound<'py, PyAny>) -> Returned<'py> {
         let limit = usize::from_python(limit, "limit")?;
         self.call(py, |store| store.pending_vectors(limit))
+    }
+
+    /// Gives every passage without a vector one, and returns how many there were.
+    ///
+    /// The embedder gets the texts of :attr:`PendingVector.text_to_embed` in batches. It runs outside of any
+    /// transaction, so other reads and writes go on, and what was done before an error stays. What the embedder
+    /// raises is passed on unchanged. Raises :class:`ModelError` when it returns another number of vectors than it
+    /// got texts.
+    fn embed_pending<'py>(&self, py: Python<'py>, embedder: Arg<PyEmbedder>) -> Returned<'py> {
+        self.call(py, |store| store.embed_pending(&embedder.0))
+    }
+
+    /// The model the stored vectors come from; ``None`` while there are none.
+    fn vector_model<'py>(&self, py: Python<'py>) -> Returned<'py> {
+        self.call(py, |store| store.vector_model())
+    }
+
+    /// Records the cosine similarity from which a vector alone is enough in mode ``"inject"``.
+    ///
+    /// It applies to queries that do not say it themselves. ``None`` removes it; then only words and facts are
+    /// enough there. The value belongs to the embedding model: unrelated texts have a similarity of 0.1 with one
+    /// and 0.7 with another. Choose it so that questions the store knows nothing about stay below it. It is kept
+    /// with the vectors, exported with them, and forgotten with the last one.
+    fn set_min_similarity<'py>(&self, py: Python<'py>, similarity: Option<f64>) -> Returned<'py> {
+        self.call(py, |store| store.set_min_similarity(similarity))
     }
 
     /// Removes all vectors, for example to change the model. Returns how many there were.
@@ -372,6 +437,18 @@ impl Store {
     /// Makes a merged entity independent again, with the facts that were observed for it.
     fn unmerge<'py>(&self, py: Python<'py>, duplicate: &str) -> Returned<'py> {
         self.call(py, |store| store.unmerge(duplicate))
+    }
+
+    /// Deletes one observation, and with it the entities that only existed because of it.
+    ///
+    /// What the others say about the same fact stays, and a state that this one had ended goes on. The observation
+    /// has to be the stored one in every field, as :meth:`history` returns it.
+    fn delete_observation<'py>(
+        &self,
+        py: Python<'py>,
+        observation: Arg<Observation>,
+    ) -> Returned<'py> {
+        self.call(py, |store| store.delete_observation(&observation.0))
     }
 
     /// Deletes an entity, everything merged into it and every observation about them.

@@ -13,9 +13,9 @@ from dataclasses import replace
 from typing import Any, Final
 from urllib.parse import unquote
 
+from .._documents import UNLIMITED, escape
 from .._errors import MemorydError, NotFoundError
 from .._native import Store
-from .._partitions import UNLIMITED, escape
 from .._types import Document, Filter
 
 __all__ = ["MemoryFiles", "MemoryToolError"]

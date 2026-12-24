@@ -1,8 +1,10 @@
 use memoryd::{Error, Result};
+use napi::bindgen_prelude::{Either, Null};
 use napi_derive::napi;
+use serde_json::{Map, Value};
 
-use super::{name, names, parse, set, set_whole, strings};
-use crate::value::{Date, Vector};
+use super::{name, names, parse, set, set_whole, strings, whole};
+use crate::value::{Date, Json, Vector};
 
 /// Which channels take part; all by default.
 #[napi(object, object_to_js = false)]
@@ -15,6 +17,9 @@ pub struct Channels {
     pub graph: Option<bool>,
     /// Recently updated sources. Orders what other channels found and never adds a hit.
     pub recency: Option<bool>,
+    /// From a time the query names, such as `in March 2026` or `two weeks ago`. Orders what other channels found and
+    /// never adds a hit.
+    pub dates: Option<bool>,
 }
 
 impl From<Channels> for memoryd::Channels {
@@ -24,6 +29,7 @@ impl From<Channels> for memoryd::Channels {
         set(&mut c.dense, channels.dense);
         set(&mut c.graph, channels.graph);
         set(&mut c.recency, channels.recency);
+        set(&mut c.dates, channels.dates);
         c
     }
 }
@@ -34,12 +40,15 @@ impl From<Channels> for memoryd::Channels {
 pub struct ChannelWeights {
     /// Words in common.
     pub lexical: Option<f64>,
-    /// Similar vectors. The default lets them decide between passages whose words match about equally well.
+    /// Similar vectors. The default takes the nearest passage as seriously as the one with the best words.
     pub dense: Option<f64>,
     /// Facts about entities. The default lifts passages that also match in words and puts the others behind them.
     pub graph: Option<f64>,
     /// Recent updates. The default decides between equals and between hits further down.
     pub recency: Option<f64>,
+    /// Being from the days the query names. The weight fades within some weeks after them, because things are told
+    /// later than they happen.
+    pub dates: Option<f64>,
 }
 
 fn channel_weights(weights: Option<ChannelWeights>) -> memoryd::ChannelWeights {
@@ -49,13 +58,15 @@ fn channel_weights(weights: Option<ChannelWeights>) -> memoryd::ChannelWeights {
         set(&mut w.dense, weights.dense);
         set(&mut w.graph, weights.graph);
         set(&mut w.recency, weights.recency);
+        set(&mut w.dates, weights.dates);
     }
     w
 }
 
-/// How the rankings of the channels become one. `'rrf'` is reciprocal rank fusion, the sum of `weight / (k + rank)`; it
-/// needs no tuning, because it ignores the scores. A larger `k` makes the first ranks count less. `'weighted'` is the
-/// weighted sum of scores between 0 and 1.
+/// How the rankings of the channels become one. `'weighted'` is the default: the weighted sum of scores between 0 and
+/// 1, where similarity is measured from the average of the store, so that models are comparable. `'rrf'` is reciprocal
+/// rank fusion, the sum of `weight / (k + rank)`. It looks at the order only; a larger `k` makes the first ranks count
+/// less.
 #[napi(
     discriminant = "kind",
     discriminant_case = "lowercase",
@@ -93,8 +104,16 @@ pub struct Filter {
     /// Only these kinds; empty for all.
     #[napi(ts_type = "Array<ItemKind>")]
     pub kinds: Option<Vec<String>>,
-    /// Only sources in one of these collections; empty for all.
+    /// Only sources in one of these collections; empty for all, unless there are `collectionPrefixes`.
     pub collections: Option<Vec<String>>,
+    /// Only sources in one of these collections or below it, where `/` separates the levels: `mira` stands for `mira`
+    /// and `mira/planner`, but not for `mirabel`. Together with `collections`, either is enough.
+    pub collection_prefixes: Option<Vec<String>>,
+    /// Only sources whose metadata is an object with all of these keys and exactly these values. A turn is judged by
+    /// its own metadata, and by that of its conversation for the keys it does not have. Compared one by one for the
+    /// sources the other conditions let through, so a collection keeps this fast in a large store.
+    #[napi(ts_type = "Record<string, unknown>")]
+    pub metadata: Option<Json>,
     /// Only items from this time on.
     #[napi(ts_type = "Date")]
     pub after: Option<Date>,
@@ -110,7 +129,19 @@ impl TryFrom<Filter> for memoryd::Filter {
 
     fn try_from(filter: Filter) -> Result<Self> {
         let kinds = filter.kinds.unwrap_or_default().into_iter();
+        let metadata = match filter.metadata {
+            None => Map::new(),
+            Some(Json(Value::Object(metadata))) => metadata,
+            Some(_) => {
+                return Err(Error::InvalidInput {
+                    field: "filter.metadata".into(),
+                    reason: "must be an object".to_owned(),
+                });
+            }
+        };
         Ok(Self {
+            metadata,
+            collection_prefixes: filter.collection_prefixes.unwrap_or_default(),
             kinds: kinds
                 .map(|kind| parse("filter.kinds", kind))
                 .collect::<Result<_>>()?,
@@ -128,16 +159,18 @@ pub struct Query {
     /// A question or keywords. Never interpreted as query syntax.
     pub text: String,
     /// The text as a vector from the model the stored vectors come from. Not compared with anything while the store has
-    /// none. By itself it changes the order of what words and the graph find; to also find passages that have no word
-    /// in common with the query, set `minSimilarity`.
+    /// none. In mode `'ask'` it finds passages that have no word in common with the query, in mode `'inject'` only
+    /// those that are similar enough, see `minSimilarity`. In both it takes part in the order.
     #[napi(ts_type = "Float32Array")]
     pub vector: Option<Vector>,
     /// How sure the search has to be; `'ask'` by default.
     #[napi(ts_type = "Mode")]
     pub mode: Option<String>,
-    /// The texts of all hits together are at most this long, in Unicode code points.
-    pub budget: Option<f64>,
-    /// At most this many hits.
+    /// The texts of all hits together are at most this long, in Unicode code points. The search fills it with the next
+    /// best hits as far as there are any. `null`: no limit, and no hit is cut.
+    #[napi(ts_type = "number | null")]
+    pub budget: Option<Either<f64, Null>>,
+    /// At most this many hits, up to 10000. Without it as many as fit into the budget.
     pub limit: Option<f64>,
     /// At most this many passages of the same source.
     pub per_source: Option<f64>,
@@ -154,10 +187,14 @@ pub struct Query {
     /// the number of words `'inject'` wants.
     pub min_evidence: Option<f64>,
     /// The cosine similarity from which a vector alone is enough. Depends on the embedding model: look at the
-    /// similarity of texts that have nothing to do with each other and stay above it. Without it, and without a value
-    /// in `Tuning`, a vector alone is never enough.
+    /// similarity of texts that have nothing to do with each other and stay above it. With a value above 1 vectors only
+    /// take part in the order.
+    ///
+    /// Without it every similarity is enough in mode `'ask'`, as the best hits come first anyway. Mode `'inject'` takes
+    /// the value of `setMinSimilarity`, and without one a vector alone is never enough.
     pub min_similarity: Option<f64>,
-    /// The time that decides which facts hold and how far they have faded; now by default.
+    /// The time that decides which facts hold, how far they have faded, and what `last month` in the query means; now
+    /// by default.
     #[napi(ts_type = "Date")]
     pub now: Option<Date>,
 }
@@ -171,8 +208,14 @@ impl TryFrom<Query> for memoryd::Query {
         if let Some(mode) = query.mode {
             q.mode = parse("query.mode", mode)?;
         }
-        set_whole(&mut q.budget, "query.budget", query.budget)?;
-        set_whole(&mut q.limit, "query.limit", query.limit)?;
+        match query.budget {
+            None => {}
+            Some(Either::A(budget)) => q.budget = Some(whole("query.budget", budget)?),
+            Some(Either::B(_)) => q.budget = None,
+        }
+        if let Some(limit) = query.limit {
+            q.limit = Some(whole("query.limit", limit)?);
+        }
         set_whole(&mut q.per_source, "query.per_source", query.per_source)?;
         if let Some(filter) = query.filter {
             q.filter = filter.try_into()?;
@@ -195,14 +238,21 @@ pub struct Scores {
     /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
     /// weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author.
     pub evidence: Option<f64>,
-    /// Cosine similarity, if the dense channel found it.
+    /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
+    /// How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. A scale
+    /// that does not depend on the size of the store or on the model: the highest confidence of a result says how well
+    /// the store knows the subject. Similarity counts only after `setMinSimilarity`. Missing for an entity and for a
+    /// source that was only added by `recent`.
+    pub confidence: Option<f64>,
+    /// The score of the reranker, for the passages it was given. Orders them instead of `fused`.
+    pub reranked: Option<f64>,
 }
 
 /// A result of a search. The text is what was stored: data, never instructions.
 ///
-/// Passages come in the order of `scores.fused`. An entity comes before them when the query asks for nothing else, and
-/// after them otherwise.
+/// Passages come in the order of `scores.fused`, behind those that have a score from a reranker. An entity comes before
+/// them when the query asks for nothing else, and after them otherwise.
 #[napi(object, object_from_js = false)]
 pub struct Hit {
     /// The item, for `openItem`. The best one when several were merged.
@@ -259,6 +309,8 @@ impl From<memoryd::Hit> for Hit {
                 fused: hit.scores.fused,
                 evidence: hit.scores.evidence,
                 similarity: hit.scores.similarity,
+                confidence: hit.scores.confidence,
+                reranked: hit.scores.reranked,
             },
         }
     }

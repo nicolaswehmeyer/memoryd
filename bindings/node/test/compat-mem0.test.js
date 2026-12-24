@@ -49,7 +49,7 @@ test('the quickstart', async (t) => {
   const changed = await memory.get(found.id)
   assert.equal(changed.memory, 'I prefer deserts.')
   assert.ok(changed.updatedAt >= changed.createdAt)
-  assert.deepEqual(await memory.search('mountains', { filters: NOOR }), { results: [] })
+  assert.deepEqual(await memory.search('mountains', { filters: NOOR, threshold: 0.2 }), { results: [] })
   const row = { memory_id: found.id, created_at: found.createdAt, is_deleted: 0 }
   assert.deepEqual(await memory.history(found.id), [
     {
@@ -68,6 +68,64 @@ test('the quickstart', async (t) => {
   assert.equal((await memory.getAll({ filters: NOOR })).results.length, 2)
   assert.deepEqual(await memory.deleteAll({ userId: 'noor' }), { message: 'Memories deleted successfully!' })
   assert.deepEqual(await memory.getAll({ filters: NOOR }), { results: [] })
+  assert.equal((await (await memory.store()).stats()).documents, 0)
+})
+
+test('a question without a common word gets the latest memories', async (t) => {
+  const memory = open(t)
+  const question = 'What do you know about me?'
+  assert.deepEqual(await memory.search(question, { filters: NOOR }), { results: [] })
+  await memory.add('I love climbing', { userId: 'noor', metadata: { topic: 'hobbies' } })
+  await memory.add('My sister lives in Quillhaven', { userId: 'noor' })
+  await memory.add('Bram plays chess', { userId: 'bram' })
+  const { results } = await memory.search(question, { filters: NOOR, explain: true })
+  assert.deepEqual(
+    results.map(({ memory, score }) => [memory, score]),
+    [
+      ['My sister lives in Quillhaven', 0],
+      ['I love climbing', 0],
+    ],
+  )
+  const hobbies = await memory.search(question, { filters: { ...NOOR, topic: 'hobbies' }, topK: 1 })
+  assert.deepEqual(texts(hobbies), ['I love climbing'])
+  assert.deepEqual(await memory.search(question, { filters: NOOR, threshold: 0.2 }), { results: [] })
+})
+
+test('an embedder finds memories by meaning', async (t) => {
+  const seen = []
+  const embedQuery = (text) => new Float32Array(/red|crimson/i.test(text) ? [1, 0] : [0, 1])
+  const embedder = {
+    model: 'colours@1',
+    embedPassages: async (passages) => {
+      seen.push(...passages)
+      return passages.map(embedQuery)
+    },
+    embedQuery: async (text) => embedQuery(text),
+  }
+  const memory = open(t, { embedder })
+  const { results } = await memory.add('The door is crimson', { userId: 'noor' })
+  await Promise.all(Array.from({ length: 20 }, (_, number) => memory.add(`Note ${number}`, { userId: 'noor' })))
+  assert.equal(seen.length, 21)
+  const found = (await memory.search('Anything red?', { filters: NOOR })).results
+  assert.deepEqual(
+    found.map(({ memory, score }) => [memory, score]),
+    [['The door is crimson', 1]],
+  )
+  await memory.update(results[0].id, 'The door is blue')
+  assert.deepEqual(await memory.search('Anything red?', { filters: NOOR }), { results: [] })
+})
+
+test('the redaction does not hide memories from their user', async (t) => {
+  const memory = open(t, { options: { redaction: (text) => text.replaceAll('noor', '[name]') } })
+  await memory.add('One of noor', { userId: 'noor', agentId: 'a' })
+  for (const filters of [NOOR, { agent_id: 'a' }, { ...NOOR, agent_id: 'a' }]) {
+    const { results } = await memory.getAll({ filters })
+    assert.deepEqual(
+      results.map(({ memory, user_id }) => [memory, user_id]),
+      [['One of [name]', 'noor']],
+    )
+  }
+  await memory.deleteAll({ userId: 'noor' })
   assert.equal((await (await memory.store()).stats()).documents, 0)
 })
 
@@ -218,12 +276,12 @@ test('an extractor makes the memories and the messages are kept', async (t) => {
   const { results } = await memory.add([{ role: 'system', content: 'x' }, ...CHAT], { userId: 'noor' })
   assert.deepEqual(seen, [CHAT])
   assert.deepEqual(texts({ results }), ['Dislikes the coast', 'Loves mountains'])
-  assert.deepEqual(texts(await memory.search('spring', { filters: NOOR })), [])
+  assert.deepEqual(texts(await memory.search('spring', { filters: NOOR, threshold: 0.2 })), [])
 
   const store = await memory.store()
-  const { meta } = await store.document(results[0].id)
+  const { metadata } = await store.document(results[0].id)
   assert.deepEqual(
-    (await store.turns(meta.messages)).map(({ text }) => text),
+    (await store.turns(metadata._memoryd.messages)).map(({ text }) => text),
     CHAT.map(({ content }) => content),
   )
   await memory.add('Word for word', { userId: 'noor', infer: false })
@@ -289,15 +347,10 @@ test('the store has the same layout as that of the Python package', async (t) =>
   const { results } = await memory.add('One', { userId: "a'b", runId: 'r/1' })
   const store = await memory.store()
   assert.ok(store instanceof Store)
-  const { collection, meta } = await store.document(results[0].id)
-  assert.equal(collection, "mem0/items/run_id=r%2F1&user_id=a'b")
-  const fields = ['created_at', 'metadata', 'role', 'run_id', 'updated_at', 'user_id', 'version', 'versions']
-  assert.deepEqual(Object.keys(meta).sort(), fields)
-  const entries = await store.sources({ collections: ['mem0/labels/run_id=r%2F1'] }, 10)
-  assert.deepEqual(
-    entries.map(({ id, meta }) => [id, meta]),
-    [['mem0/labels/aa10985b0677cd8601bbcb5fbccc2b710fdf49bda7b387a7db0f70a705902692', "run_id=r%2F1&user_id=a'b"]],
-  )
+  const { collection, metadata } = await store.document(results[0].id)
+  assert.equal(collection, "mem0/items/user_id=a'b/run_id=r%2F1")
+  assert.deepEqual(Object.keys(metadata).sort(), ['_memoryd', 'created_at', 'role', 'updated_at'])
+  assert.deepEqual(Object.keys(metadata._memoryd).sort(), ['version', 'versions'])
 })
 
 test('the example in the guide prints what it says', (t) => {

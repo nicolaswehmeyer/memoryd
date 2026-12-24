@@ -6,21 +6,26 @@ from typing import Literal
 class MemorydError(Exception):
     """Every failure of the library.
 
-    What the redaction function or a file object of the caller raises is passed on unchanged instead.
+    What a redaction function, a model or a file object of the caller raises is passed on unchanged instead.
     """
 
 
 class NotFoundError(MemorydError, LookupError):
     """The source, passage, turn or entity does not exist, or no longer exists."""
 
-    kind: Literal["source", "item", "part", "entity"]
-    """What was asked for: a document or conversation, a passage or turn, a piece of one, or an entity."""
+    kind: Literal["source", "item", "part", "entity", "observation"]
+    """What was asked for: a document or conversation, a passage or turn, a piece of one, an entity, or an
+    observation."""
     id: str | None = None
     """The id of the source or entity."""
     reference: str | None = None
     """The reference of the passage or turn."""
     part: int | None = None
     """The piece asked for."""
+    subject: str | None = None
+    """The subject of the observation."""
+    relation: str | None = None
+    """The relation of the observation."""
 
 
 class InvalidInputError(MemorydError, ValueError):
@@ -70,6 +75,10 @@ class DimensionMismatchError(MemorydError):
 
 class RedactionError(MemorydError):
     """The redaction function returned something else than a string. Nothing was stored."""
+
+
+class ModelError(MemorydError):
+    """An embedder or a reranker returned another number of results than expected, or one that is not a number."""
 
 
 class NotAStoreError(MemorydError):

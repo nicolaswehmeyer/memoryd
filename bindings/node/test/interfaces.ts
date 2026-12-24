@@ -1,12 +1,12 @@
 // Only type-checked, never run.
-import type { Store } from 'memoryd'
+import type { Embedder, Store } from 'memoryd'
 import { Memory, UnsupportedError } from 'memoryd/compat/mem0'
 import type { MemoryItem, SearchResult, TextMessage } from 'memoryd/compat/mem0'
 import { MemoryFiles, MemoryToolError } from 'memoryd/integrations/memory-tool'
 
-export async function quickstart(): Promise<MemoryItem | null> {
+export async function quickstart(embedder: Embedder): Promise<MemoryItem | null> {
   const extractor = async (messages: Array<TextMessage>) => messages.map(({ content }) => content)
-  const memory = new Memory({ path: 'memory.db', extractor })
+  const memory = new Memory({ path: 'memory.db', extractor, embedder })
   const messages = [{ role: 'user', content: 'x' }]
   const added: SearchResult = await memory.add(messages, { userId: 'noor', metadata: { category: 'a' } })
   await memory.search('x', { filters: { user_id: 'noor', priority: { gte: 5 } }, topK: 3 })

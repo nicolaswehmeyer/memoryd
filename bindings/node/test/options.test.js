@@ -84,7 +84,10 @@ test('the tuning reaches the library', async (t) => {
     columns: { title: 1, heading: 1, body: 1, exact: 1, author: 1 },
     saturation: 1,
     lengthPenalty: 0.5,
+    lengthPrior: 10,
+    neighbourWeight: 0,
     commonTermShare: 0.5,
+    commonMatches: 10,
     maxQueryTerms: 5,
     maxMatches: 1000,
     minPrefixChars: 3,
@@ -117,10 +120,10 @@ test('prefixes can be turned off', async (t) => {
   assert.equal(await found(null), 0)
 })
 
-test('a similarity for the whole store lets vectors find passages alone', async (t) => {
+test('a similarity for the whole store decides when a vector is enough', async (t) => {
   const { store } = await open(t, { tuning: { askSimilarity: 0.9 } })
   await store.putDocument({ id: 'a', text: 'The heron nests in March.' })
-  const vector = new Float32Array([1, 0])
-  await store.putVectors('model', [{ reference: 'doc:a#0', vector }])
-  assert.equal((await store.search({ text: 'spring', vector })).length, 1)
+  await store.putVectors('model', [{ reference: 'doc:a#0', vector: new Float32Array([1, 0]) }])
+  assert.equal((await store.search({ text: 'spring', vector: new Float32Array([1, 0]) })).length, 1)
+  assert.equal((await store.search({ text: 'spring', vector: new Float32Array([0, 1]) })).length, 0)
 })

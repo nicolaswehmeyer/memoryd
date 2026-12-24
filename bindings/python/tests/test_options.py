@@ -84,11 +84,12 @@ def test_prefixes_can_be_turned_off(path: Path, tuning: Tuning, found: int) -> N
         assert len(store.search(Query("heron"))) == found
 
 
-def test_a_similarity_for_the_whole_store_lets_vectors_find_passages_alone(path: Path) -> None:
+def test_a_similarity_for_the_whole_store_decides_when_a_vector_is_enough(path: Path) -> None:
     with Store.open(path, Options(tuning=Tuning(ask_similarity=0.9))) as store:
         store.put_document(Document("a", "The heron nests in March."))
         store.put_vectors("model", [PassageVector("doc:a#0", array("f", [1, 0]))])
         assert len(store.search(Query("spring", vector=array("f", [1, 0])))) == 1
+        assert len(store.search(Query("spring", vector=array("f", [0, 1])))) == 0
 
 
 def test_every_option_is_accepted(path: Path) -> None:
@@ -97,7 +98,10 @@ def test_every_option_is_accepted(path: Path) -> None:
         columns=ColumnWeights(title=1, heading=1, body=1, exact=1, author=1),
         saturation=1,
         length_penalty=0.5,
+        length_prior=10,
+        neighbour_weight=0,
         common_term_share=0.5,
+        common_matches=10,
         max_query_terms=5,
         max_matches=1000,
         min_prefix_chars=3,

@@ -1,6 +1,6 @@
 'use strict'
 
-const { UNLIMITED, found } = require('../lib/partitions.js')
+const { UNLIMITED, found } = require('../lib/documents.js')
 const { Queue } = require('../lib/queue.js')
 
 const ROOT = '/memories'

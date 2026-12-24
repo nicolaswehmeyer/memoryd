@@ -1,10 +1,11 @@
 /**
  * The interface of the open-source `Memory` of mem0 3.x: `import { Memory } from 'memoryd/compat/mem0'` replaces
- * `import { Memory } from 'mem0ai/oss'`. No model is called: messages are stored word for word, one memory for each,
- * unless an `extractor` of the caller makes something else of them.
+ * `import { Memory } from 'mem0ai/oss'`. No model is called unless the caller passes one: messages are stored word for
+ * word, one memory for each, and a search matches words. An `extractor` makes something else of the messages, and an
+ * `embedder` adds the search by meaning.
  */
 
-import type { Options, Store } from '../index.js'
+import type { Embedder, Options, Store } from '../index.js'
 
 /** A message of a chat. Only text can be stored. */
 export interface Message {
@@ -23,6 +24,8 @@ export interface MemoryConfig {
   path?: string
   /** Gets the messages of one `add` without those of the role `system`, and returns the memories to store. */
   extractor?: (messages: Array<TextMessage>) => Array<string> | Promise<Array<string>>
+  /** Gives every memory a vector, so that a search also finds what shares no word with the query. */
+  embedder?: Embedder
   /** The options of the store. */
   options?: Options
 }
@@ -34,7 +37,11 @@ export interface MemoryItem {
   createdAt?: string
   /** Missing for a message that was stored as it is and has not changed since. */
   updatedAt?: string
-  /** The share of the query's words this memory has, from 0 to 1, where rare words weigh more. Only in a search. */
+  /**
+   * The share of the query's words this memory has, from 0 to 1, where rare words weigh more, or the cosine similarity if
+   * there is an embedder and that is higher. 0 for a memory that was only returned because nothing was found. Only in a
+   * search.
+   */
   score?: number
   metadata?: Record<string, any>
   user_id?: string
@@ -137,6 +144,9 @@ export declare class Memory {
   /**
    * Searches the memories that pass the filters. The best come first; the order also depends on other things than the
    * score.
+   *
+   * Without an embedder a question can share no word with any memory. Then the memories changed most recently are
+   * returned with the score 0, unless `threshold` is raised above its default.
    */
   search(query: string, config: SearchMemoryOptions): Promise<SearchResult>
 

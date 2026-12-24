@@ -178,6 +178,33 @@ jobs:
       - run: npm test
       - run: npm run typecheck
 
+  node-interfaces:
+    name: Interfaces of other libraries (Node.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: bindings/node
+      - run: npm ci
+      - run: npm run build
+      # The versions the interfaces were checked against. Without these packages the tests that compare are skipped.
+      - run: npm install --no-save --legacy-peer-deps mem0ai@3.3.1 better-sqlite3@12 @anthropic-ai/sdk@1.25.0
+      - run: npm test
+
   python:
     name: Python ${{ matrix.python }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -209,6 +236,36 @@ jobs:
           workspaces: bindings/python
       - run: uv venv --python ${{ matrix.python }}
       - run: uv pip install --group dev
+      - run: uv run --no-sync maturin develop --release
+      - run: uv run --no-sync pytest
+      - run: uv run --no-sync mypy
+
+  python-interfaces:
+    name: Interfaces of other libraries (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.14']
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: bindings/python
+      - run: uv venv --python ${{ matrix.python }}
+      # The versions the interfaces were checked against. Without these packages the tests that compare are skipped.
+      - run: uv pip install --group dev --group integrations
       - run: uv run --no-sync maturin develop --release
       - run: uv run --no-sync pytest
       - run: uv run --no-sync mypy

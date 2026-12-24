@@ -18,8 +18,11 @@ export type ItemKind = 'document' | 'turn' | 'entity'
  */
 export type Mode = 'ask' | 'inject'
 
-/** The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update. */
-export type Channel = 'lexical' | 'dense' | 'graph' | 'recency'
+/**
+ * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent
+ * update, a day the query names.
+ */
+export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates'
 
 /**
  * How observations of a relation relate to each other. A `'state'` holds until something else is observed: where
@@ -28,11 +31,29 @@ export type Channel = 'lexical' | 'dense' | 'graph' | 'recency'
  */
 export type RelationKind = 'state' | 'event'
 
+/** An embedding model of the caller, for `embedPending`. Its methods can be asynchronous. */
+export interface Embedder {
+  /** Its name, with everything that changes its vectors, such as a revision. A store takes the vectors of one model. */
+  readonly model: string
+  /** A vector for each text, in the same order. */
+  embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
+  /** The vector of a question. Some models want another instruction in front of it than in front of a passage. */
+  embedQuery(text: string): Float32Array | Promise<Float32Array>
+}
+
+/**
+ * A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder. Returns
+ * a score for each passage, in the same order; higher is better. Only their order counts, so they need no particular
+ * range.
+ */
+export type Reranker = (query: string, passages: Array<string>) => Array<number> | Promise<Array<number>>
+
 /** One code per kind of failure. They are stable: new ones may be added, existing ones keep their meaning. */
 export type ErrorCode =
   /**
    * The source, passage, turn or entity does not exist, or no longer exists. `details`: `kind`, which is `'source'` or
-   * `'entity'` with `id`, `'item'` with `reference`, or `'part'` with `reference` and `part`.
+   * `'entity'` with `id`, `'item'` with `reference`, `'part'` with `reference` and `part`, or
+   * `'observation'` with `subject` and `relation`.
    */
   | 'NOT_FOUND'
   /** An argument was rejected before anything was written. `details`: `field`, `reason`. */
@@ -47,6 +68,8 @@ export type ErrorCode =
   | 'DIMENSION_MISMATCH'
   /** The redaction function returned something else than a string. What it throws is passed on unchanged instead. */
   | 'REDACTION'
+  /** An embedder or a reranker returned something else than expected. What it throws is passed on unchanged instead. */
+  | 'MODEL'
   /** The file is not a memoryd store. `details`: `path`. */
   | 'NOT_A_STORE'
   /** The file was written by a newer version of memoryd. `details`: `found`, `supported`. */

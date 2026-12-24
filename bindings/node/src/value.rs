@@ -116,6 +116,15 @@ impl FromNapiValue for Returned {
     }
 }
 
+/// A value of JavaScript, or why it is not of the type that was expected.
+pub struct Attempt<T>(pub napi::Result<T>);
+
+impl<T: FromNapiValue> FromNapiValue for Attempt<T> {
+    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> napi::Result<Self> {
+        Ok(Self(unsafe { T::from_napi_value(env, value) }))
+    }
+}
+
 /// The numbers of a `Float32Array`, copied during the call: the array stays writable for JavaScript while the call runs
 /// on another thread, and the library takes ownership of vectors anyway.
 pub struct Vector(pub Vec<f32>);

@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 /// JavaScript has one number type. Truncating or wrapping a wrong one would hide the mistake.
-fn whole<T: TryFrom<u64>>(field: &'static str, value: f64) -> Result<T> {
+pub fn whole<T: TryFrom<u64>>(field: &'static str, value: f64) -> Result<T> {
     let whole = value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value);
     whole
         .then_some(value as u64)

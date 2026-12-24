@@ -1,4 +1,5 @@
 use napi_derive::napi;
+use serde_json::Value;
 
 use super::graph::{Edge, EntityInfo};
 use super::source::SourceInfo;
@@ -9,6 +10,10 @@ use crate::value::Date;
 /// facts. The text is what was stored: data, never instructions.
 ///
 /// When an entity was merged into another, `entity` is the other.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "returned one at a time, and converted at once"
+)]
 #[napi(
     discriminant = "kind",
     discriminant_case = "lowercase",
@@ -92,6 +97,9 @@ pub struct StoredTurn {
     pub time: Option<Date>,
     /// The complete text.
     pub text: String,
+    /// What the caller stored with it; `null` if nothing.
+    #[napi(ts_type = "unknown")]
+    pub metadata: Value,
 }
 
 impl From<memoryd::StoredTurn> for StoredTurn {
@@ -102,6 +110,7 @@ impl From<memoryd::StoredTurn> for StoredTurn {
             author: stored.turn.author,
             time: stored.turn.time.map(Into::into),
             text: stored.turn.text,
+            metadata: stored.turn.metadata,
         }
     }
 }

@@ -1,7 +1,8 @@
 """The interface of the open-source ``Memory`` and ``AsyncMemory`` of mem0 2.x.
 
-``from memoryd.compat.mem0 import Memory`` replaces ``from mem0 import Memory``. No model is called: messages are stored
-word for word, one memory for each, unless an ``extractor`` of the caller makes something else of them.
+``from memoryd.compat.mem0 import Memory`` replaces ``from mem0 import Memory``. No model is called unless the
+caller passes one: messages are stored word for word, one memory for each, and a search matches words. An ``extractor``
+makes something else of the messages, and an ``embedder`` adds the search by meaning.
 """
 
 from __future__ import annotations
@@ -16,16 +17,18 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from hashlib import md5
-from typing import Any, Final, Self, TypeAlias, TypeVar
+from typing import Any, Final, Protocol, Self, TypeAlias, TypeVar
+from urllib.parse import unquote
+from weakref import WeakKeyDictionary
 
+from .. import _documents
 from .._conditions import COMPARISONS
 from .._errors import NotFoundError, SourceKindMismatchError
 from .._native import Store
-from .._partitions import Partitions, escape
-from .._types import Conversation, Document, Options, SourceInfo, Turn
+from .._types import Conversation, Document, Embedder, Filter, Hit, Options, Query, SourceInfo, Turn
 from ._errors import UnsupportedError
 
-__all__ = ["AsyncExtractor", "AsyncMemory", "Extractor", "Memory", "Messages", "UnsupportedError"]
+__all__ = ["AsyncEmbedder", "AsyncExtractor", "AsyncMemory", "Extractor", "Memory", "Messages", "UnsupportedError"]
 
 Messages: TypeAlias = str | Mapping[str, Any] | Sequence[Mapping[str, Any]]
 """One text of the user, one message, or a list of them, each with ``role`` and ``content``."""
@@ -36,15 +39,34 @@ Extractor: TypeAlias = Callable[[list[dict[str, Any]]], Iterable[str]]
 AsyncExtractor: TypeAlias = Callable[[list[dict[str, Any]]], Iterable[str] | Awaitable[Iterable[str]]]
 """Like :data:`Extractor`, and may be a coroutine function."""
 
+
+class AsyncEmbedder(Protocol):
+    """Like :class:`memoryd.Embedder`, and its methods may be coroutine functions."""
+
+    @property
+    def model(self) -> str:
+        """Its name, with everything that changes its vectors, such as a revision."""
+
+    def embed_passages(self, texts: list[str], /) -> Any:
+        """A vector for each text, in the same order."""
+
+    def embed_query(self, text: str, /) -> Any:
+        """The vector of a question."""
+
+
 _Payload: TypeAlias = Mapping[str, Any]
 _Condition: TypeAlias = Callable[[_Payload], bool]
 
 _Function = TypeVar("_Function")
 
 _ROOT: Final = "mem0"
-_SCOPES: Final = ("agent_id", "run_id", "user_id")
+_SCOPES: Final = ("user_id", "agent_id", "run_id")
 _IDENTITY: Final = frozenset({*_SCOPES, "actor_id"})
 _PROMOTED: Final = ("user_id", "agent_id", "run_id", "actor_id", "role", "expiration_date")
+_STATE: Final = "_memoryd"
+"""The field of a record that belongs to this module. The others are what mem0 has beside the text of a memory."""
+_RESERVED: Final = frozenset({*_PROMOTED, "created_at", "updated_at", _STATE})
+_THRESHOLD: Final = 0.1
 _UNSET: Final[Any] = object()
 
 
@@ -60,14 +82,18 @@ class Memory:
         path: str | os.PathLike[str] | None = None,
         *,
         extractor: Extractor | None = None,
+        embedder: Embedder | None = None,
         options: Options | None = None,
     ) -> None:
         self._engine = _Engine(path, options)
         self._extractor = extractor
+        self._embedder = embedder
+        # One after the other, so that no text is embedded twice.
+        self._embedding = threading.Lock()
 
     @classmethod
     def from_config(cls, config_dict: Mapping[str, Any]) -> Self:
-        """Takes ``path``, ``extractor`` and ``options``, the arguments of the constructor.
+        """Takes ``path``, ``extractor``, ``embedder`` and ``options``, the arguments of the constructor.
 
         Raises :class:`UnsupportedError` for the settings of mem0, which choose models and databases.
         """
@@ -105,8 +131,11 @@ class Memory:
         addition = _Addition.of(messages, user_id, agent_id, run_id, metadata, expiration_date)
         extractor = _chosen(self._extractor, infer)
         if extractor is None or not addition.messages:
-            return self._engine.add_messages(addition)
-        return self._engine.add_texts(addition, extractor(addition.messages))
+            result = self._engine.add_messages(addition)
+        else:
+            result = self._engine.add_texts(addition, extractor(addition.messages))
+        self._embed()
+        return result
 
     def search(
         self,
@@ -123,14 +152,19 @@ class Memory:
     ) -> dict[str, Any]:
         """Searches the memories that pass ``filters``, which need at least one of the three ids. The best come first.
 
-        ``score`` is the share of the query's words a memory has, from 0 to 1, where rare words weigh more, and
-        ``threshold`` is the lowest that counts. The order also depends on other things, so the scores need not fall
-        from one result to the next. ``rerank`` changes nothing, as in mem0 without a reranker. ``explain`` adds the
-        scores of memoryd as ``score_details``.
+        ``score`` is the share of the query's words a memory has, from 0 to 1, where rare words weigh more. With an
+        embedder it is the cosine similarity if that is higher. ``threshold`` is the lowest that counts. The order also
+        depends on other things, so the scores need not fall from one result to the next.
+
+        Without an embedder a question can share no word with any memory. Then the memories changed most recently are
+        returned with the score 0, unless ``threshold`` is raised above its default. ``rerank`` changes nothing, as in
+        mem0 without a reranker. ``explain`` adds the scores of memoryd as ``score_details``.
         """
         _refuse(reference_date=reference_date)
         _refuse_keywords("search", kwargs)
-        return self._engine.search(query, top_k, filters, threshold, explain, show_expired)
+        search = _Search.of(query, top_k, filters, threshold, explain, show_expired)
+        vector = None if self._embedder is None else self._embedder.embed_query(query)
+        return self._engine.search(search, vector)
 
     def get(self, memory_id: str) -> dict[str, Any] | None:
         """One memory, or ``None`` if there is none with this id."""
@@ -157,7 +191,9 @@ class Memory:
         data: str | None = None,
     ) -> dict[str, str]:
         """Replaces the text of a memory, adds to its metadata, or sets and clears its expiration date."""
-        return self._engine.update(memory_id, text, metadata, expiration_date, data)
+        result = self._engine.update(memory_id, text, metadata, expiration_date, data)
+        self._embed()
+        return result
 
     def delete(self, memory_id: str) -> dict[str, str]:
         """Deletes a memory with its history. Its text is removed from the file."""
@@ -181,6 +217,11 @@ class Memory:
         """Closes the store."""
         self._engine.store.close()
 
+    def _embed(self) -> None:
+        if self._embedder is not None:
+            with self._embedding:
+                self.store.embed_pending(self._embedder)
+
     def __enter__(self) -> Self:
         return self
 
@@ -191,7 +232,7 @@ class Memory:
 class AsyncMemory:
     """:class:`Memory` for asyncio. Every call runs in a thread, so the event loop goes on.
 
-    The extractor may be a coroutine function. Any other runs in a thread too.
+    The extractor and the methods of the embedder may be coroutine functions. Any others run in a thread too.
     """
 
     def __init__(
@@ -199,10 +240,14 @@ class AsyncMemory:
         path: str | os.PathLike[str] | None = None,
         *,
         extractor: AsyncExtractor | None = None,
+        embedder: AsyncEmbedder | None = None,
         options: Options | None = None,
     ) -> None:
         self._engine = _Engine(path, options)
         self._extractor = extractor
+        self._embedder = embedder
+        # One after the other, so that no text is embedded twice. A lock belongs to one event loop.
+        self._embedding: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
 
     @classmethod
     def from_config(cls, config_dict: Mapping[str, Any]) -> Self:
@@ -233,11 +278,12 @@ class AsyncMemory:
         addition = _Addition.of(messages, user_id, agent_id, run_id, metadata, expiration_date)
         extractor = _chosen(self._extractor, infer)
         if extractor is None or not addition.messages:
-            return await asyncio.to_thread(self._engine.add_messages, addition)
-        texts = await asyncio.to_thread(extractor, addition.messages)
-        if inspect.isawaitable(texts):
-            texts = await texts
-        return await asyncio.to_thread(self._engine.add_texts, addition, texts)
+            result = await asyncio.to_thread(self._engine.add_messages, addition)
+        else:
+            texts = await _awaited(extractor, addition.messages)
+            result = await asyncio.to_thread(self._engine.add_texts, addition, texts)
+        await self._embed()
+        return result
 
     async def search(
         self,
@@ -255,7 +301,9 @@ class AsyncMemory:
         """See :meth:`Memory.search`."""
         _refuse(reference_date=reference_date)
         _refuse_keywords("search", kwargs)
-        return await asyncio.to_thread(self._engine.search, query, top_k, filters, threshold, explain, show_expired)
+        search = _Search.of(query, top_k, filters, threshold, explain, show_expired)
+        vector = None if self._embedder is None else await _awaited(self._embedder.embed_query, query)
+        return await asyncio.to_thread(self._engine.search, search, vector)
 
     async def get(self, memory_id: str) -> dict[str, Any] | None:
         """See :meth:`Memory.get`."""
@@ -282,7 +330,9 @@ class AsyncMemory:
         data: str | None = None,
     ) -> dict[str, str]:
         """See :meth:`Memory.update`."""
-        return await asyncio.to_thread(self._engine.update, memory_id, text, metadata, expiration_date, data)
+        result = await asyncio.to_thread(self._engine.update, memory_id, text, metadata, expiration_date, data)
+        await self._embed()
+        return result
 
     async def delete(self, memory_id: str) -> dict[str, str]:
         """See :meth:`Memory.delete`."""
@@ -306,11 +356,46 @@ class AsyncMemory:
         """Closes the store. Not a coroutine, as in mem0."""
         self._engine.store.close()
 
+    async def _embed(self) -> None:
+        if self._embedder is not None:
+            loop = asyncio.get_running_loop()
+            async with self._embedding.setdefault(loop, asyncio.Lock()):
+                await asyncio.to_thread(self.store.embed_pending, _InThread(self._embedder, loop))
+
     async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_exception: object) -> None:
         self.close()
+
+
+async def _awaited(function: Callable[..., Any], argument: Any) -> Any:
+    """Calls a function in a thread, and awaits what it returns if it is a coroutine function."""
+    result = await asyncio.to_thread(function, argument)
+    return await result if inspect.isawaitable(result) else result
+
+
+class _InThread:
+    """An asynchronous embedder for the thread in which the store works, while its coroutines run in the event loop."""
+
+    def __init__(self, embedder: AsyncEmbedder, loop: asyncio.AbstractEventLoop) -> None:
+        self.model = embedder.model
+        self._embedder = embedder
+        self._loop = loop
+
+    def embed_passages(self, texts: list[str]) -> Any:
+        return self._finished(self._embedder.embed_passages(texts))
+
+    def embed_query(self, text: str) -> Any:
+        return self._finished(self._embedder.embed_query(text))
+
+    def _finished(self, result: Any) -> Any:
+        async def finish() -> Any:
+            return await result
+
+        if not inspect.isawaitable(result):
+            return result
+        return asyncio.run_coroutine_threadsafe(finish(), self._loop).result()
 
 
 @dataclass(frozen=True)
@@ -335,15 +420,82 @@ class _Addition:
         scope = _scope(user_id=user_id, agent_id=agent_id, run_id=run_id)
         if not scope:
             raise ValueError("At least one of 'user_id', 'agent_id', or 'run_id' must be provided.")
-        return cls(_messages(messages), scope, _without_identity(metadata), _expiration(expiration_date))
+        return cls(_messages(messages), scope, _own(metadata), _expiration(expiration_date))
+
+
+@dataclass(frozen=True)
+class _Search:
+    """The checked arguments of one ``search``."""
+
+    query: str
+    top_k: int
+    selection: _Selection
+    threshold: float
+    explain: bool
+
+    @classmethod
+    def of(
+        cls,
+        query: str,
+        top_k: int,
+        filters: Mapping[str, Any] | None,
+        threshold: float | None,
+        explain: bool,
+        show_expired: bool,
+    ) -> _Search:
+        _check_top_k(top_k)
+        threshold = _THRESHOLD if threshold is None else threshold
+        if not isinstance(threshold, (int, float)):
+            raise ValueError("threshold must be a valid number")
+        if not 0 <= threshold <= 1:
+            raise ValueError(f"Invalid threshold: {threshold}. Must be between 0 and 1 (inclusive).")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("Invalid query: must be a non-empty string.")
+        return cls(query, top_k, _Selection.of(filters, show_expired), threshold, explain)
+
+
+@dataclass(frozen=True)
+class _Selection:
+    """The memories that pass the filters of mem0."""
+
+    scope: dict[str, str]
+    metadata: dict[str, str]
+    """The conditions that the store can check itself."""
+    accept: Callable[[SourceInfo], bool]
+    """All conditions except for the scope."""
+
+    @classmethod
+    def of(cls, filters: Mapping[str, Any] | None, show_expired: bool) -> _Selection:
+        filters = dict(filters or {})
+        scope = _scope(**{name: filters.pop(name, None) for name in _SCOPES})
+        if not scope:
+            raise ValueError(
+                "filters must contain at least one of: user_id, agent_id, run_id. Example: filters={'user_id': 'u1'}"
+            )
+        if "*" in scope.values():
+            raise UnsupportedError("'*' is not supported for user_id, agent_id and run_id: name the scope to search")
+        matches = _compile(filters)
+        today = datetime.now(timezone.utc).date().isoformat()
+
+        def accept(info: SourceInfo) -> bool:
+            record = info.metadata
+            if not show_expired and (record.get("expiration_date") or today) < today:
+                return False
+            return matches({**record, **_scope_of(info.collection)})
+
+        # Only texts are equal in the store and in Python alike: 1 and 1.0 are not.
+        metadata = {key: value for key, value in filters.items() if isinstance(value, str) and value != "*"}
+        return cls(scope, metadata, accept)
 
 
 class _Engine:
-    """The mapping. A memory is a document with a random id, and a scope is a partition with its ids as labels."""
+    """The mapping. A memory is a document with a random id, and its scope is its collection, with a level for each id.
+
+    The scope is not taken from the metadata, because the redaction of the store could have changed it there.
+    """
 
     def __init__(self, path: str | os.PathLike[str] | None, options: Options | None) -> None:
         self.store = Store.open(path or os.environ.get("MEMORYD_STORE") or "memory.db", options)
-        self._partitions = Partitions(self.store, _ROOT, ("items", "messages"))
         # An update reads the memory it replaces. Without this, it could undo a deletion.
         self._changing = threading.Lock()
 
@@ -356,60 +508,49 @@ class _Engine:
             documents.append(_new(message["content"], addition, details))
         results = self._store_new(addition, documents)
         for result, document in zip(results, documents, strict=True):
-            result["actor_id"] = document.meta.get("actor_id")
-            result["role"] = document.meta["role"]
+            result["actor_id"] = document.metadata.get("actor_id")
+            result["role"] = document.metadata["role"]
         return {"results": results}
 
     def add_texts(self, addition: _Addition, texts: Iterable[str]) -> dict[str, Any]:
         texts = list(texts)
-        partition = _partition(addition.scope)
         now = datetime.now(timezone.utc)
         conversation = Conversation(
-            f"{_ROOT}/messages/{uuid.uuid4()}",
-            collection=self._partitions.collection(partition, "messages"),
-            meta=addition.scope,
+            f"{_ROOT}/messages/{uuid.uuid4()}", collection=_collection("messages", addition.scope)
         )
         turns = [
             Turn(message["role"], message["content"], author=message.get("name"), time=now)
             for message in addition.messages
         ]
-        self.store.put_documents(self._partitions.entries(partition, _labels(addition.scope)))
         self.store.put_turns(conversation, turns)
-        documents = [_new(text, addition, {"messages": conversation.id}) for text in texts]
+        documents = [_new(text, addition, {}, messages=conversation.id) for text in texts]
         return {"results": self._store_new(addition, documents)}
 
-    def search(
-        self,
-        query: str,
-        top_k: int,
-        filters: Mapping[str, Any] | None,
-        threshold: float | None,
-        explain: bool,
-        show_expired: bool,
-    ) -> dict[str, Any]:
-        _check_top_k(top_k)
-        threshold = 0.1 if threshold is None else threshold
-        if not isinstance(threshold, (int, float)):
-            raise ValueError("threshold must be a valid number")
-        if not 0 <= threshold <= 1:
-            raise ValueError(f"Invalid threshold: {threshold}. Must be between 0 and 1 (inclusive).")
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("Invalid query: must be a non-empty string.")
-        partitions, accept = self._select(filters, show_expired)
+    def search(self, search: _Search, vector: Any) -> dict[str, Any]:
+        selection = search.selection
+        filter = self._filter("items", selection.scope, selection.metadata)
+        hits: list[tuple[Hit, SourceInfo]] = []
+        if filter is not None:
+            query = Query(
+                search.query,
+                vector=vector,
+                filter=filter,
+                min_evidence=search.threshold,
+                min_similarity=search.threshold,
+            )
+            hits = _documents.search(self.store, query, search.top_k, selection.accept)
         results = []
-        for hit, info in self._partitions.search(query, partitions, limit=top_k, accept=accept, min_evidence=threshold):
-            document = self._document(info.id)
-            if document is None:
-                continue
-            result = {**_item(document), "score": hit.scores.evidence}
-            if explain:
-                result["score_details"] = {
-                    "fused": hit.scores.fused,
-                    "evidence": hit.scores.evidence,
-                    "similarity": hit.scores.similarity,
-                }
-            results.append(result)
-        return {"results": results}
+        for hit, info in hits:
+            scores = hit.scores
+            details = {"fused": scores.fused, "evidence": scores.evidence, "similarity": scores.similarity}
+            result = self._result(info, max(scores.evidence or 0.0, scores.similarity or 0.0), details, search.explain)
+            if result is not None:
+                results.append(result)
+        if results or vector is not None or search.threshold > _THRESHOLD:
+            return {"results": results}
+        nothing = {"fused": 0.0, "evidence": None, "similarity": None}
+        recent = (self._result(info, 0.0, nothing, search.explain) for info in self._select(selection)[: search.top_k])
+        return {"results": [result for result in recent if result is not None]}
 
     def get(self, memory_id: str) -> dict[str, Any] | None:
         document = self._document(memory_id)
@@ -417,8 +558,7 @@ class _Engine:
 
     def get_all(self, filters: Mapping[str, Any] | None, top_k: int, show_expired: bool) -> dict[str, Any]:
         _check_top_k(top_k)
-        partitions, accept = self._select(filters, show_expired)
-        documents = (self._document(info.id) for info in self._partitions.sources(partitions, accept=accept)[:top_k])
+        documents = (self._document(info.id) for info in self._select(_Selection.of(filters, show_expired))[:top_k])
         return {"results": [_item(document) for document in documents if document is not None]}
 
     def update(
@@ -437,25 +577,26 @@ class _Engine:
         changes = {} if expiration_date is _UNSET else {"expiration_date": _expiration(expiration_date)}
         with self._changing:
             document = self._existing(memory_id)
-            record = document.meta
+            record = document.metadata
             now = datetime.now(timezone.utc)
             changed = {
                 **record,
+                **_own(metadata),
                 **changes,
-                "metadata": {**record["metadata"], **_without_identity(metadata)},
                 "updated_at": now.isoformat(),
-                "version": str(uuid.uuid4()),
-                "versions": [*record["versions"], _version(document)],
+                _STATE: {
+                    **record[_STATE],
+                    "version": str(uuid.uuid4()),
+                    "versions": [*record[_STATE]["versions"], _version(document)],
+                },
             }
             text = document.text if text is None else text
-            self.store.put_document(replace(document, text=text, time=now, meta=changed))
+            self.store.put_document(replace(document, text=text, time=now, metadata=changed))
         return {"message": "Memory updated successfully!"}
 
     def delete(self, memory_id: str) -> dict[str, str]:
         with self._changing:
-            document = self._existing(memory_id)
-            self._partitions.delete(document.id)
-            self._forget(document.meta)
+            _documents.delete(self.store, self._existing(memory_id).id)
         return {"message": "Memory deleted successfully!"}
 
     def delete_all(self, user_id: str | None, agent_id: str | None, run_id: str | None) -> dict[str, str]:
@@ -466,21 +607,19 @@ class _Engine:
                 "If you want to delete all memories, use the `reset()` method."
             )
         with self._changing:
-            for partition in self._matching(scope):
-                sources = self._partitions.sources([partition], kinds=("items", "messages"))
-                for source in sources:
-                    self._partitions.delete(source.id)
-                if sources:
-                    self._forget(sources[0].meta)
+            for kind in ("items", "messages"):
+                filter = self._filter(kind, scope)
+                for source in [] if filter is None else self.store.sources(filter, _documents.UNLIMITED):
+                    _documents.delete(self.store, source.id)
         return {"message": "Memories deleted successfully!"}
 
     def history(self, memory_id: str) -> list[dict[str, Any]]:
         document = self._document(memory_id)
         if document is None:
             return []
-        record = document.meta
+        record = document.metadata
         rows: list[dict[str, Any]] = []
-        for version in [*record["versions"], _version(document)]:
+        for version in [*record[_STATE]["versions"], _version(document)]:
             rows.append(
                 {
                     "id": version["id"],
@@ -499,16 +638,12 @@ class _Engine:
 
     def reset(self) -> None:
         with self._changing:
-            self._partitions.clear()
+            _documents.clear(self.store, _ROOT)
 
     def _store_new(self, addition: _Addition, documents: list[Document]) -> list[dict[str, Any]]:
         if not documents:
             return []
-        partition = _partition(addition.scope)
-        entries = self._partitions.entries(partition, _labels(addition.scope))
-        collection = self._partitions.collection(partition)
-        documents = [replace(document, collection=collection) for document in documents]
-        stored = self.store.put_documents([*entries, *documents])[len(entries) :]
+        stored = self.store.put_documents(documents)
         return [
             {
                 "id": document.id,
@@ -524,7 +659,7 @@ class _Engine:
         except (NotFoundError, SourceKindMismatchError):
             return None
         # Anything else in the store is no memory, even if its id is known.
-        return document if (document.collection or "").startswith(self._partitions.collection("")) else None
+        return document if (document.collection or "").startswith(f"{_ROOT}/items/") else None
 
     def _existing(self, memory_id: str) -> Document:
         document = self._document(memory_id)
@@ -532,76 +667,80 @@ class _Engine:
             raise ValueError(f"Memory with id {memory_id} not found")
         return document
 
-    def _select(
-        self, filters: Mapping[str, Any] | None, show_expired: bool
-    ) -> tuple[set[str], Callable[[SourceInfo], bool]]:
-        filters = dict(filters or {})
-        scope = _scope(**{name: filters.pop(name, None) for name in _SCOPES})
-        if not scope:
-            raise ValueError(
-                "filters must contain at least one of: user_id, agent_id, run_id. Example: filters={'user_id': 'u1'}"
-            )
-        if "*" in scope.values():
-            raise UnsupportedError("'*' is not supported for user_id, agent_id and run_id: name the scope to search")
-        matches = _compile(filters)
-        today = datetime.now(timezone.utc).date().isoformat()
+    def _select(self, selection: _Selection) -> list[SourceInfo]:
+        """The selected memories, most recently changed first."""
+        filter = self._filter("items", selection.scope, selection.metadata)
+        sources = [] if filter is None else self.store.sources(filter, _documents.UNLIMITED)
+        return [info for info in sources if selection.accept(info)]
 
-        def accept(info: SourceInfo) -> bool:
-            record = info.meta
-            if not show_expired and (record.get("expiration_date") or today) < today:
-                return False
-            return matches({**record["metadata"], **_top_level(record)})
+    def _filter(self, kind: str, scope: _Payload, metadata: _Payload | None = None) -> Filter | None:
+        """Lets through what has all the ids of a scope, or ``None`` if there is nothing."""
+        named = [name for name in _SCOPES if name in scope]
+        # A collection has its levels in a fixed order, so the ids the scope starts with are a prefix of it.
+        first = {name: scope[name] for name, known in zip(_SCOPES, named, strict=False) if name == known}
+        below = Filter(collection_prefixes=[_collection(kind, first)], metadata=metadata or {})
+        if len(first) == len(named):
+            return below
+        levels = set(_levels(scope))
+        collections = self.store.collections(Filter(collection_prefixes=below.collection_prefixes))
+        matching = [info.name for info in collections if levels <= set(info.name.split("/"))]
+        return replace(below, collections=matching, collection_prefixes=()) if matching else None
 
-        return self._matching(scope), accept
+    def _result(
+        self, info: SourceInfo, score: float, details: dict[str, Any], explain: bool
+    ) -> dict[str, Any] | None:
+        document = self._document(info.id)
+        if document is None:
+            return None
+        result = {**_item(document), "score": score}
+        return {**result, "score_details": details} if explain else result
 
-    def _matching(self, scope: Mapping[str, str]) -> set[str]:
-        return set.intersection(*(self._partitions.labelled(label) for label in _labels(scope)))
 
-    def _forget(self, record: _Payload) -> None:
-        self._partitions.forget_if_empty(_partition(record), _labels(record))
-
-
-def _new(text: str, addition: _Addition, details: Mapping[str, Any]) -> Document:
+def _new(text: str, addition: _Addition, details: _Payload, messages: str | None = None) -> Document:
     now = datetime.now(timezone.utc)
+    state: dict[str, Any] = {"version": str(uuid.uuid4()), "versions": []}
+    if messages is not None:
+        state["messages"] = messages
     record = {
-        **addition.scope,
+        **addition.metadata,
         **details,
-        "metadata": addition.metadata,
         "created_at": now.isoformat(),
         "updated_at": now.isoformat(),
-        "version": str(uuid.uuid4()),
-        "versions": [],
+        _STATE: state,
     }
     if addition.expiration_date is not None:
         record["expiration_date"] = addition.expiration_date
-    return Document(str(uuid.uuid4()), text, time=now, meta=record)
+    collection = _collection("items", addition.scope)
+    return Document(str(uuid.uuid4()), text, collection=collection, time=now, metadata=record)
 
 
 def _version(document: Document) -> dict[str, Any]:
-    record = document.meta
-    return {"id": record["version"], "memory": document.text, "updated_at": record["updated_at"]}
+    record = document.metadata
+    return {"id": record[_STATE]["version"], "memory": document.text, "updated_at": record["updated_at"]}
 
 
 def _item(document: Document) -> dict[str, Any]:
+    record = {**document.metadata, **_scope_of(document.collection)}
     return {
         "id": document.id,
         "memory": document.text,
         "hash": md5(document.text.encode(), usedforsecurity=False).hexdigest(),
-        "metadata": document.meta["metadata"] or None,
-        **_top_level(document.meta),
+        "metadata": {key: value for key, value in record.items() if key not in _RESERVED} or None,
+        **{key: record[key] for key in ("created_at", "updated_at", *_PROMOTED) if key in record},
     }
 
 
-def _top_level(record: _Payload) -> dict[str, Any]:
-    return {key: record[key] for key in ("created_at", "updated_at", *_PROMOTED) if key in record}
+def _levels(scope: _Payload) -> list[str]:
+    return [f"{name}={_documents.escape(scope[name])}" for name in _SCOPES if name in scope]
 
 
-def _partition(scope: _Payload) -> str:
-    return "&".join(_labels(scope))
+def _collection(kind: str, scope: _Payload) -> str:
+    return "/".join([_ROOT, kind, *_levels(scope)])
 
 
-def _labels(scope: _Payload) -> list[str]:
-    return [f"{name}={escape(scope[name])}" for name in _SCOPES if name in scope]
+def _scope_of(collection: str | None) -> dict[str, str]:
+    levels = [level.partition("=") for level in (collection or "").split("/")[2:]]
+    return {name: unquote(value) for name, _, value in levels}
 
 
 def _scope(**ids: Any) -> dict[str, str]:
@@ -640,12 +779,13 @@ def _messages(messages: Messages) -> list[dict[str, Any]]:
     return result
 
 
-def _without_identity(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+def _own(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The metadata of the caller without the fields that have another meaning. mem0 overwrites these too."""
     metadata = metadata or {}
     ignored = sorted(_IDENTITY & metadata.keys())
     if ignored:
         warnings.warn(f"ignoring {ignored} in the metadata: ids are arguments of add()", stacklevel=2)
-    return {key: value for key, value in metadata.items() if key not in _IDENTITY}
+    return {key: value for key, value in metadata.items() if key not in _RESERVED}
 
 
 def _expiration(value: str | date | None) -> str | None:
@@ -693,11 +833,14 @@ def _refuse_keywords(method: str, keywords: Mapping[str, Any]) -> None:
 
 
 def _config(config: Mapping[str, Any]) -> dict[str, Any]:
-    unknown = sorted(config.keys() - {"path", "extractor", "options"})
+    unknown = sorted(config.keys() - {"path", "extractor", "embedder", "options"})
+    # The setting of mem0 has the same name and is a mapping.
+    if isinstance(config.get("embedder"), Mapping):
+        unknown = sorted([*unknown, "embedder"])
     if unknown:
         raise UnsupportedError(
             f"the settings {unknown} are not supported, because memoryd has no model and no other database: "
-            "pass `path`, and an `extractor` to use a model"
+            "pass `path`, and an `extractor` or an `embedder` to use a model"
         )
     return dict(config)
 

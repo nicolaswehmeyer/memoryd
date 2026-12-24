@@ -3,19 +3,21 @@
 const { createHash, randomUUID } = require('node:crypto')
 
 const { Store } = require('../index.js')
-const { Partitions, found } = require('../lib/partitions.js')
+const { UNLIMITED, clear, found, search } = require('../lib/documents.js')
 const { Queue } = require('../lib/queue.js')
 
 const ROOT = 'mem0'
-/** The three ids as options of the methods and as fields of a filter, in the order in which they name a scope. */
+/** The three ids as options of the methods and as fields of a filter, in the order of the levels of a collection. */
 const SCOPES = [
+  ['userId', 'user_id'],
   ['agentId', 'agent_id'],
   ['runId', 'run_id'],
-  ['userId', 'user_id'],
 ]
 const FIELDS = SCOPES.map(([, field]) => field)
-const TOP_LEVEL = [...FIELDS, 'actor_id', 'role', 'expiration_date', 'created_at', 'updated_at']
-const IDENTITY = [...SCOPES.flat(), 'actor_id']
+/** The field of a record that belongs to this module. The others are what mem0 has beside the text of a memory. */
+const STATE = '_memoryd'
+const RESERVED = [...SCOPES.flat(), 'actor_id', 'role', 'expiration_date', 'created_at', 'updated_at', STATE]
+const THRESHOLD = 0.1
 
 class UnsupportedError extends Error {
   code = 'UNSUPPORTED'
@@ -26,24 +28,33 @@ Object.defineProperty(UnsupportedError.prototype, 'name', {
   writable: true,
 })
 
-/** A memory is a document with a random id, and a scope is a partition with its ids as labels. */
+/**
+ * A memory is a document with a random id, and its scope is its collection, with a level for each id. The scope is not
+ * taken from the metadata, because the redaction of the store could have changed it there.
+ */
 class Memory {
   #opening
   #extractor
+  #embedder
   // An update reads the memory it replaces. Without this, it could undo a deletion.
   #changes = new Queue()
+  // One after the other, so that no text is embedded twice.
+  #embedding = new Queue()
 
   constructor(config = {}) {
-    const { path, extractor, options, ...others } = config
+    const { path, extractor, embedder, options, ...others } = config
     const unknown = Object.keys(others)
+    // The setting of mem0 has the same name and no methods.
+    if (embedder !== undefined && typeof embedder.embedPassages !== 'function') unknown.push('embedder')
     if (unknown.length > 0) {
       throw new UnsupportedError(
         `the settings ${unknown.join(', ')} are not supported, because memoryd has no model and no other database: ` +
-          'pass `path`, and an `extractor` to use a model',
+          'pass `path`, and an `extractor` or an `embedder` to use a model',
       )
     }
     this.#extractor = extractor
-    this.#opening = open(path ?? (process.env.MEMORYD_STORE || 'memory.db'), options)
+    this.#embedder = embedder
+    this.#opening = Store.open(path ?? (process.env.MEMORYD_STORE || 'memory.db'), options)
     // The first call reports a failure. Without a call there would be an unhandled rejection.
     this.#opening.catch(() => {})
   }
@@ -53,7 +64,7 @@ class Memory {
   }
 
   async store() {
-    return (await this.#opening).store
+    return this.#opening
   }
 
   async add(messages, config = {}) {
@@ -65,34 +76,27 @@ class Memory {
     if (Object.keys(scope).length === 0) {
       throw new Error('One of the filters: userId, agentId or runId is required!')
     }
-    const common = { ...scope, metadata: withoutIdentity(config.metadata) }
+    const common = own(config.metadata)
     if (config.expirationDate != null) common.expiration_date = expiration(config.expirationDate)
 
-    const { store, partitions } = await this.#opening
-    const partition = partitionOf(scope)
-    const entries = partitions.entries(partition, labelsOf(scope))
-    const collection = partitions.collection(partition)
+    const store = await this.#opening
+    const collection = collectionOf('items', scope)
     let documents
     if (extractor === undefined || texts.length === 0) {
       documents = texts.map(({ role, content }) => create(content, collection, { ...common, role }))
     } else {
       const memories = await extractor(texts)
-      const conversation = {
-        id: `${ROOT}/messages/${randomUUID()}`,
-        collection: partitions.collection(partition, 'messages'),
-        meta: scope,
-      }
+      const conversation = { id: `${ROOT}/messages/${randomUUID()}`, collection: collectionOf('messages', scope) }
       const time = new Date()
-      await store.putDocuments(entries)
       await store.putTurns(
         conversation,
         texts.map(({ role, content }) => ({ role, text: content, time })),
       )
-      documents = memories.map((text) => create(text, collection, { ...common, messages: conversation.id }))
+      documents = memories.map((text) => create(text, collection, common, { messages: conversation.id }))
     }
-    if (documents.length === 0) return { results: [] }
 
-    const stored = (await store.putDocuments([...entries, ...documents])).slice(entries.length)
+    const stored = await store.putDocuments(documents)
+    await this.#embed()
     const results = documents.map(async ({ id, text }, index) => ({
       id,
       memory: stored[index].redacted > 0 ? (await store.document(id)).text : text,
@@ -110,17 +114,35 @@ class Memory {
     if (threshold < 0 || threshold > 1) {
       throw new Error(`Invalid threshold: ${threshold}. Must be between 0 and 1 (inclusive).`)
     }
-    const { scope, accept } = select(config)
-    const { store, partitions } = await this.#opening
-    const matching = await matchingPartitions(partitions, scope)
-    const hits = await partitions.search(query, matching, { limit: topK, minEvidence: threshold, accept })
-    const results = hits.map(async ({ hit, source }) => {
-      const document = await found(store.document(source.id))
+    const selection = select(config)
+    const vector = await this.#embedder?.embedQuery(query)
+    const store = await this.#opening
+    const filter = await filterOf(store, 'items', selection)
+    const hits =
+      filter === undefined
+        ? []
+        : await search(
+            store,
+            { text: query, vector, filter, minEvidence: threshold, minSimilarity: threshold },
+            topK,
+            selection.accept,
+          )
+    const result = async ({ id }, score, details) => {
+      const document = await found(store.document(id))
       if (document === undefined) return undefined
-      const result = { ...item(document), score: hit.scores.evidence }
-      return explain ? { ...result, score_details: { ...hit.scores } } : result
-    })
-    return { results: (await Promise.all(results)).filter((result) => result !== undefined) }
+      return { ...item(document), score, ...(explain && { score_details: details }) }
+    }
+    const results = await Promise.all(
+      hits.map(({ hit, source }) => {
+        const { fused, evidence, similarity } = hit.scores
+        return result(source, Math.max(evidence ?? 0, similarity ?? 0), { fused, evidence, similarity })
+      }),
+    )
+    if (results.some(defined) || vector !== undefined || threshold > THRESHOLD) {
+      return { results: results.filter(defined) }
+    }
+    const recent = (await this.#select(selection)).slice(0, topK)
+    return { results: (await Promise.all(recent.map((source) => result(source, 0, { fused: 0 })))).filter(defined) }
   }
 
   async get(memoryId) {
@@ -132,11 +154,10 @@ class Memory {
     refuseIds(config, 'getAll')
     const { topK = 20 } = config
     checkTopK(topK)
-    const { scope, accept } = select(config)
-    const { store, partitions } = await this.#opening
-    const sources = await partitions.sources(await matchingPartitions(partitions, scope), { accept })
-    const documents = await Promise.all(sources.slice(0, topK).map(({ id }) => found(store.document(id))))
-    return { results: documents.filter((document) => document !== undefined).map(item) }
+    const store = await this.#opening
+    const sources = (await this.#select(select(config))).slice(0, topK)
+    const documents = await Promise.all(sources.map(({ id }) => found(store.document(id))))
+    return { results: documents.filter(defined).map(item) }
   }
 
   async update(memoryId, config) {
@@ -149,34 +170,37 @@ class Memory {
     if (options.expirationDate !== undefined) {
       changes.expiration_date = options.expirationDate === null ? null : expiration(options.expirationDate)
     }
-    return this.#changes.run(async () => {
-      const { store } = await this.#opening
+    await this.#changes.run(async () => {
+      const store = await this.#opening
       const document = await this.#existing(memoryId)
-      const record = document.meta
+      const record = document.metadata
       const now = new Date()
       await store.putDocument({
         ...document,
         text: text ?? document.text,
         time: now,
-        meta: {
+        metadata: {
           ...record,
+          ...own(options.metadata),
           ...changes,
-          metadata: { ...record.metadata, ...withoutIdentity(options.metadata) },
           updated_at: now.toISOString(),
-          version: randomUUID(),
-          versions: [...record.versions, version(document)],
+          [STATE]: {
+            ...record[STATE],
+            version: randomUUID(),
+            versions: [...record[STATE].versions, version(document)],
+          },
         },
       })
-      return { message: 'Memory updated successfully!' }
     })
+    await this.#embed()
+    return { message: 'Memory updated successfully!' }
   }
 
   async delete(memoryId) {
     return this.#changes.run(async () => {
-      const { partitions } = await this.#opening
-      const { id, meta } = await this.#existing(memoryId)
-      await partitions.delete(id)
-      await partitions.forgetIfEmpty(partitionOf(meta), labelsOf(meta))
+      const store = await this.#opening
+      const { id } = await this.#existing(memoryId)
+      await found(store.deleteSource(id))
       return { message: 'Memory deleted successfully!' }
     })
   }
@@ -190,11 +214,11 @@ class Memory {
       )
     }
     return this.#changes.run(async () => {
-      const { partitions } = await this.#opening
-      for (const partition of await matchingPartitions(partitions, scope)) {
-        const sources = await partitions.sources([partition], { kinds: ['items', 'messages'] })
-        for (const { id } of sources) await partitions.delete(id)
-        if (sources.length > 0) await partitions.forgetIfEmpty(partition, labelsOf(sources[0].meta))
+      const store = await this.#opening
+      for (const kind of ['items', 'messages']) {
+        const filter = await filterOf(store, kind, { scope })
+        const sources = filter === undefined ? [] : await store.sources(filter, UNLIMITED)
+        for (const { id } of sources) await found(store.deleteSource(id))
       }
       return { message: 'Memories deleted successfully!' }
     })
@@ -203,14 +227,15 @@ class Memory {
   async history(memoryId) {
     const document = await this.#document(memoryId)
     if (document === undefined) return []
-    const versions = [...document.meta.versions, version(document)]
+    const { created_at, [STATE]: state } = document.metadata
+    const versions = [...state.versions, version(document)]
     const rows = versions.map(({ memory, updated_at }, index) => ({
       id: index + 1,
       memory_id: document.id,
       previous_value: index === 0 ? null : versions[index - 1].memory,
       new_value: memory,
       action: index === 0 ? 'ADD' : 'UPDATE',
-      created_at: document.meta.created_at,
+      created_at,
       updated_at: index === 0 ? null : updated_at,
       is_deleted: 0,
     }))
@@ -218,11 +243,11 @@ class Memory {
   }
 
   async reset() {
-    await this.#changes.run(async () => (await this.#opening).partitions.clear())
+    await this.#changes.run(async () => clear(await this.#opening, ROOT))
   }
 
   async close() {
-    await (await this.#opening).store.close()
+    await (await this.#opening).close()
   }
 
   /** The messages of one `add` with their text, and the extractor to use, if any. */
@@ -246,8 +271,22 @@ class Memory {
     return { texts, extractor: infer === false ? undefined : this.#extractor }
   }
 
+  async #embed() {
+    if (this.#embedder !== undefined) {
+      const store = await this.#opening
+      await this.#embedding.run(() => store.embedPending(this.#embedder))
+    }
+  }
+
+  /** The selected memories, most recently changed first. */
+  async #select(selection) {
+    const store = await this.#opening
+    const filter = await filterOf(store, 'items', selection)
+    return filter === undefined ? [] : (await store.sources(filter, UNLIMITED)).filter(selection.accept)
+  }
+
   async #document(memoryId) {
-    const { store, partitions } = await this.#opening
+    const store = await this.#opening
     let document
     try {
       document = await found(store.document(String(memoryId)))
@@ -255,7 +294,7 @@ class Memory {
       if (error.code !== 'SOURCE_KIND_MISMATCH') throw error
     }
     // Anything else in the store is no memory, even if its id is known.
-    return document?.collection?.startsWith(partitions.collection('')) ? document : undefined
+    return document?.collection?.startsWith(`${ROOT}/items/`) ? document : undefined
   }
 
   async #existing(memoryId) {
@@ -265,34 +304,37 @@ class Memory {
   }
 }
 
-async function open(path, options) {
-  const store = await Store.open(path, options)
-  return { store, partitions: new Partitions(store, ROOT, ['items', 'messages']) }
-}
+const defined = (value) => value !== undefined
 
-function create(text, collection, details) {
+function create(text, collection, details, state) {
   const time = new Date()
   const now = time.toISOString()
-  const meta = { ...details, created_at: now, updated_at: now, version: randomUUID(), versions: [] }
-  return { id: randomUUID(), text, collection, time, meta }
+  const metadata = {
+    ...details,
+    created_at: now,
+    updated_at: now,
+    [STATE]: { ...state, version: randomUUID(), versions: [] },
+  }
+  return { id: randomUUID(), text, collection, time, metadata }
 }
 
-function version({ text, meta }) {
-  return { id: meta.version, memory: text, updated_at: meta.updated_at }
+function version({ text, metadata }) {
+  return { id: metadata[STATE].version, memory: text, updated_at: metadata.updated_at }
 }
 
-function item({ id, text, meta }) {
-  const metadata = { ...meta.metadata }
-  if ('expiration_date' in meta) metadata.expiration_date = meta.expiration_date
+function item({ id, text, collection, metadata: record }) {
+  const metadata = own(record)
+  if ('expiration_date' in record) metadata.expiration_date = record.expiration_date
+  const { messages, versions } = record[STATE]
   return {
     id,
     memory: text,
     hash: createHash('md5').update(text).digest('hex'),
-    createdAt: meta.created_at,
+    createdAt: record.created_at,
     // As in mem0, a message stored as it is has none before its first change.
-    updatedAt: meta.messages !== undefined || meta.versions.length > 0 ? meta.updated_at : undefined,
+    updatedAt: messages !== undefined || versions.length > 0 ? record.updated_at : undefined,
     metadata,
-    ...pick(meta, FIELDS),
+    ...scopeIn(collection),
   }
 }
 
@@ -300,17 +342,37 @@ function pick(object, keys) {
   return Object.fromEntries(keys.filter((key) => key in object).map((key) => [key, object[key]]))
 }
 
-function partitionOf(scope) {
-  return labelsOf(scope).join('&')
-}
-
-function labelsOf(scope) {
+function levelsOf(scope) {
   return FIELDS.filter((field) => field in scope).map((field) => `${field}=${encodeURIComponent(scope[field])}`)
 }
 
-async function matchingPartitions(partitions, scope) {
-  const [first, ...others] = await Promise.all(labelsOf(scope).map((label) => partitions.labelled(label)))
-  return [...first].filter((partition) => others.every((labelled) => labelled.has(partition)))
+function collectionOf(kind, scope) {
+  return [ROOT, kind, ...levelsOf(scope)].join('/')
+}
+
+/** The scope a collection stands for. */
+function scopeIn(collection) {
+  const levels = collection.split('/').slice(2)
+  return Object.fromEntries(
+    levels.map((level) => {
+      const end = level.indexOf('=')
+      return [level.slice(0, end), decodeURIComponent(level.slice(end + 1))]
+    }),
+  )
+}
+
+/** Lets through what has all the ids of a scope, or `undefined` if there is nothing. */
+async function filterOf(store, kind, { scope, metadata }) {
+  const named = FIELDS.filter((field) => field in scope)
+  // A collection has its levels in a fixed order, so the ids the scope starts with are a prefix of it.
+  const first = named.filter((field, index) => field === FIELDS[index])
+  const collectionPrefixes = [collectionOf(kind, pick(scope, first))]
+  if (first.length === named.length) return { collectionPrefixes, metadata }
+  const levels = levelsOf(scope)
+  const collections = (await store.collections({ collectionPrefixes }))
+    .map(({ name }) => name)
+    .filter((name) => levels.every((level) => name.split('/').includes(level)))
+  return collections.length > 0 ? { collections, metadata } : undefined
 }
 
 function scopeOf(ids) {
@@ -329,7 +391,7 @@ function scopeOf(ids) {
   return scope
 }
 
-/** The scope of a query, and whether a memory in it passes the other filters. */
+/** The scope of a query, the conditions that the store can check itself, and all of them as a function. */
 function select({ filters = {}, showExpired = false }) {
   const scope = scopeOf(pick(filters, FIELDS))
   if (Object.keys(scope).length === 0) {
@@ -340,13 +402,15 @@ function select({ filters = {}, showExpired = false }) {
   if (Object.values(scope).includes('*')) {
     throw new UnsupportedError("'*' is not supported for user_id, agent_id and run_id: name the scope to search")
   }
-  const matches = compile(Object.fromEntries(Object.entries(filters).filter(([key]) => !FIELDS.includes(key))))
+  const others = Object.entries(filters).filter(([key]) => !FIELDS.includes(key))
+  const matches = compile(Object.fromEntries(others))
   const today = new Date().toISOString().slice(0, 10)
-  const accept = ({ meta }) => {
-    if (!showExpired && meta.expiration_date != null && meta.expiration_date < today) return false
-    return matches({ ...meta.metadata, ...pick(meta, TOP_LEVEL) })
+  const accept = ({ metadata, collection }) => {
+    if (!showExpired && metadata.expiration_date != null && metadata.expiration_date < today) return false
+    return matches({ ...metadata, ...scopeIn(collection) })
   }
-  return { scope, accept }
+  const metadata = Object.fromEntries(others.filter(([, value]) => typeof value === 'string' && value !== '*'))
+  return { scope, metadata, accept }
 }
 
 function text({ content }) {
@@ -358,8 +422,9 @@ function text({ content }) {
   return parts.map((part) => part.text).join(' ')
 }
 
-function withoutIdentity(metadata) {
-  return Object.fromEntries(Object.entries(metadata ?? {}).filter(([key]) => !IDENTITY.includes(key)))
+/** The metadata of the caller without the fields that have another meaning. mem0 overwrites these too. */
+function own(metadata) {
+  return Object.fromEntries(Object.entries(metadata ?? {}).filter(([key]) => !RESERVED.includes(key)))
 }
 
 function expiration(value) {

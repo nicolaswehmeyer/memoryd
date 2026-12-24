@@ -36,6 +36,7 @@ def test_langchain(store: Store) -> None:
     assert 0 < document.metadata["evidence"] <= 1
     assert document.metadata == {
         "evidence": document.metadata["evidence"],
+        "confidence": document.metadata["confidence"],
         "source": "retries.md",
         "kind": "document",
         "title": "Retry policy",

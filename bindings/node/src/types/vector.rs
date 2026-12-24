@@ -38,17 +38,28 @@ pub struct PendingVector {
     pub title: Option<String>,
     /// Headings above the passage, joined by ` > `; empty if there are none.
     pub heading: String,
+    /// Role, for a turn.
+    pub role: Option<String>,
+    /// Author, for a turn that has one.
+    pub author: Option<String>,
     /// The passage.
     pub text: String,
+    /// The text to embed: the passage with what it does not say itself. A turn has its author in front, as in `Mira: I
+    /// moved last week`, because questions name people and turns say "I". Any other passage has the title and the
+    /// headings above it. Models that want an instruction in front of a passage get it before this text.
+    pub text_to_embed: String,
 }
 
 impl From<memoryd::PendingVector> for PendingVector {
     fn from(pending: memoryd::PendingVector) -> Self {
         Self {
+            text_to_embed: pending.text_to_embed(),
             reference: pending.reference.to_string(),
             part: pending.part,
             title: pending.title,
             heading: pending.heading,
+            role: pending.role,
+            author: pending.author,
             text: pending.text,
         }
     }

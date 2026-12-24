@@ -3,6 +3,7 @@
 mod call;
 mod error;
 mod handle;
+mod model;
 mod redactor;
 mod store;
 mod types;

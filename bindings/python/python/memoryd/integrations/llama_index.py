@@ -14,7 +14,7 @@ from llama_index.core.schema import NodeWithScore, QueryBundle, TextNode
 
 from .._native import Store
 from .._types import Query
-from ._hits import metadata
+from ._hits import metadata, score
 
 __all__ = ["MemorydRetriever"]
 
@@ -25,8 +25,8 @@ class MemorydRetriever(BaseRetriever):
     ``to_query`` makes the query from the text asked for, to set a limit, a budget, a filter or a vector:
     ``to_query=lambda text: Query(text, limit=5)``.
 
-    A node has the reference of the hit as its id. Its score is the share of the query's words it has, from 0 to 1, and
-    ``None`` for a hit that has no such share. The nodes come in the order of memoryd, which depends on more than that.
+    A node has the reference of the hit as its id. Its score is the share of the query's words it has, from 0 to 1,
+    or the similarity of its vector if that is higher, and ``None`` for a hit that has neither. The nodes come in the order of memoryd, which depends on more than that.
     """
 
     def __init__(
@@ -43,7 +43,7 @@ class MemorydRetriever(BaseRetriever):
     def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
         return [
             NodeWithScore(
-                node=TextNode(id_=hit.reference, text=hit.text, metadata=metadata(hit)), score=hit.scores.evidence
+                node=TextNode(id_=hit.reference, text=hit.text, metadata=metadata(hit)), score=score(hit)
             )
             for hit in self._store.search(self._to_query(query_bundle.query_str))
         ]

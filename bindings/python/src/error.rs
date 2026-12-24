@@ -16,6 +16,10 @@ pub fn exception(py: Python<'_>, error: Error) -> PyErr {
             Ok(raised) => return *raised,
             Err(error) => Error::Redaction(error),
         },
+        Error::Model(error) => match error.downcast::<PyErr>() {
+            Ok(raised) => return *raised,
+            Err(error) => Error::Model(error),
+        },
         error => error,
     };
     match describe(py, &error) {
@@ -114,6 +118,7 @@ fn describe<'py>(py: Python<'py>, error: &Error) -> PyResult<Bound<'py, PyAny>> 
         Error::Busy => new("BusyError")?,
         Error::Io(_) => new("TransferError")?,
         Error::Redaction(_) => new("RedactionError")?,
+        Error::Model(_) => new("ModelError")?,
         Error::Storage(error) => {
             let exception = new("StorageError")?;
             exception.setattr("kind", kind_name(error.kind()))?;
@@ -143,6 +148,11 @@ fn describe_missing(exception: &Bound<'_, PyAny>, missing: &Missing) -> PyResult
         Missing::Entity(id) => {
             exception.setattr("kind", "entity")?;
             exception.setattr("id", id)
+        }
+        Missing::Observation { subject, relation } => {
+            exception.setattr("kind", "observation")?;
+            exception.setattr("subject", subject)?;
+            exception.setattr("relation", relation)
         }
         _ => Ok(()),
     }

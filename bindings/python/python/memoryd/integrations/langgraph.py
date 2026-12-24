@@ -25,10 +25,10 @@ from langgraph.store.base import (
 )
 
 from .._conditions import COMPARISONS
+from .._documents import UNLIMITED, delete, escape, search
 from .._errors import NotFoundError
 from .._native import Store
-from .._partitions import Partitions, escape
-from .._types import Document, SourceInfo
+from .._types import Document, Filter, Query, SourceInfo
 
 __all__ = ["MemorydStore"]
 
@@ -48,12 +48,11 @@ class MemorydStore(BaseStore):
     Items do not expire: a ``ttl`` raises ``NotImplementedError``.
     """
 
-    __slots__ = ("_fields", "_partitions", "_store")
+    __slots__ = ("_fields", "_store")
 
     def __init__(self, store: Store, *, fields: Sequence[str] = ("$",)) -> None:
         self._store = store
         self._fields = fields
-        self._partitions = Partitions(store, _ROOT)
 
     def batch(self, ops: Iterable[Op]) -> list[Result]:
         """Runs operations. The reads see the store as it was before the writes, which are stored together."""
@@ -63,8 +62,8 @@ class MemorydStore(BaseStore):
         writes = {(op.namespace, op.key): op for op in ops if isinstance(op, PutOp)}
         self._put([op for op in writes.values() if op.value is not None])
         for op in writes.values():
-            if op.value is None and self._partitions.delete(_id(op.namespace, op.key)):
-                self._partitions.forget_if_empty(_partition(op.namespace), _prefixes(op.namespace))
+            if op.value is None:
+                delete(self._store, _id(op.namespace, op.key))
         return results
 
     async def abatch(self, ops: Iterable[Op]) -> list[Result]:
@@ -85,16 +84,14 @@ class MemorydStore(BaseStore):
     def _put(self, ops: Sequence[PutOp]) -> None:
         documents = []
         for op in ops:
-            partition = _partition(op.namespace)
             fields = self._fields if op.index is None else op.index or ()
             value = dict(op.value or {})
-            documents += self._partitions.entries(partition, _prefixes(op.namespace))
             documents.append(
                 Document(
                     _id(op.namespace, op.key),
                     "\n\n".join(text for field in fields for text in _texts(value, field)),
-                    collection=self._partitions.collection(partition),
-                    meta={"namespace": list(op.namespace), "key": op.key, "value": value},
+                    collection=_collection(op.namespace),
+                    metadata={"namespace": list(op.namespace), "key": op.key, "value": value},
                 )
             )
         self._store.put_documents(documents)
@@ -106,23 +103,22 @@ class MemorydStore(BaseStore):
             return None
 
     def _search(self, op: SearchOp) -> list[SearchItem]:
-        partitions = self._partitions.labelled(_partition(op.namespace_prefix))
+        below = Filter(collection_prefixes=[_collection(op.namespace_prefix)])
         end = op.offset + op.limit
-        accept = _condition(op.filter or {})
+        matches = _condition(op.filter or {})
+
+        def accept(source: SourceInfo) -> bool:
+            return matches(source.metadata["value"])
+
         if op.query:
-            hits = self._partitions.search(
-                op.query, partitions, limit=end, accept=lambda source: accept(source.meta["value"])
-            )
-            return [
-                SearchItem(**_fields_of(source), score=hit.scores.evidence) for hit, source in hits[op.offset : end]
-            ]
-        sources = self._partitions.sources(partitions, accept=lambda source: accept(source.meta["value"]))
+            hits = search(self._store, Query(op.query, filter=below), end, accept)
+            return [SearchItem(**_fields_of(source), score=hit.scores.evidence) for hit, source in hits[op.offset :]]
+        sources = [source for source in self._store.sources(below, UNLIMITED) if accept(source)]
         return [SearchItem(**_fields_of(source)) for source in sources[op.offset : end]]
 
     def _list_namespaces(self, op: ListNamespacesOp) -> list[_Namespace]:
-        namespaces = {
-            tuple(unquote(label) for label in partition.split("/")) for partition in self._partitions.labelled("")
-        }
+        collections = self._store.collections(Filter(collection_prefixes=[_ROOT]))
+        namespaces = [tuple(map(unquote, collection.name.split("/")[1:])) for collection in collections]
         matching = {
             namespace[: op.max_depth]
             for namespace in namespaces
@@ -131,24 +127,20 @@ class MemorydStore(BaseStore):
         return sorted(matching)[op.offset : op.offset + op.limit]
 
 
-def _partition(namespace: _Namespace) -> str:
-    return "/".join(escape(label) for label in namespace)
-
-
-def _prefixes(namespace: _Namespace) -> list[str]:
-    return [_partition(namespace[:length]) for length in range(len(namespace) + 1)]
+def _collection(namespace: _Namespace) -> str:
+    return "/".join([_ROOT, *map(escape, namespace)])
 
 
 def _id(namespace: _Namespace, key: str) -> str:
-    # An escaped namespace has no colon, so the first one after the root ends it.
-    return f"{_ROOT}:{_partition(namespace)}:{key}"
+    # An escaped namespace has no colon, so the first one ends it.
+    return f"{_collection(namespace)}:{key}"
 
 
 def _fields_of(source: SourceInfo) -> dict[str, Any]:
     return {
-        "namespace": tuple(source.meta["namespace"]),
-        "key": source.meta["key"],
-        "value": source.meta["value"],
+        "namespace": tuple(source.metadata["namespace"]),
+        "key": source.metadata["key"],
+        "value": source.metadata["value"],
         "created_at": source.created,
         "updated_at": source.updated,
     }

@@ -160,13 +160,13 @@ def test_wrong_types_are_type_errors(store: Store) -> None:
     numbers: Any = [1.0, 2.0]
     calls: list[tuple[Callable[[Any], object], Any]] = [
         (store.source, 1),
-        (store.search, "text"),
+        (store.search, 1),
         (store.search, Query("x", vector=np.zeros(2, dtype=np.float64))),
         (store.search, Query("x", vector=numbers)),
         (store.put_document, {"id": "a", "text": "x"}),
         (store.put_document, Document("a", 1)),  # type: ignore[arg-type]
         (store.put_document, Document("a", "x", time="2026-03-02")),  # type: ignore[arg-type]
-        (store.put_document, Document("a", "x", meta=object())),
+        (store.put_document, Document("a", "x", metadata=object())),
         (store.set_languages, "en"),
         (store.pending_vectors, 1.5),
         (store.export, None),

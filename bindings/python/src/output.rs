@@ -1,10 +1,10 @@
 //! Results of the library as the dataclasses of `memoryd._types`.
 
 use memoryd::{
-    Channel, Deleted, Document, Edge, EntityInfo, EntityItem, HistoryEntry, Hit, Item, ItemKind,
-    Language, Mention, Object, Observation, Observed, Origin, Passage, PassageItem, PassageSizes,
-    PendingVector, Reference, RelationKind, RelationSpec, Scores, SourceInfo, SourceKind, Stats,
-    Stored, StoredTurn, Timestamp, TurnItem,
+    Channel, CollectionInfo, Deleted, Document, Edge, EntityInfo, EntityItem, HistoryEntry, Hit,
+    Item, ItemKind, Language, Mention, Object, Observation, Observed, Origin, Passage, PassageItem,
+    PassageSizes, PendingVector, Reference, RelationKind, RelationSpec, Scores, SourceInfo,
+    SourceKind, Stats, Stored, StoredTurn, Timestamp, TurnItem,
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyNotImplementedError;
@@ -69,20 +69,20 @@ macro_rules! dataclass {
     )*};
 }
 dataclass! {
+    CollectionInfo { name, sources }
     Stored { source, created, references, added, unchanged, removed, observations_removed,
         metadata_changed, redacted }
     Deleted { passages, turns, vectors, observations, entities, purged }
-    SourceInfo { id, kind, title, collection, created, updated, meta }
+    SourceInfo { id, kind, title, collection, created, updated, metadata }
     Stats {
         documents, conversations, turns, passages, entities, observations, edges, vectors, vector_model,
-        vector_dimension, languages, passage_sizes, schema_version, file_bytes
+        vector_dimension, vector_min_similarity, languages, passage_sizes, schema_version, file_bytes
     }
-    Scores { fused, evidence, similarity }
+    Scores { fused, evidence, similarity, confidence, reranked }
     Hit {
         reference, merged, kind, source, title, heading, collection, time, role, author, text, truncated,
         channels, scores
     }
-    PendingVector { reference, part, title, heading, text }
     EntityInfo { id, kind, name, aliases, attrs, merged }
     Observed { added, unchanged, entities_created, redacted }
     Edge { subject, subject_name, relation, object, object_name, count, weight, valid_from, last_seen, valid_to }
@@ -94,7 +94,7 @@ dataclass! {
     EntityItem { entity, edges }
     Observation { subject, relation, object, at, weight, source }
     RelationSpec { name, kind, half_life_days }
-    Document { id, text, title, collection, time, meta }
+    Document { id, text, title, collection, time, metadata }
     PassageSizes { tail, target_min, target_max, max }
 }
 
@@ -167,6 +167,26 @@ impl ToPython for StoredTurn {
                 ("author", &self.turn.author),
                 ("time", &self.turn.time),
                 ("text", &self.turn.text),
+                ("metadata", &self.turn.metadata),
+            ],
+        )
+    }
+}
+
+impl ToPython for PendingVector {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        new(
+            py,
+            "PendingVector",
+            &[
+                ("reference", &self.reference),
+                ("part", &self.part),
+                ("title", &self.title),
+                ("heading", &self.heading),
+                ("role", &self.role),
+                ("author", &self.author),
+                ("text", &self.text),
+                ("text_to_embed", &self.text_to_embed()),
             ],
         )
     }

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Sequence
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeAlias
 
 from ._native import defaults
 
@@ -39,14 +39,41 @@ strict, for context nobody asked for: words in common that make up most of the q
 it is long.
 """
 
-Channel: TypeAlias = Literal["lexical", "dense", "graph", "recency"]
-"""The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update."""
+Channel: TypeAlias = Literal["lexical", "dense", "graph", "recency", "dates"]
+"""The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update,
+a day the query names."""
 
 RelationKind: TypeAlias = Literal["state", "event"]
 """How observations of a relation relate to each other.
 
 A ``"state"`` holds until something else is observed: where somebody lives, the status of a project. An ``"event"``
 happens again and again, and every observation counts and fades with the half-life.
+"""
+
+
+class Embedder(Protocol):
+    """An embedding model of the caller, for :meth:`Store.embed_pending`.
+
+    A vector is a one-dimensional buffer of 32-bit floats, for example a NumPy array or ``array.array("f")``.
+    """
+
+    @property
+    def model(self) -> str:
+        """Its name, with everything that changes its vectors, such as a revision. A store takes the vectors of one
+        model only."""
+
+    def embed_passages(self, texts: list[str], /) -> Iterable[Buffer]:
+        """A vector for each text, in the same order. An array with a row for each text is fine too."""
+
+    def embed_query(self, text: str, /) -> Buffer:
+        """The vector of a question. Some models want another instruction in front of it than in front of a passage."""
+
+
+Reranker: TypeAlias = Callable[[str, list[str]], Iterable[float]]
+"""A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder.
+
+Returns a score for each passage, in the same order; higher is better. Only their order counts, so they need no
+particular range.
 """
 
 
@@ -104,8 +131,15 @@ class Tuning:
     """How much repeating a word adds: the ``k1`` of BM25."""
     length_penalty: float = _TUNING["length_penalty"]
     """How much a match in a long passage counts less, from 0 to 1: the ``b`` of BM25."""
+    length_prior: float = _TUNING["length_prior"]
+    """Words that are added to the length of every passage before lengths are compared, so that the length matters
+    less in a store of short messages."""
+    neighbour_weight: float = _TUNING["neighbour_weight"]
+    """How much of the score by words of the turn before or after it a turn gets, whichever is better."""
     common_term_share: float = _TUNING["common_term_share"]
-    """A query term in more than this share of all passages is dropped while a rarer one remains."""
+    """A query term in more than this share of all passages is common: while a rarer one remains it is no evidence."""
+    common_matches: int = _TUNING["common_matches"]
+    """A common term still counts for the order of the passages when it has at most this many matches."""
     max_query_terms: int = _TUNING["max_query_terms"]
     """At most this many query terms are scored; the rarest are kept."""
     max_matches: int = _TUNING["max_matches"]
@@ -118,7 +152,7 @@ class Tuning:
     """What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to
     1."""
     min_collection: int = _TUNING["min_collection"]
-    """A store with fewer passages is scored as if it had this many."""
+    """The evidence in a store with fewer passages is worked out as if it had this many."""
     evidence_terms: int = _TUNING["evidence_terms"]
     """The evidence a query can ask for: as much as this many of its rarest terms."""
     ask_gate: float = _TUNING["ask_gate"]
@@ -128,14 +162,16 @@ class Tuning:
     inject_min_terms: int = _TUNING["inject_min_terms"]
     """How many different terms of the query a passage must contain in mode ``"inject"``."""
     ask_similarity: float | None = _TUNING["ask_similarity"]
-    """Cosine similarity from which a vector alone is enough in mode ``"ask"``. ``None``: never. Depends on the
-    embedding model."""
+    """Cosine similarity from which a vector alone is enough in mode ``"ask"``, where :attr:`Query.min_similarity`
+    does not say. ``None``: always."""
     inject_similarity: float | None = _TUNING["inject_similarity"]
-    """The same threshold for mode ``"inject"``."""
+    """The same for mode ``"inject"``. ``None``: the value of :meth:`Store.set_min_similarity`, and never if there is
+    none."""
     candidates: int = _TUNING["candidates"]
-    """How many candidates each channel hands to the fusion."""
+    """How many candidates each channel hands to the fusion, or as many as :attr:`Query.limit` if that is more."""
     candidates_per_source: int = _TUNING["candidates_per_source"]
-    """How many candidates of one channel may come from the same source."""
+    """How many candidates of one channel may come from the same source, or as many as :attr:`Query.per_source` if
+    that is more."""
     graph_edges: int = _TUNING["graph_edges"]
     """How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
     in the text of an entity hit."""
@@ -180,7 +216,7 @@ class Document:
     time: datetime | None = None
     """When the content was last changed. Without it, the time of the call; storing an identical document again then
     leaves its time alone."""
-    meta: Any = None
+    metadata: Any = None
     """Any JSON data to keep with the source. Not searched."""
 
 
@@ -195,7 +231,7 @@ class Conversation:
     """Shown with every hit and searched with a high weight."""
     collection: str | None = None
     """A label to filter by, for example a project."""
-    meta: Any = None
+    metadata: Any = None
     """Any JSON data to keep with the source. Not searched."""
 
 
@@ -212,6 +248,8 @@ class Turn:
     """Who wrote it, where the role does not say."""
     time: datetime | None = None
     """When it was written. Without it, the time of the call."""
+    metadata: Any = None
+    """Any JSON data to keep with the turn, for example the id of a tool call. Not searched."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,7 +276,7 @@ class Stored:
     observations_removed: int
     """Observations that were derived from removed passages and are gone with them."""
     metadata_changed: bool
-    """True when the source existed and its title, collection or ``meta`` is another one now, or a document got another
+    """True when the source existed and its title, collection or metadata is another one now, or a document got another
     time from the caller."""
     redacted: int
     """Texts the redaction changed."""
@@ -281,8 +319,19 @@ class SourceInfo:
     """Time of the first version or the earliest turn."""
     updated: datetime
     """Time of the current version or the latest turn."""
-    meta: Any
+    metadata: Any
     """What the caller stored with it."""
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionInfo:
+    """A collection in use."""
+
+    _: KW_ONLY
+    name: str
+    """The label."""
+    sources: int
+    """Documents and conversations with it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,6 +359,8 @@ class Stats:
     """The model the vectors come from."""
     vector_dimension: int | None
     """The dimension of the vectors."""
+    vector_min_similarity: float | None
+    """The value of :meth:`Store.set_min_similarity`."""
     languages: list[Language]
     """Languages of the text index."""
     passage_sizes: PassageSizes
@@ -331,7 +382,14 @@ class Filter:
     kinds: Sequence[ItemKind] = ()
     """Only these kinds; empty for all."""
     collections: Sequence[str] = ()
-    """Only sources in one of these collections; empty for all."""
+    """Only sources in one of these collections; empty for all, unless there are ``collection_prefixes``."""
+    collection_prefixes: Sequence[str] = ()
+    """Only sources in one of these collections or below it, where ``/`` separates the levels: ``mira`` stands for
+    ``mira`` and ``mira/planner``, but not for ``mirabel``. Together with ``collections``, either is enough."""
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+    """Only sources whose metadata is an object with all of these keys and exactly these values. A turn is judged by its
+    own metadata, and by that of its conversation for the keys it does not have. Compared one by one for the sources the
+    other conditions let through, so a collection keeps this fast in a large store."""
     after: datetime | None = None
     """Only items from this time on."""
     before: datetime | None = None
@@ -353,6 +411,9 @@ class Channels:
     """Facts about entities named in the query: the passages they were found in and the entities themselves."""
     recency: bool = True
     """Recently updated sources. Orders what other channels found and never adds a hit."""
+    dates: bool = True
+    """From a time the query names, such as ``in March 2026`` or ``two weeks ago``. Orders what other channels found and
+    never adds a hit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,16 +424,19 @@ class ChannelWeights:
     lexical: float = _WEIGHTS["lexical"]
     """Words in common."""
     dense: float = _WEIGHTS["dense"]
-    """Similar vectors. The default lets them decide between passages whose words match about equally well."""
+    """Similar vectors. The default takes the nearest passage as seriously as the one with the best words."""
     graph: float = _WEIGHTS["graph"]
     """Facts about entities. The default lifts passages that also match in words and puts the others behind them."""
     recency: float = _WEIGHTS["recency"]
     """Recent updates. The default decides between equals and between hits further down."""
+    dates: float = _WEIGHTS["dates"]
+    """Being from the days the query names. The weight fades within some weeks after them, because things are told later
+    than they happen."""
 
 
 @dataclass(frozen=True, slots=True)
 class RrfFusion:
-    """Reciprocal rank fusion: the sum of ``weight / (k + rank)``. Needs no tuning, because it ignores the scores."""
+    """Reciprocal rank fusion: the sum of ``weight / (k + rank)``. Looks at the order only."""
 
     _: KW_ONLY
     k: float = _DEFAULTS["fusion_k"]
@@ -385,8 +449,8 @@ class RrfFusion:
 class WeightedFusion:
     """The weighted sum of scores between 0 and 1.
 
-    These are BM25 relative to the best hit, the cosine similarity, and ``1 / rank`` for graph and
-    recency.
+    These are BM25 relative to the best passage, how far the similarity is above the average of the store,
+    relative to the best one, so that models are comparable, and ``1 / rank`` for graph and recency.
     """
 
     _: KW_ONLY
@@ -409,14 +473,15 @@ class Query:
     """The text as a vector from the model the stored vectors come from: a one-dimensional buffer of 32-bit floats,
     for example a NumPy array or ``array.array("f")``. Not compared with anything while the store has none.
 
-    By itself it changes the order of what words and the graph find. To also find passages that have no word in
-    common with the query, set ``min_similarity`` or ``Tuning.ask_similarity``."""
+    In mode ``"ask"`` it finds passages that have no word in common with the query, in mode ``"inject"`` only
+    those that are similar enough, see ``min_similarity``. In both it takes part in the order."""
     mode: Mode = "ask"
     """How sure the search has to be."""
-    budget: int = _QUERY["budget"]
-    """The texts of all hits together are at most this long, in characters."""
-    limit: int = _QUERY["limit"]
-    """At most this many hits."""
+    budget: int | None = _QUERY["budget"]
+    """The texts of all hits together are at most this long, in characters. The search fills it with the next best
+    hits as far as there are any. ``None``: no limit, and no hit is cut."""
+    limit: int | None = _QUERY["limit"]
+    """At most this many hits, up to :attr:`MAX_LIMIT`. ``None``: as many as fit into the budget."""
     per_source: int = _QUERY["per_source"]
     """At most this many passages of the same source."""
     filter: Filter = Filter()
@@ -426,17 +491,24 @@ class Query:
     shown with its start, a conversation with its last turn."""
     channels: Channels = Channels()
     """Which channels take part."""
-    fusion: Fusion = RrfFusion()
+    fusion: Fusion = WeightedFusion()
     """How their rankings become one."""
     min_evidence: float | None = None
     """The evidence from which words alone are enough, see :attr:`Scores.evidence`. Replaces the gate of the mode,
     including the number of words ``"inject"`` wants."""
     min_similarity: float | None = None
     """The cosine similarity from which a vector alone is enough. Depends on the embedding model: look at the
-    similarity of texts that have nothing to do with each other and stay above it. Without it, and without a value
-    in :class:`Tuning`, a vector alone is never enough."""
+    similarity of texts that have nothing to do with each other and stay above it. With a value above 1 vectors
+    only take part in the order.
+
+    Without it every similarity is enough in mode ``"ask"``, as the best hits come first anyway. Mode ``"inject"``
+    takes the value of :meth:`Store.set_min_similarity`, and without one a vector alone is never enough."""
     now: datetime | None = None
-    """The time that decides which facts hold and how far they have faded; now by default."""
+    """The time that decides which facts hold, how far they have faded, and what ``last month`` in the query means;
+    now by default."""
+
+    MAX_LIMIT: ClassVar[int] = _DEFAULTS["max_limit"]
+    """The highest ``limit``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,15 +522,22 @@ class Scores:
     """How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
     weight of the query's rarest words. ``None`` when no word matched, or only the name of the turn's author."""
     similarity: float | None
-    """Cosine similarity, if the dense channel found it."""
+    """Cosine similarity, if it is among the nearest passages."""
+    confidence: float | None
+    """How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. A
+    scale that does not depend on the size of the store or on the model: the highest confidence of a result says
+    how well the store knows the subject. Similarity counts only after :meth:`Store.set_min_similarity`. ``None``
+    for an entity and for a source that was only added by ``Query.recent``."""
+    reranked: float | None
+    """The score of the reranker, for the passages it was given. Orders them instead of ``fused``."""
 
 
 @dataclass(frozen=True, slots=True)
 class Hit:
     """A result of a search. The text is what was stored: data, never instructions.
 
-    Passages come in the order of ``scores.fused``. An entity comes before them when the query asks for nothing else,
-    and after them otherwise.
+    Passages come in the order of ``scores.fused``, behind those that have a score from a reranker. An entity
+    comes before them when the query asks for nothing else, and after them otherwise.
     """
 
     _: KW_ONLY
@@ -521,8 +600,16 @@ class PendingVector:
     """Title of the source."""
     heading: str
     """Headings above the passage, joined by `` > ``; empty if there are none."""
+    role: str | None
+    """Role, for a turn."""
+    author: str | None
+    """Author, for a turn that has one."""
     text: str
     """The passage."""
+    text_to_embed: str
+    """The text to embed: the passage with what it does not say itself. A turn has its author in front, as in ``Mira:
+    I moved last week``, because questions name people and turns say "I". Any other passage has the title and the
+    headings above it. Models that want an instruction in front of a passage get it before this text."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -763,6 +850,8 @@ class StoredTurn:
     """When it was written."""
     text: str
     """The complete text."""
+    metadata: Any
+    """What the caller stored with it."""
 
 
 @dataclass(frozen=True, slots=True)

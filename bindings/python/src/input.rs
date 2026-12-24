@@ -12,8 +12,8 @@ use memoryd::{
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::PyString;
-use serde_json::Value;
+use pyo3::types::{PyDict, PyMapping, PyString};
+use serde_json::{Map, Value};
 
 use crate::error::{exception, invalid};
 use crate::redactor::PyRedactor;
@@ -148,8 +148,20 @@ impl FromPython for Value {
     }
 }
 
+impl FromPython for Map<String, Value> {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        // The `json` module writes a `dict` only, and other mappings have to be made one.
+        let mapping = value.cast::<PyMapping>()?;
+        let fields = value.py().get_type::<PyDict>().call1((mapping,))?;
+        match Value::from_python(&fields, name)? {
+            Value::Object(fields) => Ok(fields),
+            _ => Err(wrong_type(value, "a mapping")),
+        }
+    }
+}
+
 /// The numbers of a buffer, copied because the library takes ownership of vectors.
-struct Vec32(Vec<f32>);
+pub struct Vec32(pub Vec<f32>);
 
 impl FromPython for Vec32 {
     fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
@@ -209,6 +221,9 @@ impl FromPython for Tuning {
         tuning.columns = get(value, "tuning.columns")?;
         tuning.saturation = get(value, "tuning.saturation")?;
         tuning.length_penalty = get(value, "tuning.length_penalty")?;
+        tuning.length_prior = get(value, "tuning.length_prior")?;
+        tuning.neighbour_weight = get(value, "tuning.neighbour_weight")?;
+        tuning.common_matches = get(value, "tuning.common_matches")?;
         tuning.common_term_share = get(value, "tuning.common_term_share")?;
         tuning.max_query_terms = get(value, "tuning.max_query_terms")?;
         tuning.max_matches = get(value, "tuning.max_matches")?;
@@ -263,7 +278,7 @@ impl FromPython for Document {
         document.title = get(value, "document.title")?;
         document.collection = get(value, "document.collection")?;
         document.time = get(value, "document.time")?;
-        document.meta = get(value, "document.meta")?;
+        document.metadata = get(value, "document.metadata")?;
         Ok(document)
     }
 }
@@ -278,7 +293,7 @@ impl FromPython for Conversation {
         let mut conversation = Self::new(get::<String>(value, "conversation.id")?);
         conversation.title = get(value, "conversation.title")?;
         conversation.collection = get(value, "conversation.collection")?;
-        conversation.meta = get(value, "conversation.meta")?;
+        conversation.metadata = get(value, "conversation.metadata")?;
         Ok(conversation)
     }
 }
@@ -292,6 +307,7 @@ impl FromPython for Turn {
         );
         turn.author = get(value, "turn.author")?;
         turn.time = get(value, "turn.time")?;
+        turn.metadata = get(value, "turn.metadata")?;
         Ok(turn)
     }
 }
@@ -302,6 +318,8 @@ impl FromPython for Filter {
         Ok(Self {
             kinds: get(value, "filter.kinds")?,
             collections: get(value, "filter.collections")?,
+            collection_prefixes: get(value, "filter.collection_prefixes")?,
+            metadata: get(value, "filter.metadata")?,
             after: get(value, "filter.after")?,
             before: get(value, "filter.before")?,
             exclude_sources: get(value, "filter.exclude_sources")?,
@@ -317,6 +335,7 @@ impl FromPython for Channels {
             dense: get(value, "query.channels.dense")?,
             graph: get(value, "query.channels.graph")?,
             recency: get(value, "query.channels.recency")?,
+            dates: get(value, "query.channels.dates")?,
         })
     }
 }
@@ -329,6 +348,7 @@ impl FromPython for ChannelWeights {
             dense: get(value, "query.fusion.weights.dense")?,
             graph: get(value, "query.fusion.weights.graph")?,
             recency: get(value, "query.fusion.weights.recency")?,
+            dates: get(value, "query.fusion.weights.dates")?,
         })
     }
 }
@@ -346,8 +366,12 @@ impl FromPython for Fusion {
     }
 }
 
+/// A string stands for a query with that text.
 impl FromPython for Query {
     fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        if let Ok(text) = value.extract::<String>() {
+            return Ok(text.into());
+        }
         expect(value, "Query")?;
         let mut query = Self::new(get::<String>(value, "query.text")?);
         query.vector = get::<Option<Vec32>>(value, "query.vector")?.map(|vector| vector.0);

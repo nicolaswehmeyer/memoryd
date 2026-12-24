@@ -17,6 +17,7 @@ pub fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
         "query": Query::default(),
         "fusion_k": Fusion::DEFAULT_K,
         "channel_weights": ChannelWeights::DEFAULT,
+        "max_limit": Query::MAX_LIMIT,
         "neighbor_query": NeighborQuery::default(),
     })
     .to_python(py)

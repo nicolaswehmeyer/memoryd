@@ -19,7 +19,7 @@ in the package, so an editor or `help(memoryd.Store)` shows this reference too. 
 - **Vectors** are one-dimensional buffers of 32-bit floats: a NumPy array with `dtype=numpy.float32`,
   `array.array("f")`, a `memoryview`. They are copied once. NumPy is not required, and a list or an array of 64-bit
   floats is a `TypeError`.
-- **JSON data** (`meta`, `attrs`) is what the module `json` can write.
+- **JSON data** (`metadata`, `attrs`) is what the module `json` can write.
 - **Sizes** such as `budget` count characters, like `len`.
 - Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label
   it as such.
@@ -59,7 +59,10 @@ Tuning(
     columns: ColumnWeights = ColumnWeights(),
     saturation: float = ...,
     length_penalty: float = ...,
+    length_prior: float = ...,
+    neighbour_weight: float = ...,
     common_term_share: float = ...,
+    common_matches: int = ...,
     max_query_terms: int = ...,
     max_matches: int = ...,
     min_prefix_chars: int | None = ...,
@@ -103,6 +106,7 @@ Stats(
     vectors: int,
     vector_model: str | None,
     vector_dimension: int | None,
+    vector_min_similarity: float | None,
     languages: list[Language],
     passage_sizes: PassageSizes,
     schema_version: int,
@@ -112,7 +116,7 @@ Stats(
 
 `Tuning`, `PassageSizes` and `ColumnWeights` are experimental and can change in any release. The passage sizes belong to
 the store: the option is used when the file is created, `set_passage_sizes` changes them later. `min_prefix_chars=None`
-turns prefixes off, `ask_similarity=None` means that a vector alone is never enough.
+turns prefixes off.
 
 A **redaction function** gets every text before it is stored and returns what to store. When it raises, nothing is
 stored and the exception reaches the caller of the write unchanged. When it returns something else than a string, the
@@ -128,6 +132,9 @@ write raises `RedactionError`. It must not write to the same store or close it, 
   behaviour of SQLite: [How To Corrupt An SQLite Database
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
+- **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
+  (`NewerSchemaError`). Schema version 2 came with metadata for turns. Exports have format version 2; version 1 can
+  still be imported.
 - **Permissions.** On Unix a new store can only be read and written by its owner. On Windows it gets the permissions of
   its folder.
 
@@ -141,16 +148,19 @@ write raises `RedactionError`. It must not write to the same store or close it, 
 | `put_documents(documents)` | `list[Stored]` | Stores several documents in one transaction, all or none. Faster than one call for each. |
 | `put_turns(conversation, turns)` | `Stored` | Adds turns to a conversation, given by id or as a `Conversation`. A turn with a `time` that is already stored is not added again. |
 | `delete_source(id)` | `Deleted` | Deletes a document or conversation and everything derived from it. |
+| `delete_turn(reference)` | `Deleted` | Deletes a single turn and everything derived from it. The others keep their references. |
 | `document(id)` | `Document` | A whole document as it is stored. Storing it again changes nothing. |
 | `turns(conversation)` | `list[StoredTurn]` | Every turn of a conversation in order. |
 | `source(id)` | `SourceInfo` | The document or conversation with this id. |
+| `collections(filter)` | `list[CollectionInfo]` | The collections in use and how many sources each has, by name. |
 | `sources(filter, limit)` | `list[SourceInfo]` | Sources that pass the filter, most recently updated first. `Filter()` lets all through. |
 
 ### Search
 
 | Method | Result | |
 |---|---|---|
-| `search(query)` | `list[Hit]` | The best hits first, never more text than `budget`, and nothing when nothing is good enough. |
+| `search(query)` | `list[Hit]` | `query` is a `Query` or just its text. The best hits first, never more text than `budget`, and nothing when nothing is good enough. |
+| `search_reranked(query, reranker, depth)` | `list[Hit]` | Like `search`, with a model that orders the first `depth` passages. |
 | `open_item(reference)` | `Item` | The item with this reference and its neighbours. |
 
 ### Vectors
@@ -158,8 +168,11 @@ write raises `RedactionError`. It must not write to the same store or close it, 
 | Method | Result | |
 |---|---|---|
 | `pending_vectors(limit)` | `list[PendingVector]` | Passages without a vector, oldest first. |
+| `embed_pending(embedder)` | `int` | Gives every passage without a vector one, and returns how many there were. |
 | `put_vectors(model, vectors)` | | Stores vectors. The first call decides model and dimension. |
 | `clear_vectors()` | `int` | Removes all vectors and returns how many there were. |
+| `vector_model()` | `str \| None` | The model the vectors come from, `None` without vectors. |
+| `set_min_similarity(similarity)` | | Records from which similarity a vector alone is enough in mode `inject`. `None` removes it. |
 
 ### Knowledge graph
 
@@ -177,6 +190,7 @@ write raises `RedactionError`. It must not write to the same store or close it, 
 | `history(subject, relation)` | `list[HistoryEntry]` | Everything a relation went through, oldest first. |
 | `merge(keep, duplicate)` | | Declares two entities to be the same. |
 | `unmerge(duplicate)` | | Takes a merge back. |
+| `delete_observation(observation)` | `Deleted` | Deletes one observation, given as `history` returns it. |
 | `delete_entity(id)` | `Deleted` | Deletes an entity, everything merged into it and every observation about them. |
 
 ## Types
@@ -193,14 +207,14 @@ Document(
     title: str | None = None,
     collection: str | None = None,
     time: datetime | None = None,
-    meta: Any = None,
+    metadata: Any = None,
 )
 Conversation(
     id: str,
     *,
     title: str | None = None,
     collection: str | None = None,
-    meta: Any = None,
+    metadata: Any = None,
 )
 Turn(
     role: str,
@@ -208,6 +222,7 @@ Turn(
     *,
     author: str | None = None,
     time: datetime | None = None,
+    metadata: Any = None,
 )
 Stored(
     *,
@@ -238,13 +253,20 @@ SourceInfo(
     collection: str | None,
     created: datetime,
     updated: datetime,
-    meta: Any,
+    metadata: Any,
+)
+CollectionInfo(
+    *,
+    name: str,
+    sources: int,
 )
 SourceKind = Literal["document", "conversation"]
 Filter(
     *,
     kinds: Sequence[ItemKind] = (),
     collections: Sequence[str] = (),
+    collection_prefixes: Sequence[str] = (),
+    metadata: Mapping[str, Any] = {},
     after: datetime | None = None,
     before: datetime | None = None,
     exclude_sources: Sequence[str] = (),
@@ -260,13 +282,13 @@ Query(
     *,
     vector: Buffer | None = None,
     mode: Mode = "ask",
-    budget: int = ...,
-    limit: int = ...,
+    budget: int | None = ...,
+    limit: int | None = ...,
     per_source: int = ...,
     filter: Filter = Filter(),
     recent: int = 0,
     channels: Channels = Channels(),
-    fusion: Fusion = RrfFusion(),
+    fusion: Fusion = WeightedFusion(),
     min_evidence: float | None = None,
     min_similarity: float | None = None,
     now: datetime | None = None,
@@ -278,6 +300,7 @@ Channels(
     dense: bool = True,
     graph: bool = True,
     recency: bool = True,
+    dates: bool = True,
 )
 ChannelWeights(
     *,
@@ -285,6 +308,7 @@ ChannelWeights(
     dense: float = ...,
     graph: float = ...,
     recency: float = ...,
+    dates: float = ...,
 )
 Fusion = RrfFusion | WeightedFusion
 RrfFusion(
@@ -310,12 +334,14 @@ Hit(
     channels: list[Channel],
     scores: Scores,
 )
-Channel = Literal["lexical", "dense", "graph", "recency"]
+Channel = Literal["lexical", "dense", "graph", "recency", "dates"]
 Scores(
     *,
     fused: float,
     evidence: float | None,
     similarity: float | None,
+    confidence: float | None,
+    reranked: float | None,
 )
 Item = PassageItem | TurnItem | EntityItem
 PassageItem(
@@ -345,12 +371,14 @@ StoredTurn(
     author: str | None,
     time: datetime | None,
     text: str,
+    metadata: Any,
 )
 EntityItem(
     *,
     entity: EntityInfo,
     edges: list[Edge],
 )
+Reranker = Callable[[str, list[str]], Iterable[float]]
 ```
 
 `open_item` returns one of three types:
@@ -367,11 +395,21 @@ match store.open_item(reference):
 
 - **Evidence.** `scores.evidence` says how much of the query a passage contains, from 0 to 1. Mode `ask` wants less of
   it than mode `inject`. `min_evidence` replaces the limit of the mode.
-- **Vectors.** A vector by itself only changes the order of what words and the graph find. To also find passages without
-  a common word, set `min_similarity`. The right value depends on the embedding model: look at the similarity of texts
-  that have nothing to do with each other and stay above it. A query vector of zeros is an error.
-- **Order.** Passages come in the order of `scores.fused`. An entity comes before them when the query asks for nothing
-  else, and after them otherwise.
+- **Budget and limit.** A search fills the budget with the next best hits as far as there are any, so without a `limit`
+  it returns as many as fit. `budget=None` sets none, so no hit is cut; the library then has a default `limit`. A
+  `limit` goes up to `Query.MAX_LIMIT`, 10,000; above it is an error.
+- **Vectors.** With a `vector` in the query, mode `ask` also finds the nearest passages that share no word with it. As
+  something is always nearest, it then returns something for every question; `min_similarity` sets a limit. Mode
+  `inject` finds nothing by its vector alone until the query or the store says how similar is similar enough, see
+  `set_min_similarity`. The right value depends on the embedding model: look at the similarity of texts that have
+  nothing to do with each other and stay above it. A query vector of zeros is an error.
+- **Dates.** A time the query names, such as `in March 2026` or `two weeks ago`, prefers passages from then. `now` decides
+  what it means.
+- **Confidence.** `scores.confidence` estimates how likely a hit holds what was asked for, on a scale that does not
+  depend on the size of the store or on the model. The highest one of a result says how well the store knows the
+  subject.
+- **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
+  before them when the query asks for nothing else, and after them otherwise.
 
 ### Vectors
 
@@ -388,23 +426,46 @@ PendingVector(
     part: int,
     title: str | None,
     heading: str,
+    role: str | None,
+    author: str | None,
     text: str,
+    text_to_embed: str,
 )
 ```
 
 A passage vector of zeros is stored and says that the model has nothing to say about the passage. It is never found by
 similarity and no longer pending.
 
-Embedding everything that has no vector yet:
+`embed_pending` gives everything that has no vector yet one, and `search_reranked` lets a second model read the best
+passages. Both take a model of yours. `Embedder` is a protocol, so any object with these three members will do:
 
 ```python
-while pending := store.pending_vectors(100):
-    vectors = embed([passage.text for passage in pending])  # a float32 array with one row per text
-    store.put_vectors(
-        "my-model",
-        [PassageVector(p.reference, vector, part=p.part) for p, vector in zip(pending, vectors)],
-    )
+class MyEmbedder:
+    model = "my-model@1"
+
+    def embed_passages(self, texts):
+        return embed(texts)  # a float32 array with one row per text, or a list of buffers
+
+    def embed_query(self, text):
+        return embed([text])[0]
+
+
+embedder = MyEmbedder()
+store.embed_pending(embedder)
+
+text = "a bird in spring"
+hits = store.search(Query(text, vector=embedder.embed_query(text)))
+reranked = store.search_reranked(text, lambda query, passages: score(query, passages), depth=50)  # floats
 ```
+
+The embedder gets the texts of `PendingVector.text_to_embed` in batches, which have the author of a turn in front of
+what they said, or the title and headings of a document. The library never calls it on its own. It works outside of any
+transaction: other calls go on, and batches that were stored before a failure stay. Both models are called in the thread
+that called the store, and other Python threads run meanwhile. Its `model` has to name everything that changes the
+vectors, because a store takes those of one model only. The same text should give the same vector, and the reranker the
+same scores for the same input, or two equal searches can differ. The reranker gets the best passages in one call, and
+only the order of its scores counts. What either of them raises is passed on unchanged; another number of results than
+expected is a `ModelError`.
 
 ### Knowledge graph
 
@@ -511,6 +572,7 @@ Memory(
     path: str | PathLike[str] | None = None,
     *,
     extractor: Callable[[list[dict[str, Any]]], Iterable[str]] | None = None,
+    embedder: Embedder | None = None,
     options: Options | None = None,
 )
 MemorydStore(store: Store, *, fields: Sequence[str] = ("$",))
@@ -535,13 +597,14 @@ Every failure of the library is a subclass of `MemorydError`.
 
 | Exception | Attributes | |
 |---|---|---|
-| `NotFoundError` | `kind`, `id`, `reference`, `part` | The source, passage, turn or entity does not exist, or no longer exists. Also a `LookupError`. |
+| `NotFoundError` | `kind`, `id`, `reference`, `part`, `subject`, `relation` | The source, passage, turn or entity does not exist, or no longer exists. Also a `LookupError`. |
 | `InvalidInputError` | `field`, `reason` | An argument was rejected before anything was written. Also a `ValueError`. |
 | `InvalidReferenceError` | `reference` | A string is not a reference. Also a `ValueError`. |
 | `SourceKindMismatchError` | `id`, `expected`, `actual` | The source id is taken by a source of the other kind. |
 | `ModelMismatchError` | `stored`, `given` | A vector comes from another model than the stored ones. |
 | `DimensionMismatchError` | `expected`, `given` | A vector has the wrong number of dimensions. |
 | `RedactionError` | | The redaction function returned something else than a string. |
+| `ModelError` | | An embedder or a reranker returned another number of results than expected, or one that is not a number. |
 | `NotAStoreError` | `path` | The file is not a memoryd store. |
 | `NewerSchemaError` | `found`, `supported` | The file was written by a newer version. |
 | `NotEmptyError` | `path` | An import needs an empty store. |
@@ -552,12 +615,12 @@ Every failure of the library is a subclass of `MemorydError`.
 | `ClosedError` | | The store was closed. |
 
 `ImportFailedError` and `TransferError` are called `Import` and `Io` in Rust; the obvious names would hide exceptions of
-Python. What a file object or a redaction function raises is passed on unchanged. An argument of the wrong type is a
-`TypeError`.
+Python. What a file object, a redaction function, an embedder or a reranker raises is passed on unchanged. An argument
+of the wrong type is a `TypeError`.
 
-`kind` of a `NotFoundError` is `source` or `entity` with `id`, `item` with `reference`, or `part` with `reference` and
-`part`. `field` of an `InvalidInputError` is a path such as `document.id` or `query.min_evidence`. The paths are part of
-the API and the same as in Rust.
+`kind` of a `NotFoundError` is `source` or `entity` with `id`, `item` with `reference`, `part` with `reference` and
+`part`, or `observation` with `subject` and `relation`. `field` of an `InvalidInputError` is a path such as
+`document.id` or `query.min_evidence`. The paths are part of the API and the same as in Rust.
 
 Limits: a text, title, literal value or JSON value has at most 16 MiB of UTF-8, an id or label at most 1024 bytes, a
 weight is at most 1e12, and a literal value is not empty.

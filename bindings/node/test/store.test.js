@@ -19,7 +19,7 @@ test('a document is stored, found, opened and deleted', async (t) => {
     text: '# Retries\n\nPayments are retried three times with a growing delay.',
     collection: 'heron',
     time: MARCH,
-    meta: { tags: ['payments'], nested: { count: 2, ratio: 0.5 }, none: null },
+    metadata: { tags: ['payments'], nested: { count: 2, ratio: 0.5 }, none: null },
   })
   assert.deepEqual(stored, {
     source: 'notes/retries.md',
@@ -59,7 +59,7 @@ test('a document is stored, found, opened and deleted', async (t) => {
     collection: 'heron',
     created: MARCH,
     updated: MARCH,
-    meta: { tags: ['payments'], nested: { count: 2, ratio: 0.5 }, none: null },
+    metadata: { tags: ['payments'], nested: { count: 2, ratio: 0.5 }, none: null },
   })
 
   const deleted = await store.deleteSource('notes/retries.md')
@@ -67,11 +67,46 @@ test('a document is stored, found, opened and deleted', async (t) => {
   assert.deepEqual(await store.search({ text: 'payments' }), [])
 })
 
+test('sources are filtered by collection prefix and by metadata', async (t) => {
+  const { store } = await open(t)
+  const text = 'The heron nests early.'
+  await store.putDocuments([
+    { id: 'a', text, collection: 'mira', metadata: { topic: 'birds', year: 2026 } },
+    { id: 'b', text, collection: 'mira/planner', metadata: { topic: 'birds' } },
+    { id: 'c', text, collection: 'mirabel' },
+  ])
+  await store.putTurns({ id: 'chat', collection: 'mira', metadata: { topic: 'birds' } }, [
+    { role: 'user', text, metadata: { year: 2026 } },
+    { role: 'user', text: `${text} Again.`, metadata: { topic: 'none' } },
+  ])
+  const found = async (filter) =>
+    (await store.search({ text: 'heron', filter })).map(({ reference }) => reference).sort()
+  assert.deepEqual(await found({ collectionPrefixes: ['mira'] }), ['doc:a#0', 'doc:b#0', 'turn:chat#0', 'turn:chat#1'])
+  assert.deepEqual(await found({ collections: ['mirabel'], collectionPrefixes: ['mira/planner'] }), ['doc:b#0', 'doc:c#0'])
+  assert.deepEqual(await found({ metadata: { topic: 'birds', year: 2026 } }), ['doc:a#0', 'turn:chat#0'])
+  await assert.rejects(store.sources({ metadata: ['a'] }, 1), { code: 'INVALID_INPUT', message: /^invalid filter\.metadata: / })
+  assert.deepEqual(await store.collections({ collectionPrefixes: ['mira'] }), [
+    { name: 'mira', sources: 2 },
+    { name: 'mira/planner', sources: 1 },
+  ])
+})
+
+test('a single turn is deleted and its number is not given again', async (t) => {
+  const { store } = await open(t)
+  const metadata = { call: { id: 'c1' } }
+  await store.putTurns('chat', [{ role: 'user', text: 'One' }, { role: 'tool', text: 'Two', metadata }])
+  assert.deepEqual((await store.turns('chat')).map((turn) => turn.metadata), [null, metadata])
+  assert.equal((await store.deleteTurn('turn:chat#1')).turns, 1)
+  await assert.rejects(store.deleteTurn('turn:chat#1'), { code: 'NOT_FOUND' })
+  await assert.rejects(store.deleteTurn('doc:a#0'), { code: 'INVALID_INPUT' })
+  assert.deepEqual((await store.putTurns('chat', [{ role: 'user', text: 'Three' }])).references, ['turn:chat#2'])
+})
+
 test('several documents are stored together and read back whole', async (t) => {
   const { store } = await open(t)
   const text = '# One\n\nHerons.\n\n# Two\n\n' + 'Lakes and rivers. '.repeat(100)
   const documents = [
-    { id: 'a', text, title: 'Birds', collection: 'nature', time: MARCH, meta: { n: 1 } },
+    { id: 'a', text, title: 'Birds', collection: 'nature', time: MARCH, metadata: { n: 1 } },
     { id: 'b', text: 'Short.' },
   ]
   const stored = await store.putDocuments(documents)
@@ -87,21 +122,21 @@ test('several documents are stored together and read back whole', async (t) => {
   assert.deepEqual(await store.putDocuments([]), [])
 })
 
-test('meta is stored the way JSON.stringify writes it', async (t) => {
+test('metadata is stored the way JSON.stringify writes it', async (t) => {
   const { store } = await open(t)
-  await store.putDocument({ id: 'a', text: 'x', meta: { at: MARCH, gone: undefined } })
-  assert.deepEqual((await store.source('a')).meta, { at: MARCH.toISOString() })
+  await store.putDocument({ id: 'a', text: 'x', metadata: { at: MARCH, gone: undefined } })
+  assert.deepEqual((await store.source('a')).metadata, { at: MARCH.toISOString() })
   await store.putDocument({ id: 'b', text: 'x', title: undefined })
-  assert.equal((await store.source('b')).meta, null)
+  assert.equal((await store.source('b')).metadata, null)
   const cycle = {}
   cycle.self = cycle
-  assert.throws(() => store.putDocument({ id: 'c', text: 'x', meta: cycle }), TypeError)
+  assert.throws(() => store.putDocument({ id: 'c', text: 'x', metadata: cycle }), TypeError)
 })
 
 test('turns are added once, to a conversation given by id or as an object', async (t) => {
   const { store } = await open(t)
   const turn = { role: 'user', author: 'mira', time: MARCH, text: 'Move the release to Thursday.' }
-  const first = await store.putTurns({ id: 'standup', title: 'Planning', collection: 'heron', meta: [1] }, [turn])
+  const first = await store.putTurns({ id: 'standup', title: 'Planning', collection: 'heron', metadata: [1] }, [turn])
   assert.equal(first.added, 1)
   const reply = { role: 'assistant', text: 'Done.' }
   const second = await store.putTurns('standup', [turn, reply])
@@ -110,11 +145,11 @@ test('turns are added once, to a conversation given by id or as an object', asyn
 
   const item = await store.openItem('turn:standup#0')
   assert.equal(item.kind, 'turn')
-  assert.deepEqual(item.turn, { reference: 'turn:standup#0', ...turn })
+  assert.deepEqual(item.turn, { reference: 'turn:standup#0', metadata: null, ...turn })
   assert.equal(item.after.text, 'Done.')
   assert.ok(item.after.time instanceof Date)
   assert.equal(item.source.title, 'Planning')
-  assert.deepEqual(item.source.meta, [1])
+  assert.deepEqual(item.source.metadata, [1])
 
   const turns = await store.turns('standup')
   assert.deepEqual(turns.map((one) => one.text), [turn.text, 'Done.'])
@@ -160,9 +195,21 @@ test('every option of a query reaches the library', async (t) => {
 
   const fused = async (fusion) => (await search({ fusion, channels: { recency: false } }))[0].scores.fused
   const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`)
-  close(await fused(undefined), await fused({ kind: 'rrf' }))
+  close(await fused(undefined), await fused({ kind: 'weighted' }))
   close(await fused({ kind: 'rrf', k: 1, weights: { lexical: 3 } }), 3 / 2)
   close(await fused({ kind: 'weighted', weights: { lexical: 2 } }), 2)
+})
+
+test('a budget and a limit can be left open', async (t) => {
+  const { store } = await open(t)
+  const text = 'The heron was seen at the lake. '.repeat(30).trim()
+  await store.putDocuments(Array.from({ length: 20 }, (_, number) => ({ id: `d${number}`, text })))
+  const count = async (query) => (await store.search({ text: 'heron', ...query })).length
+  assert.ok((await count({})) < 10)
+  assert.equal(await count({ budget: null }), 10)
+  assert.equal(await count({ budget: null, limit: 15 }), 15)
+  assert.equal(await count({ limit: 10_000, budget: null }), 20)
+  await assert.rejects(count({ limit: 10_001 }), { code: 'INVALID_INPUT', message: /^invalid query\.limit: / })
 })
 
 test('vectors are stored, searched and cleared', async (t) => {
@@ -177,6 +224,7 @@ test('vectors are stored, searched and cleared', async (t) => {
     title: 'Birds',
     heading: 'Nests',
     text: pending[0].text,
+    textToEmbed: `Birds\nNests\n${pending[0].text}`,
   })
   assert.equal((await store.pendingVectors(1)).length, 1)
 
@@ -191,7 +239,15 @@ test('vectors are stored, searched and cleared', async (t) => {
   assert.deepEqual(await store.pendingVectors(10), [])
 
   const spring = { text: 'spring', vector: new Float32Array([2, 0]) }
-  assert.deepEqual(await store.search(spring), [], 'a vector alone is not enough without a limit')
+  assert.equal((await store.search(spring)).length, 2)
+  assert.deepEqual(await store.search({ ...spring, mode: 'inject' }), [])
+  await store.setMinSimilarity(0.9)
+  assert.equal((await store.stats()).vectorMinSimilarity, 0.9)
+  const [strict, ...none] = await store.search({ ...spring, mode: 'inject' })
+  assert.equal(strict.reference, 'doc:a#0')
+  assert.ok(strict.scores.confidence > 0 && none.length === 0)
+  await store.setMinSimilarity(null)
+  assert.equal(await store.vectorModel(), 'model')
   const [hit, ...others] = await store.search({ ...spring, minSimilarity: 0.9 })
   assert.equal(others.length, 0)
   assert.equal(hit.reference, 'doc:a#0')
@@ -209,6 +265,8 @@ test('vectors are stored, searched and cleared', async (t) => {
   assert.equal(stats.vectorDimension, 2)
   assert.equal(await store.clearVectors(), 2)
   assert.equal((await store.stats()).vectorModel, undefined)
+  assert.equal(await store.vectorModel(), null)
+  await assert.rejects(store.setMinSimilarity(0.5), { code: 'INVALID_INPUT', message: /^invalid similarity: / })
 })
 
 test('the graph keeps states, events and where facts were found', async (t) => {
@@ -261,6 +319,13 @@ test('the graph keeps states, events and where facts were found', async (t) => {
   assert.equal(item.kind, 'entity')
   assert.deepEqual(item.entity, await store.entity('person:mira'))
   assert.equal(item.edges.length, 1)
+
+  const [{ observations }] = await store.history('person:mira', 'lives_in')
+  assert.equal((await store.deleteObservation(observations[0])).observations, 1)
+  await assert.rejects(store.deleteObservation(observations[0]), (error) => {
+    assert.deepEqual(error.details, { kind: 'observation', subject: 'person:mira', relation: 'lives_in' })
+    return error.code === 'NOT_FOUND'
+  })
 
   const fromSource = { ...lives, relation: 'met', object: { kind: 'value', value: 'Otto' }, source: { kind: 'source', id: 'standup' } }
   await store.observe([fromSource])
@@ -373,11 +438,15 @@ test('the Sync form of every method does the same', (t) => {
   assert.equal(store.deleteSourceSync('b').passages, 1)
   assert.equal(store.sourceSync('a').id, 'a')
   assert.equal(store.sourcesSync({}, 10).length, 2)
+  assert.deepEqual(store.collectionsSync({}), [])
+  assert.equal(store.searchSync('herons').length, 1)
   assert.equal(store.searchSync({ text: 'herons' }).length, 1)
   assert.equal(store.openItemSync('doc:a#0').kind, 'document')
 
   assert.equal(store.pendingVectorsSync(10).length, 2)
   store.putVectorsSync('model', [{ reference: 'doc:a#0', vector: new Float32Array([1]) }])
+  store.setMinSimilaritySync(0.5)
+  assert.equal(store.vectorModelSync(), 'model')
   assert.equal(store.clearVectorsSync(), 1)
 
   store.putEntitySync({ id: 'mira', name: 'Mira' })
@@ -391,7 +460,8 @@ test('the Sync form of every method does the same', (t) => {
   assert.equal(store.findEntitiesSync('mir', 10).length, 1)
   assert.equal(store.linkSync('Ask Mira.').length, 1)
   assert.equal(store.neighborsSync('mira').length, 1)
-  assert.equal(store.historySync('mira', 'counts').length, 1)
+  const [{ observations }] = store.historySync('mira', 'counts')
+  assert.equal(store.deleteObservationSync(observations[0]).observations, 1)
   store.mergeSync('mira', 'mv')
   assert.deepEqual(store.entitySync('mira').merged, ['mv'])
   store.unmergeSync('mv')
@@ -407,12 +477,13 @@ test('the Sync form of every method does the same', (t) => {
   assert.equal(copy.statsSync().documents, 1)
   copy.closeSync()
   assert.equal(store.deleteSourceSync('a').passages, 1)
+  assert.equal(store.deleteTurnSync('turn:chat#0').turns, 1)
   store.closeSync()
   assert.throws(() => store.statsSync(), { code: 'CLOSED' })
 })
 
 test('every method has both forms', () => {
-  const single = new Set(['constructor'])
+  const single = new Set(['constructor', 'embedPending', 'searchReranked'])
   for (const target of [Store, Store.prototype]) {
     const names = Object.getOwnPropertyNames(target).filter((name) => typeof target[name] === 'function')
     for (const name of names.filter((name) => !name.endsWith('Sync') && !single.has(name))) {

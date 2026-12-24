@@ -16,9 +16,11 @@ from langchain_core.retrievers import BaseRetriever
 from .._native import Store
 from .._types import Query
 from ._hits import metadata
-from ._log import Log
+from ._log import Entry, Log
 
 __all__ = ["MemorydChatMessageHistory", "MemorydRetriever"]
+
+_ROLES = {"human": "user", "ai": "assistant"}
 
 
 class MemorydRetriever(BaseRetriever):
@@ -43,8 +45,8 @@ class MemorydRetriever(BaseRetriever):
 class MemorydChatMessageHistory(BaseChatMessageHistory):
     """The messages of one session, in a store that the caller closes.
 
-    Every message is a document in :attr:`collection`, so a search of the store finds its text. Messages come back as
-    they were, with tool calls and metadata, except for secrets that the redaction of the store has replaced.
+    Every message is a turn of a conversation in :attr:`collection`, so a search of the store finds its text. Messages
+    come back as they were, with tool calls and metadata, except for secrets that the redaction of the store has replaced.
 
     LangChain has deprecated its base class since langchain-core 1.6.4, in favour of the checkpointers of LangGraph.
     """
@@ -57,7 +59,7 @@ class MemorydChatMessageHistory(BaseChatMessageHistory):
     @property
     def collection(self) -> str:
         """The collection of the store that has the messages."""
-        return self._log.collection
+        return self._log.id
 
     @property
     def messages(self) -> list[BaseMessage]:  # type: ignore[override]
@@ -66,7 +68,10 @@ class MemorydChatMessageHistory(BaseChatMessageHistory):
 
     def add_messages(self, messages: Sequence[BaseMessage]) -> None:
         """Adds messages, all or none."""
-        self._log.add((message.text, message_to_dict(message)) for message in messages)
+        self._log.add(
+            Entry(message_to_dict(message), _ROLES.get(message.type, message.type), message.text, message.name)
+            for message in messages
+        )
 
     def clear(self) -> None:
         """Deletes all messages of the session."""

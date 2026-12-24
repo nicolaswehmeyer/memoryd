@@ -1,6 +1,6 @@
 // Only type-checked, never run.
 import { MemorydError, Store } from 'memoryd'
-import type { Document, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Query, SourceInfo } from 'memoryd'
+import type { Document, Embedder, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Query, Reranker, SourceInfo } from 'memoryd'
 
 const options: Options = {
   languages: ['en', 'de'] satisfies Language[],
@@ -11,7 +11,7 @@ const options: Options = {
 
 export async function example(path: string): Promise<Hit[]> {
   await using store = await Store.open(path, options)
-  await store.putDocument({ id: 'a', text: 'x', time: new Date(), meta: { any: ['json'] } })
+  await store.putDocument({ id: 'a', text: 'x', time: new Date(), metadata: { any: ['json'] } })
   await store.putTurns('chat', [{ role: 'user', text: 'x' }])
   const { references } = await store.putTurns({ id: 'chat', title: 'Chat' }, [])
 
@@ -26,7 +26,7 @@ export async function example(path: string): Promise<Hit[]> {
   await store.setPassageSizes({ max: max * 2 })
   for (let page = await store.entities(null, 10); page.length > 0; page = await store.entities(page.at(-1)!.id, 10));
 
-  const query: Query = { text: 'x', mode: 'inject', fusion: { kind: 'rrf', k: 10 }, filter: { kinds: ['turn'] } }
+  const query: Query = { text: 'x', mode: 'inject', fusion: { kind: 'rrf', k: 10 }, filter: { kinds: ['turn'], metadata: { a: 1 } }, budget: null }
   return store.search(query)
 }
 
@@ -48,6 +48,19 @@ export function read(store: Store): SourceInfo | undefined {
     if (error instanceof MemorydError && error.code === 'NOT_FOUND') return undefined
     throw error
   }
+}
+
+const embedder: Embedder = {
+  model: 'letters@1',
+  embedPassages: async (texts) => texts.map((text) => new Float32Array([text.length])),
+  embedQuery: (text) => new Float32Array([text.length]),
+}
+const reranker: Reranker = (query, passages) => passages.map((passage) => passage.length - query.length)
+
+export async function hybrid(store: Store): Promise<Hit[]> {
+  const embedded: number = await store.embedPending(embedder)
+  const vector = await embedder.embedQuery('x')
+  return store.searchReranked({ text: 'x', vector }, reranker, embedded)
 }
 
 export const code: ErrorCode = 'BUSY'
