@@ -417,7 +417,9 @@ fn sweep(text: &mut String, sweep: &Sweep, result: &Settings) {
             .fold(0.0, f64::max),
         series.evidence_terms == result.tuning.evidence_terms && series.min_terms == terms,
     );
-    let what = series.model.map_or("evidence", Model::name);
+    let what = series.model.map_or("evidence".to_owned(), |model| {
+        format!("similarity, {}", model.name())
+    });
     push(
         text,
         format_args!(
@@ -435,12 +437,22 @@ fn sweep(text: &mut String, sweep: &Sweep, result: &Settings) {
             text,
             format_args!(" {0} found | {0} foreign nothing |", corpus.name),
         );
+        if corpus.unanswerable_nothing.is_some() {
+            push(
+                text,
+                format_args!(" {} unanswerable nothing |", corpus.name),
+            );
+        }
     }
+    let columns: usize = corpora
+        .iter()
+        .map(|corpus| 2 + usize::from(corpus.unanswerable_nothing.is_some()))
+        .sum();
     push(
         text,
         format_args!(
-            " balance |\n|---:|{}\n",
-            "---:|".repeat(2 * corpora.len() + 1)
+            " mean found | balance |\n|---:|{}\n",
+            "---:|".repeat(columns + 2)
         ),
     );
     for point in &sweep.points {
@@ -450,8 +462,14 @@ fn sweep(text: &mut String, sweep: &Sweep, result: &Settings) {
                 text,
                 format_args!(" {:.3} | {:.3} |", corpus.found, corpus.foreign_nothing),
             );
+            if let Some(nothing) = corpus.unanswerable_nothing {
+                push(text, format_args!(" {nothing:.3} |"));
+            }
         }
-        push(text, format_args!(" {:.3} |\n", point.balance()));
+        push(
+            text,
+            format_args!(" {:.3} | {:.3} |\n", point.found(), point.balance()),
+        );
     }
 }
 
