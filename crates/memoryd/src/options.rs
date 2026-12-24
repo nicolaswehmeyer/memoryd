@@ -81,7 +81,7 @@ impl Options {
 /// versioning does not cover them. Start from [`Tuning::default`] and assign single fields.
 ///
 /// The defaults were tuned on the development halves of LongMemEval and LoCoMo and on the fixtures of this repository;
-/// `docs/benchmarks.md` has every value that was tried. The weights of titles and headings, `max_matches`,
+/// `docs/benchmarks.md` and `docs/decisions.md` have the values that were tried. The weights of titles and headings, `max_matches`,
 /// `min_collection`, `candidates`, `candidates_per_source` and `graph_edges` were not part of that. Apart from the passage
 /// sizes nothing here is stored in the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -11,7 +11,7 @@
 //!
 //! For a turn of somebody else than the one the question names, x is less by 2. `average` is the mean similarity of the question to everything that was searched. The factors are the means of two
 //! fits, one for each public benchmark, on their development halves. Each fit describes the other benchmark about as well
-//! as its own up to one half. Above that the function promises more than it keeps, hence the limit. `docs/benchmarks.md`
+//! as its own up to one half. Above that the function promises more than it keeps, hence the limit. `docs/decisions.md`
 //! has the numbers.
 
 /// Where the fits stop being true.
