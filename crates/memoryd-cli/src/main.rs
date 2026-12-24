@@ -1,1 +1,110 @@
-fn main() {}
+//! The `memoryd` command: the library on the command line and as an MCP server.
+
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod add;
+mod chat;
+mod entity;
+mod failure;
+mod input;
+mod mcp;
+mod observe;
+mod output;
+mod relation;
+mod render;
+mod search;
+mod store;
+mod transfer;
+
+use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::{Parser, Subcommand};
+
+use failure::Failure;
+use output::Output;
+use store::Location;
+
+/// Long-term memory for AI agents in one SQLite file.
+#[derive(Parser)]
+#[command(name = "memoryd", version, disable_help_subcommand = true)]
+struct Cli {
+    #[command(flatten)]
+    location: Location,
+    #[command(flatten)]
+    output: Output,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Add(add::Add),
+    ImportChat(chat::ImportChat),
+    Search(search::Search),
+    Open(search::Open),
+    Show(search::Show),
+    Observe(observe::Observe),
+    /// Declare and list what relations mean
+    #[command(subcommand)]
+    Relation(relation::Relation),
+    /// Store, read, merge and delete entities
+    #[command(subcommand)]
+    Entity(entity::Entity),
+    Link(search::Link),
+    Export(transfer::Export),
+    Import(transfer::Import),
+    Backup(transfer::Backup),
+    Delete(store::Delete),
+    /// Make sure that text deleted before is in none of the store's files
+    Purge,
+    Sources(store::Sources),
+    /// Show counts and sizes
+    Stats,
+    Mcp(mcp::Mcp),
+}
+
+fn main() -> ExitCode {
+    let result = match Cli::try_parse() {
+        Ok(cli) => run(cli),
+        // Help, asked for or because the command is missing, and the version.
+        Err(error)
+            if !error.use_stderr()
+                || error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand =>
+        {
+            error.exit()
+        }
+        Err(error) => Err(Failure::arguments(&error)),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => failure.report(),
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Failure> {
+    let Cli {
+        location,
+        output,
+        command,
+    } = cli;
+    match command {
+        Command::Add(add) => add.run(&location, output),
+        Command::ImportChat(import) => import.run(&location, output),
+        Command::Search(search) => search.run(&location, output),
+        Command::Open(open) => open.run(&location, output),
+        Command::Show(show) => show.run(&location, output),
+        Command::Observe(observe) => observe.run(&location, output),
+        Command::Relation(relation) => relation.run(&location, output),
+        Command::Entity(entity) => entity.run(&location, output),
+        Command::Link(link) => link.run(&location, output),
+        Command::Export(export) => export.run(&location, output),
+        Command::Import(import) => import.run(&location, output),
+        Command::Backup(backup) => backup.run(&location, output),
+        Command::Delete(delete) => delete.run(&location, output),
+        Command::Purge => store::purge(&location, output),
+        Command::Sources(sources) => sources.run(&location, output),
+        Command::Stats => store::stats(&location, output),
+        Command::Mcp(mcp) => mcp.run(&location),
+    }
+}

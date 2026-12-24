@@ -1,6 +1,6 @@
 [package]
 name = "memoryd-cli"
-description = "Command line tool for memoryd"
+description = "Command line tool and MCP server for memoryd"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,27 @@ name = "memoryd"
 path = "src/main.rs"
 # The library already documents itself under this name.
 doc = false
+
+[dependencies]
+memoryd = { version = "0.1.0", path = "../memoryd" }
+# Arguments, help texts and MEMORYD_STORE.
+clap = { version = "4.6", features = ["derive", "env"] }
+# Removes colours when stdout is not a terminal or NO_COLOR is set. Part of clap's own output.
+anstream = "1.0"
+# The colours. Part of clap's own output.
+anstyle = "1.0"
+# Input lines and tool parameters.
+serde = { version = "1.0", features = ["derive"] }
+# JSON Lines and structured tool results.
+serde_json = "1.0"
+# The official MCP SDK: protocol versions, framing, cancellation, tool schemas. Only the stdio server.
+rmcp = { version = "3.17", default-features = false, features = ["macros", "server", "transport-io"] }
+# The runtime rmcp needs. Started only by `memoryd mcp`.
+tokio = { version = "1.55", features = ["rt"] }
+
+[dev-dependencies]
+# A fresh directory per test.
+tempfile = "3.27"
 
 [lints]
 workspace = true
