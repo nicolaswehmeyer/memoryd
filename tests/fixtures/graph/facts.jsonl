@@ -1,0 +1,17 @@
+{"subject": "person:olin", "relation": "responsible_for", "object": {"value": "disaster recovery drills"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/backup#0"}}
+{"subject": "person:tess", "relation": "fixed", "object": {"value": "duplicate billing"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/incident-july#0"}}
+{"subject": "person:olin", "relation": "on_vacation", "object": {"value": "August"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "turn:work/holiday-cover#0"}}
+{"subject": "person:tess", "relation": "substitutes_for", "object": {"entity": "person:olin"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "turn:work/holiday-cover#1"}}
+{"subject": "person:juno", "relation": "allergic_to", "object": {"value": "nuts"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/offsite#0"}}
+{"subject": "person:ottoline", "relation": "feedback", "object": {"value": "bigger labels and an audible notification"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/ellery-feedback#0"}}
+{"subject": "person:ottoline", "relation": "job_title", "object": {"value": "head of the port"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/ellery-feedback#0"}}
+{"subject": "org:larkwire", "relation": "replaced_by", "object": {"entity": "org:pellet"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/pilot-messages#0"}}
+{"subject": "person:sorrel", "relation": "joins_as", "object": {"value": "interface colleague"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "turn:work/sorrel-decision#3"}}
+{"subject": "cat:biscuit", "relation": "veterinarian", "object": {"value": "Dr. Imre Solberg"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:home/cat#0"}}
+{"subject": "cat:biscuit", "relation": "allergic_to", "object": {"value": "fish"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:home/cat#0"}}
+{"subject": "person:leonie", "relation": "teaches", "object": {"value": "keyboard"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:home/piano#0"}}
+{"subject": "machine:petrel", "relation": "hosts", "object": {"value": "accounting service"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/saltmere-machines#0"}}
+{"subject": "project:heron", "relation": "subscription_fee", "object": {"value": "29 crowns per month"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/pricing#0"}}
+{"subject": "place:ellery", "relation": "cruise", "object": {"value": "birthday outing by steamer"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "turn:home/present-mother#1"}}
+{"subject": "person:olin", "relation": "added", "object": {"value": "expiry monitoring"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "doc:work/incident-march#0"}}
+{"subject": "person:tess", "relation": "evaluated", "object": {"value": "middleware candidates"}, "at": "2026-08-01T00:00:00Z", "source": {"item": "turn:work/queue-choice#2"}}
