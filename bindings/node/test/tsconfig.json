@@ -9,5 +9,5 @@
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true
   },
-  "files": ["types.ts"]
+  "files": ["types.ts", "interfaces.ts"]
 }

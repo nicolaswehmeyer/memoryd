@@ -25,12 +25,23 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
+    "./compat/mem0": {
+      "types": "./compat/mem0.d.ts",
+      "default": "./compat/mem0.js"
+    },
+    "./integrations/memory-tool": {
+      "types": "./integrations/memory-tool.d.ts",
+      "default": "./integrations/memory-tool.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "index.d.ts",
     "binding.js",
+    "compat",
+    "integrations",
+    "lib",
     "LICENSE-APACHE",
     "LICENSE-MIT",
     "THIRD-PARTY-NOTICES"
