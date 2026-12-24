@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<title>memoryd: long-term memory for AI agents in one SQLite file</title>
-<meta name="description" content="Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
+<title>memoryd: long-term memory for AI agents in one local file</title>
+<meta name="description" content="Agent memory in one local file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
 <link rel="canonical" href="https://nicolaswehmeyer.github.io/memoryd/">
 <meta name="theme-color" content="#f9f8f3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#162629" media="(prefers-color-scheme: dark)">
@@ -14,18 +14,18 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="memoryd">
-<meta property="og:title" content="memoryd: long-term memory for AI agents in one SQLite file">
-<meta property="og:description" content="Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
+<meta property="og:title" content="memoryd: long-term memory for AI agents in one local file">
+<meta property="og:description" content="Agent memory in one local file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
 <meta property="og:url" content="https://nicolaswehmeyer.github.io/memoryd/">
 <meta property="og:image" content="https://nicolaswehmeyer.github.io/memoryd/social.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="The memoryd logo. Long-term memory for AI agents in one SQLite file.">
+<meta property="og:image:alt" content="The memoryd logo. Long-term memory for AI agents in one local file.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="memoryd: long-term memory for AI agents in one SQLite file">
-<meta name="twitter:description" content="Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
+<meta name="twitter:title" content="memoryd: long-term memory for AI agents in one local file">
+<meta name="twitter:description" content="Agent memory in one local file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
 <meta name="twitter:image" content="https://nicolaswehmeyer.github.io/memoryd/social.png">
-<meta name="twitter:image:alt" content="The memoryd logo. Long-term memory for AI agents in one SQLite file.">
+<meta name="twitter:image:alt" content="The memoryd logo. Long-term memory for AI agents in one local file.">
 <script src="script.js"></script>
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
@@ -33,7 +33,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareSourceCode",
   "name": "memoryd",
-  "description": "Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.",
+  "description": "Agent memory in one local file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.",
   "url": "https://nicolaswehmeyer.github.io/memoryd/",
   "image": "https://nicolaswehmeyer.github.io/memoryd/social.png",
   "codeRepository": "https://github.com/nicolaswehmeyer/memoryd",
@@ -91,11 +91,11 @@
 
 <main id="main" class="wrap" tabindex="-1">
 <div class="intro">
-  <h1>Long-term memory for AI&nbsp;agents in one SQLite file</h1>
+  <h1>Long-term memory for AI&nbsp;agents in one local file</h1>
   <p class="lead">memoryd stores documents, conversations and a temporal knowledge graph, and searches them together. Text is stored word for word, and every fact has a time and can name its source.</p>
   <p>A search returns no more characters than its budget, and nothing when no item contains enough of the query’s words. Deleting a source also deletes its index entries, its vectors and the facts found in it.</p>
   <p>It is a Rust library, a command line tool with an MCP server, and bindings for Node.js and Python.</p>
-  <h2>Measured against plain FTS5</h2>
+  <h2>Measured against plain full-text search (SQLite FTS5)</h2>
   <ul>
     <li>LoCoMo: the first ten turns hold 0.606 of the evidence against 0.486, a difference of +0.120 (95% interval 0.094 to 0.145).</li>
     <li>LongMemEval: all sessions with evidence are among the first five for 0.876 of the questions against 0.828, +0.047 (0.013 to 0.082). In the first ten turns there is no measurable difference: 0.775 against 0.770 (−0.024 to 0.036).</li>

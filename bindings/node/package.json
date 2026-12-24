@@ -1,7 +1,7 @@
 {
   "name": "memoryd",
   "version": "0.1.0",
-  "description": "Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph",
+  "description": "Long-term memory for AI agents in one local file: documents, conversations and a temporal knowledge graph",
   "keywords": [
     "memory",
     "agents",

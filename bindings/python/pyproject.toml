@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "memoryd"
-description = "Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph"
+description = "Long-term memory for AI agents in one local file: documents, conversations and a temporal knowledge graph"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"

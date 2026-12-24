@@ -1,4 +1,4 @@
-"""Long-term memory for AI agents in one SQLite file."""
+"""Long-term memory for AI agents in one local file."""
 
 from ._errors import (
     BusyError,

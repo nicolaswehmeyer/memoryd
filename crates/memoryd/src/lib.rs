@@ -1,4 +1,4 @@
-//! Long-term memory for AI agents in one SQLite file.
+//! Long-term memory for AI agents in one local file.
 //!
 //! A [`Store`] keeps documents, conversations and a temporal knowledge graph and searches them together. Text is stored
 //! verbatim and nothing calls a model. A search returns at most as much text as asked for, and nothing at all when no item

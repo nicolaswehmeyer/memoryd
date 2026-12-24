@@ -1,6 +1,6 @@
 [package]
 name = "memoryd"
-description = "Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph"
+description = "Long-term memory for AI agents in one local file: documents, conversations and a temporal knowledge graph"
 keywords = ["memory", "agents", "sqlite", "search", "knowledge-graph"]
 categories = ["database", "text-processing"]
 version.workspace = true

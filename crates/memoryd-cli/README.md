@@ -1,6 +1,6 @@
 # memoryd-cli
 
-The command `memoryd`: long-term memory for AI agents in one SQLite file, on the command line and as an MCP server. It
+The command `memoryd`: long-term memory for AI agents in one local file, on the command line and as an MCP server. It
 is a front end of the library [memoryd](https://github.com/nicolaswehmeyer/memoryd).
 
 ```sh

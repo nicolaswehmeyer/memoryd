@@ -1,6 +1,6 @@
 [package]
 name = "memoryd-cli"
-description = "Command line tool and MCP server for memoryd, long-term memory for AI agents in one SQLite file"
+description = "Command line tool and MCP server for memoryd, long-term memory for AI agents in one local file"
 keywords = ["memory", "agents", "sqlite", "mcp", "cli"]
 categories = ["command-line-utilities", "database"]
 version.workspace = true

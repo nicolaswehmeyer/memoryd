@@ -6,16 +6,16 @@
 [![CI](https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml)
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-08665B)](#licence)
 
-memoryd is long-term memory for AI agents: one SQLite file that holds documents, conversations and a temporal knowledge
-graph, and searches them together. It is a Rust library, a command line tool with an MCP server, and bindings for
-Node.js and Python.
+memoryd is long-term memory for AI agents: one file that holds documents, conversations and a temporal knowledge graph,
+and searches them together. It is a Rust library, a command line tool with an MCP server, and bindings for Node.js and
+Python.
 
 Text is stored word for word, and every fact has a time and can name its source. A search returns no more characters
 than its budget, and nothing when no item contains enough of the query's words. Deleting a source also deletes its index
 entries, its vectors and the facts found in it.
 
-Measured against plain SQLite FTS5, on the test halves of two public benchmarks (with 95% intervals) and on generated
-text:
+Measured against plain full-text search (SQLite FTS5), on the test halves of two public benchmarks (with 95% intervals)
+and on generated text:
 
 - **LoCoMo:** the first ten turns hold 0.606 of the evidence against 0.486, a difference of +0.120 (0.094 to 0.145).
 - **LongMemEval:** all sessions with evidence are among the first five for 0.876 of the questions against 0.828, +0.047

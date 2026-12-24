@@ -25,7 +25,7 @@ use failure::Failure;
 use output::Output;
 use store::Location;
 
-/// Long-term memory for AI agents in one SQLite file.
+/// Long-term memory for AI agents in one local file.
 #[derive(Parser)]
 #[command(name = "memoryd", version, disable_help_subcommand = true)]
 struct Cli {

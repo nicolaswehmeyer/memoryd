@@ -5,7 +5,7 @@ supports a decision, it says so. `decisions.md` has the alternatives and the det
 
 ## What it is
 
-memoryd is long-term memory for AI agents in one SQLite file. It stores three kinds of things and searches them
+memoryd is long-term memory for AI agents in one local file. It stores three kinds of things and searches them
 together:
 
 - **Documents**: notes, wiki pages, any Markdown or plain text, split into passages.

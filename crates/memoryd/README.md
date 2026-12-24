@@ -1,6 +1,6 @@
 # memoryd
 
-Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph, searched
+Long-term memory for AI agents in one local file: documents, conversations and a temporal knowledge graph, searched
 together with FTS5 full-text search. Text is stored verbatim, nothing calls a model, and the crate has no network code.
 A search returns nothing when no item contains enough of the query's words. The default threshold is lenient: one
 matching word can be enough, see the [weak spots](https://github.com/nicolaswehmeyer/memoryd#where-it-is-weak).

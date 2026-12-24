@@ -9,7 +9,7 @@ The first version.
 
 ### Added
 
-- The library `memoryd`: a store in one SQLite file with documents, conversations and a temporal knowledge graph.
+- The library `memoryd`: a store in one local file with documents, conversations and a temporal knowledge graph.
   - Documents are split into passages at headings and blocks, and an edit keeps the references of unchanged passages.
   - Facts have a time, a weight and optionally a source. Relations are states, where a newer fact ends the older one, or
     events that fade with a half-life. Entities can be merged, and the merge taken back.

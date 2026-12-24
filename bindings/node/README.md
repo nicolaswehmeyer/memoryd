@@ -1,6 +1,6 @@
 # memoryd for Node.js
 
-Long-term memory for AI agents in one SQLite file. A store keeps documents, conversations and a temporal knowledge graph
+Long-term memory for AI agents in one local file. A store keeps documents, conversations and a temporal knowledge graph
 and searches them together. Text is stored verbatim, and nothing calls a model. A search returns nothing when no item
 contains enough of the query's words. The default threshold is lenient: one matching word can be enough, see the
 [weak spots](https://github.com/nicolaswehmeyer/memoryd#where-it-is-weak).
