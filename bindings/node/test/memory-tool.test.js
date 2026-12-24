@@ -216,7 +216,7 @@ test('it answers like the file system tool of the Anthropic SDK', async (t) => {
     sdk = { ...require('@anthropic-ai/sdk/helpers/beta/memory'), ...require('@anthropic-ai/sdk/tools/memory/node') }
   } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error
-    return t.skip('@anthropic-ai/sdk is not installed: npm install --no-save @anthropic-ai/sdk@1.25.0')
+    return t.skip('@anthropic-ai/sdk is not installed')
   }
   const { store, directory } = await open(t)
   const ours = sdk.betaMemoryTool(new MemoryFiles(store))

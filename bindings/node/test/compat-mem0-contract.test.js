@@ -1,7 +1,7 @@
 'use strict'
 
 // Runs the same calls against mem0 itself, with a stubbed model, and compares the shapes of what comes back. It is
-// skipped unless mem0ai is installed: npm install --no-save mem0ai@3.3.1
+// skipped unless mem0ai is installed, see the README.
 
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')

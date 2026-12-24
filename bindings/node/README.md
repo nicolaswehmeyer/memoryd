@@ -92,8 +92,7 @@ commands of Anthropic's memory tool: [docs/migrating.md](https://github.com/nico
 Two tests compare them with the originals and are skipped without these packages:
 
 ```sh
-npm install --no-save mem0ai@3.3.1
-npm install --no-save --legacy-peer-deps mem0ai@3.3.1 @anthropic-ai/sdk@1.25.0
+npm install --no-save --legacy-peer-deps mem0ai@3.3.1 better-sqlite3@12 @anthropic-ai/sdk@1.25.0
 ```
 
 The complete reference is in [docs/node.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/node.md).
