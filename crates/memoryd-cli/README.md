@@ -1,7 +1,7 @@
 # memoryd-cli
 
-The command `memoryd`: long-term memory for AI agents in one SQLite file, on the command line and as an MCP server. It is
-a front end of the library [memoryd](https://github.com/nicolaswehmeyer/memoryd).
+The command `memoryd`: long-term memory for AI agents in one SQLite file, on the command line and as an MCP server. It
+is a front end of the library [memoryd](https://github.com/nicolaswehmeyer/memoryd).
 
 ```sh
 cargo install --locked --git https://github.com/nicolaswehmeyer/memoryd memoryd-cli
@@ -18,8 +18,9 @@ turn:standup-12#0  user  2026-03-02 09:00
   Mira lives in Quillhaven now.
 ```
 
-`memoryd add <paths>` stores Markdown and text files, `memoryd observe` states facts, and `memoryd delete <source>` deletes a
-source with the facts found in it. The store is `./memory.db` unless `--store` or `MEMORYD_STORE` names another file.
+`memoryd add <paths>` stores Markdown and text files, `memoryd observe` states facts, and `memoryd delete <source>`
+deletes a source with the facts found in it. The store is `./memory.db` unless `--store` or `MEMORYD_STORE` names
+another file.
 
 As an MCP server for Claude Code:
 
