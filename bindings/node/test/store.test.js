@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { test } = require('node:test')
 
-const { Store } = require('..')
+const { Store, forContext } = require('..')
 const { closing, folder, open } = require('./helpers')
 
 const DAY = 24 * 60 * 60 * 1000
@@ -89,6 +89,45 @@ test('sources are filtered by collection prefix and by metadata', async (t) => {
     { name: 'mira', sources: 2 },
     { name: 'mira/planner', sources: 1 },
   ])
+})
+
+test('hits become text for a prompt', async (t) => {
+  const { store } = await open(t)
+  await store.putTurns({ id: 'c-7', title: 'Coffee' }, [
+    { role: 'user', author: 'Olin', text: 'Is that a new boat?', time: new Date('2026-05-20T10:00:00Z') },
+    { role: 'user', author: 'Mira', text: 'Repainted the hull last week.', time: new Date('2026-05-20T10:01:00Z') },
+  ])
+  const question = 'What did Mira do to the hull?'
+  const text = [
+    '## Coffee, Wednesday, 2026-05-20',
+    'Olin: Is that a new boat?',
+    'Mira: Repainted the hull last week [2026-05-11 to 2026-05-19].',
+  ].join('\n')
+  const context = await store.context(question)
+  assert.equal(context.text, text)
+  assert.deepEqual(store.contextSync({ text: question }), context)
+
+  const hits = await store.search(forContext(question))
+  assert.deepEqual(await store.render(hits), context)
+  assert.match(store.renderSync(hits, { references: true }).text, /^Mira \(turn:c-7#1\): /m)
+  const [beside] = hits.filter((hit) => hit.author === 'Olin')
+  assert.deepEqual(beside.channels, ['neighbours'])
+  assert.ok(!('evidence' in beside.scores))
+  assert.equal((await store.search({ text: question, channels: { neighbours: false } })).length, 1)
+
+  const short = await store.render(hits, { budget: 100 })
+  assert.ok(short.text.length <= 100 && short.hits.length === 1)
+  assert.equal((await store.render(hits, { budget: null })).text, text)
+  assert.deepEqual(await store.render([]), { text: '', hits: [] })
+  await assert.rejects(store.render([{ text: 'x' }]), { code: 'INVALID_INPUT', message: /^invalid hits: / })
+})
+
+test('a query for a context has no budget and a limit that fills it', () => {
+  const { limit, ...query } = forContext({ text: 'heron', budget: 2000, mode: 'inject' })
+  assert.deepEqual(query, { text: 'heron', budget: null, mode: 'inject' })
+  assert.ok(limit > forContext({ text: 'heron', budget: 1000 }).limit)
+  assert.equal(forContext({ text: 'heron', limit: 3 }).limit, 3)
+  assert.throws(() => forContext({ text: 'heron', limit: -1 }), { code: 'INVALID_INPUT' })
 })
 
 test('a single turn is deleted and its number is not given again', async (t) => {
@@ -224,7 +263,7 @@ test('vectors are stored, searched and cleared', async (t) => {
     title: 'Birds',
     heading: 'Nests',
     text: pending[0].text,
-    textToEmbed: `Birds\nNests\n${pending[0].text}`,
+    textToEmbed: `Birds\n${pending[0].text}`,
   })
   assert.equal((await store.pendingVectors(1)).length, 1)
 

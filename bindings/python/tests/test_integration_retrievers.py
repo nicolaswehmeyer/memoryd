@@ -75,3 +75,14 @@ def test_llama_index(store: Store) -> None:
 
     limited = MemorydRetriever(store, to_query=lambda text: Query(text, limit=1, filter=Filter(kinds=["turn"])))
     assert [node.node_id for node in limited.retrieve("retry payments")] == ["turn:standup#0"]
+
+
+def test_a_turn_that_was_found_beside_another_has_no_score(store: Store) -> None:
+    pytest.importorskip("llama_index.core")
+    from memoryd.integrations.llama_index import MemorydRetriever
+
+    turns = [Turn("user", "What about the weather in Quillhaven?"), Turn("assistant", "Sunny.")]
+    store.put_turns("chat", turns)
+    nodes = {node.text: node for node in MemorydRetriever(store).retrieve("weather in Quillhaven")}
+    assert nodes[turns[0].text].score and nodes["Sunny."].score is None
+    assert "evidence" not in nodes["Sunny."].metadata

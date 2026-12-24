@@ -17,6 +17,7 @@ from memoryd import (
     Channels,
     ChannelWeights,
     CollectionInfo,
+    Context,
     Conversation,
     Deleted,
     Document,
@@ -37,6 +38,7 @@ from memoryd import (
     PendingVector,
     Query,
     RelationSpec,
+    Rendering,
     RrfFusion,
     SourceInfo,
     SourceOrigin,
@@ -137,7 +139,7 @@ def test_turns_are_added_once(store: Store) -> None:
     assert item.after is not None and item.after.text == "Done."
     assert (item.source.kind, item.source.title, item.source.metadata) == ("conversation", "Planning", [1])
     assert store.turns("standup") == [item.turn, item.after]
-    [hit] = store.search(Query("release Thursday"))
+    [hit, *_] = store.search(Query("release Thursday"))
     assert (hit.kind, hit.role, hit.author) == ("turn", "user", "mira")
 
 
@@ -203,6 +205,40 @@ def test_sources_are_filtered_by_collection_prefix_and_by_metadata(store: Store)
     ]
 
 
+def test_hits_become_text_for_a_prompt(store: Store) -> None:
+    turns = [
+        Turn("user", "Is that a new boat?", author="Olin", time=datetime(2026, 5, 20, 10, 0, tzinfo=timezone.utc)),
+        Turn("user", "Repainted the hull last week.", author="Mira", time=datetime(2026, 5, 20, 10, 1, tzinfo=timezone.utc)),
+    ]
+    store.put_turns(Conversation("c-7", title="Coffee"), turns)
+    question = "What did Mira do to the hull?"
+    context = store.context(question)
+    assert context.text == (
+        "## Coffee, Wednesday, 2026-05-20\n"
+        "Olin: Is that a new boat?\n"
+        "Mira: Repainted the hull last week [2026-05-11 to 2026-05-19]."
+    )
+
+    hits = store.search(Query(question).for_context())
+    assert store.render(hits) == context
+    assert "\nNate (turn:c-7#1): " in store.render(iter(hits), Rendering(references=True)).text
+    [beside] = [hit for hit in hits if hit.author == "Olin"]
+    assert beside.channels == ["neighbours"] and beside.scores.evidence is None
+    assert len(store.search(Query(question, channels=Channels(neighbours=False)))) == 1
+
+    short = store.render(hits, Rendering(budget=100))
+    assert len(short.text) <= 100 and len(short.hits) == 1
+    assert store.render(hits, Rendering(budget=None)).text == context.text
+    assert store.render([]) == Context(text="", hits=[])
+
+
+def test_a_query_for_a_context_has_no_budget_and_a_limit_that_fills_it() -> None:
+    query = Query("heron", budget=2000, mode="inject").for_context()
+    assert query.limit and query == Query("heron", budget=None, mode="inject", limit=query.limit)
+    assert query.limit > (Query("heron", budget=1000).for_context().limit or 0)
+    assert Query("heron", limit=3).for_context().limit == 3
+
+
 def test_a_single_turn_is_deleted_and_its_number_is_not_given_again(store: Store) -> None:
     metadata = {"call": {"id": "c1"}}
     store.put_turns("chat", [Turn("user", "One"), Turn("tool", "Two", metadata=metadata)])
@@ -261,7 +297,7 @@ def test_vectors_are_stored_searched_and_cleared(store: Store) -> None:
         role=None,
         author=None,
         text=pending[0].text,
-        text_to_embed=f"Birds\nNests\n{pending[0].text}",
+        text_to_embed=f"Birds\n{pending[0].text}",
     )
 
     # Every second number of a larger array, and the standard library's array.

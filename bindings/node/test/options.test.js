@@ -85,7 +85,6 @@ test('the tuning reaches the library', async (t) => {
     saturation: 1,
     lengthPenalty: 0.5,
     lengthPrior: 10,
-    neighbourWeight: 0,
     commonTermShare: 0.5,
     commonMatches: 10,
     maxQueryTerms: 5,

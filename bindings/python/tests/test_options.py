@@ -99,7 +99,6 @@ def test_every_option_is_accepted(path: Path) -> None:
         saturation=1,
         length_penalty=0.5,
         length_prior=10,
-        neighbour_weight=0,
         common_term_share=0.5,
         common_matches=10,
         max_query_terms=5,

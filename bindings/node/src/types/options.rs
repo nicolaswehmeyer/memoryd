@@ -91,8 +91,6 @@ pub struct Tuning {
     /// Words that are added to the length of every passage before lengths are compared, so that the length matters less
     /// in a store of short messages.
     pub length_prior: Option<f64>,
-    /// How much of the score by words of the turn before or after it a turn gets, whichever is better.
-    pub neighbour_weight: Option<f64>,
     /// A query term that occurs in more than this share of all passages is common: while a rarer one remains it is no
     /// evidence.
     pub common_term_share: Option<f64>,
@@ -148,7 +146,6 @@ impl TryFrom<Tuning> for memoryd::Tuning {
         set(&mut t.saturation, tuning.saturation);
         set(&mut t.length_penalty, tuning.length_penalty);
         set(&mut t.length_prior, tuning.length_prior);
-        set(&mut t.neighbour_weight, tuning.neighbour_weight);
         set(&mut t.common_term_share, tuning.common_term_share);
         set_whole(
             &mut t.common_matches,

@@ -1,6 +1,6 @@
 // Only type-checked, never run.
-import { MemorydError, Store } from 'memoryd'
-import type { Document, Embedder, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Query, Reranker, SourceInfo } from 'memoryd'
+import { MemorydError, Store, forContext } from 'memoryd'
+import type { Context, Document, Embedder, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Query, Reranker, SourceInfo } from 'memoryd'
 
 const options: Options = {
   languages: ['en', 'de'] satisfies Language[],
@@ -61,6 +61,11 @@ export async function hybrid(store: Store): Promise<Hit[]> {
   const embedded: number = await store.embedPending(embedder)
   const vector = await embedder.embedQuery('x')
   return store.searchReranked({ text: 'x', vector }, reranker, embedded)
+}
+
+export async function prompt(store: Store): Promise<string> {
+  const context: Context = await store.render(await store.search(forContext('x')), { references: true, budget: null })
+  return context.text + store.contextSync('x').text
 }
 
 export const code: ErrorCode = 'BUSY'

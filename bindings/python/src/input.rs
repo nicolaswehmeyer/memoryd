@@ -4,16 +4,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use memoryd::{
-    ChannelWeights, Channels, ColumnWeights, Conversation, Document, Entity, Error, Filter, Fusion,
-    ItemKind, Language, Mode, NeighborQuery, Object, Observation, Options, Origin, PassageSizes,
-    PassageVector, Query, Redaction, Reference, RelationKind, RelationSpec, Timestamp, Tuning,
-    Turn,
+    Channel, ChannelWeights, Channels, ColumnWeights, Conversation, Document, Entity, Error,
+    Filter, Fusion, Hit, ItemKind, Language, Mode, NeighborQuery, Object, Observation, Options,
+    Origin, PassageSizes, PassageVector, Query, Redaction, Reference, RelationKind, RelationSpec,
+    Rendering, Timestamp, Tuning, Turn,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyMapping, PyString};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::error::{exception, invalid};
 use crate::redactor::PyRedactor;
@@ -97,7 +97,7 @@ macro_rules! named {
         }
     )*};
 }
-named!(ItemKind, Language, Mode, RelationKind);
+named!(Channel, ItemKind, Language, Mode, RelationKind);
 
 impl<T: FromPython> FromPython for Option<T> {
     fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
@@ -222,7 +222,6 @@ impl FromPython for Tuning {
         tuning.saturation = get(value, "tuning.saturation")?;
         tuning.length_penalty = get(value, "tuning.length_penalty")?;
         tuning.length_prior = get(value, "tuning.length_prior")?;
-        tuning.neighbour_weight = get(value, "tuning.neighbour_weight")?;
         tuning.common_matches = get(value, "tuning.common_matches")?;
         tuning.common_term_share = get(value, "tuning.common_term_share")?;
         tuning.max_query_terms = get(value, "tuning.max_query_terms")?;
@@ -336,6 +335,7 @@ impl FromPython for Channels {
             graph: get(value, "query.channels.graph")?,
             recency: get(value, "query.channels.recency")?,
             dates: get(value, "query.channels.dates")?,
+            neighbours: get(value, "query.channels.neighbours")?,
         })
     }
 }
@@ -349,6 +349,7 @@ impl FromPython for ChannelWeights {
             graph: get(value, "query.fusion.weights.graph")?,
             recency: get(value, "query.fusion.weights.recency")?,
             dates: get(value, "query.fusion.weights.dates")?,
+            neighbours: get(value, "query.fusion.weights.neighbours")?,
         })
     }
 }
@@ -469,5 +470,47 @@ impl FromPython for NeighborQuery {
             at: get(value, "query.at")?,
             limit: get(value, "query.limit")?,
         })
+    }
+}
+
+impl FromPython for Rendering {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Rendering")?;
+        Ok(Self {
+            budget: get(value, "rendering.budget")?,
+            references: get(value, "rendering.references")?,
+        })
+    }
+}
+
+/// Only the library can make a hit, so it is read from its JSON.
+impl FromPython for Hit {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        expect(value, "Hit")?;
+        let scores = value.getattr("scores")?;
+        expect(&scores, "Scores")?;
+        let hit = json!({
+            "reference": get::<Reference>(value, "hits.reference")?,
+            "merged": get::<Vec<Reference>>(value, "hits.merged")?,
+            "kind": get::<ItemKind>(value, "hits.kind")?,
+            "source": get::<Option<String>>(value, "hits.source")?,
+            "title": get::<Option<String>>(value, "hits.title")?,
+            "heading": get::<Option<String>>(value, "hits.heading")?,
+            "collection": get::<Option<String>>(value, "hits.collection")?,
+            "time": get::<Option<Timestamp>>(value, "hits.time")?,
+            "role": get::<Option<String>>(value, "hits.role")?,
+            "author": get::<Option<String>>(value, "hits.author")?,
+            "text": get::<String>(value, "hits.text")?,
+            "truncated": get::<bool>(value, "hits.truncated")?,
+            "channels": get::<Vec<Channel>>(value, "hits.channels")?,
+            "scores": {
+                "fused": get::<f64>(&scores, "hits.scores.fused")?,
+                "evidence": get::<Option<f64>>(&scores, "hits.scores.evidence")?,
+                "similarity": get::<Option<f64>>(&scores, "hits.scores.similarity")?,
+                "confidence": get::<Option<f64>>(&scores, "hits.scores.confidence")?,
+                "reranked": get::<Option<f64>>(&scores, "hits.scores.reranked")?,
+            },
+        });
+        serde_json::from_value(hit).map_err(|error| invalid(value.py(), name, error.to_string()))
     }
 }

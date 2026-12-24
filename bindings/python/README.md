@@ -75,8 +75,10 @@ Deleted(passages=1, turns=1, vectors=0, observations=1, entities=1, purged=True)
 []
 ```
 
-A search matches words. It also finds what means the same when you bring an embedding model: `store.embed_pending` gives everything a
-vector, and a query takes one as `Query.vector`. The package has no model and calls none on its own.
+`store.context(question)` returns the hits as one text for a prompt, with speakers and dates, within a budget.
+
+A search matches words. It also finds what means the same when you bring an embedding model: `store.embed_pending` gives
+everything a vector, and a query takes one as `Query.vector`. The package has no model and calls none on its own.
 
 Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label it
 as such.

@@ -344,6 +344,7 @@ episodes, and Letta is a runtime in which agents edit their memory. The calls ha
 | `add_episode(name, episode_body, ...)` | `put_document`, `put_turns` | The same. |
 | `add_triplet(...)` | `observe([Observation(...)])` | You state the relation as a name. |
 | `search(query, group_ids=...)`, `graph.search_edges(...)` | `search(Query(...))`, `neighbors(entity)` | Hits are text and entities, not edges with a generated sentence. |
+| `thread.get_context(thread_uuid)` | `context(query)` | Text for a prompt from the hits of a query, in the original words. |
 | `valid_at`, `invalid_at` of an edge | `valid_from`, `valid_to` of an `Edge` | A newer fact ends an older one for relations declared as a state, by rule and not by a model. |
 | `group_id`, a graph for each user | a collection, or a store for each user | |
 | `remove_episode(episode_uuid, group_id)`, `thread.delete(thread_uuid)` | `delete_source(id)` | Also deletes the facts found in it. |

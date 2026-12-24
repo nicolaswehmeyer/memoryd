@@ -14,7 +14,7 @@ use napi::bindgen_prelude::{
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsValue, Status};
 
-use crate::error::Failure;
+use crate::error::thrown;
 use crate::value::{Attempt, Vector};
 
 /// Called from another thread than that of the event loop.
@@ -137,12 +137,12 @@ fn settle<R: FromNapiValue + 'static>(
 /// Runs work on a thread of its own and returns a promise of the result.
 pub fn promise_from_thread<'env, T: Send + ToNapiValue + 'static>(
     env: &'env Env,
-    work: impl FnOnce() -> Result<T, Failure> + Send + 'static,
+    work: impl FnOnce() -> memoryd::Result<T> + Send + 'static,
 ) -> napi::Result<Object<'env>> {
     let (deferred, promise) = env.create_deferred()?;
     thread::Builder::new().spawn(move || {
         let outcome = work();
-        deferred.resolve(move |env: Env| outcome.map_err(|failure| failure.into_thrown(&env)));
+        deferred.resolve(move |env: Env| outcome.map_err(|error| thrown(error, &env)));
     })?;
     Ok(promise)
 }

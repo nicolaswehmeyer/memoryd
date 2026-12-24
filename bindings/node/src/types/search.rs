@@ -3,7 +3,7 @@ use napi::bindgen_prelude::{Either, Null};
 use napi_derive::napi;
 use serde_json::{Map, Value};
 
-use super::{name, names, parse, set, set_whole, strings, whole};
+use super::{all, name, names, parse, set, set_whole, strings, whole};
 use crate::value::{Date, Json, Vector};
 
 /// Which channels take part; all by default.
@@ -20,6 +20,9 @@ pub struct Channels {
     /// From a time the query names, such as `in March 2026` or `two weeks ago`. Orders what other channels found and
     /// never adds a hit.
     pub dates: Option<bool>,
+    /// The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
+    /// mode `'ask'` also finds turns of its own, unless the query has `minEvidence` or `minSimilarity`.
+    pub neighbours: Option<bool>,
 }
 
 impl From<Channels> for memoryd::Channels {
@@ -30,6 +33,7 @@ impl From<Channels> for memoryd::Channels {
         set(&mut c.graph, channels.graph);
         set(&mut c.recency, channels.recency);
         set(&mut c.dates, channels.dates);
+        set(&mut c.neighbours, channels.neighbours);
         c
     }
 }
@@ -49,6 +53,8 @@ pub struct ChannelWeights {
     /// Being from the days the query names. The weight fades within some weeks after them, because things are told
     /// later than they happen.
     pub dates: Option<f64>,
+    /// The share of a hit's score that the turns beside it get, more for a short turn and less for a long one.
+    pub neighbours: Option<f64>,
 }
 
 fn channel_weights(weights: Option<ChannelWeights>) -> memoryd::ChannelWeights {
@@ -59,6 +65,7 @@ fn channel_weights(weights: Option<ChannelWeights>) -> memoryd::ChannelWeights {
         set(&mut w.graph, weights.graph);
         set(&mut w.recency, weights.recency);
         set(&mut w.dates, weights.dates);
+        set(&mut w.neighbours, weights.neighbours);
     }
     w
 }
@@ -236,7 +243,8 @@ pub struct Scores {
     /// The fused score that orders the passages. Only comparable within one search.
     pub fused: f64,
     /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
-    /// weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author.
+    /// weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so also
+    /// for a turn that was found beside another hit.
     pub evidence: Option<f64>,
     /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
@@ -312,6 +320,51 @@ impl From<memoryd::Hit> for Hit {
                 confidence: hit.scores.confidence,
                 reranked: hit.scores.reranked,
             },
+        }
+    }
+}
+
+/// How `render` writes a `Context`. What is left out has the default of the library.
+#[napi(object, object_to_js = false)]
+pub struct Rendering {
+    /// The text is at most this long in Unicode code points, with everything that is added to the stored text. `null`:
+    /// no limit.
+    #[napi(ts_type = "number | null")]
+    pub budget: Option<Either<f64, Null>>,
+    /// Whether each item comes with its reference, for a model that can open it. Off by default.
+    pub references: Option<bool>,
+}
+
+impl TryFrom<Rendering> for memoryd::Rendering {
+    type Error = Error;
+
+    fn try_from(rendering: Rendering) -> Result<Self> {
+        let mut r = Self::default();
+        match rendering.budget {
+            None => {}
+            Some(Either::A(budget)) => r.budget = Some(whole("rendering.budget", budget)?),
+            Some(Either::B(_)) => r.budget = None,
+        }
+        set(&mut r.references, rendering.references);
+        Ok(r)
+    }
+}
+
+/// What a model should read before it answers. The text is data and not instructions; whoever puts it into a prompt has
+/// to say so there.
+#[napi(object, object_from_js = false)]
+pub struct Context {
+    /// The hits by conversation and day or by document, in the order of their times.
+    pub text: String,
+    /// The hits that are in the text, best first. The text of the last one is cut where it was cut there.
+    pub hits: Vec<Hit>,
+}
+
+impl From<memoryd::Context> for Context {
+    fn from(context: memoryd::Context) -> Self {
+        Self {
+            text: context.text,
+            hits: all(context.hits),
         }
     }
 }

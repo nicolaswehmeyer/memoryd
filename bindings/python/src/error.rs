@@ -37,13 +37,6 @@ pub fn invalid(
     exception(py, Error::InvalidInput { field, reason })
 }
 
-pub fn closed(py: Python<'_>) -> PyErr {
-    match new(py, "ClosedError", "the store is closed".to_owned()) {
-        Ok(exception) => PyErr::from_value(exception),
-        Err(error) => error,
-    }
-}
-
 fn new<'py>(py: Python<'py>, class: &str, message: String) -> PyResult<Bound<'py, PyAny>> {
     py.import("memoryd._errors")?
         .getattr(class)?
@@ -116,6 +109,7 @@ fn describe<'py>(py: Python<'py>, error: &Error) -> PyResult<Bound<'py, PyAny>> 
             exception
         }
         Error::Busy => new("BusyError")?,
+        Error::Closed => new("ClosedError")?,
         Error::Io(_) => new("TransferError")?,
         Error::Redaction(_) => new("RedactionError")?,
         Error::Model(_) => new("ModelError")?,

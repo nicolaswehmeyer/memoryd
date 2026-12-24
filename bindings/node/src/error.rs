@@ -18,34 +18,21 @@ pub fn register_error_class(
     env.set_instance_data::<ErrorClass, (), _>(class.create_ref()?, (), |_| ())
 }
 
-pub enum Failure {
-    Library(Error),
-    Closed,
-}
-
-impl From<Error> for Failure {
-    fn from(error: Error) -> Self {
-        Self::Library(error)
-    }
-}
-
-impl Failure {
-    /// Only on the JavaScript thread.
-    pub fn into_thrown(self, env: &Env) -> napi::Error {
-        let (code, message, details) = match self {
-            Self::Library(Error::Redaction(error)) => match error.downcast::<napi::Error>() {
-                Ok(thrown) => return *thrown,
-                Err(error) => describe(&Error::Redaction(error)),
-            },
-            Self::Library(Error::Model(error)) => match error.downcast::<napi::Error>() {
-                Ok(thrown) => return *thrown,
-                Err(error) => describe(&Error::Model(error)),
-            },
-            Self::Library(error) => describe(&error),
-            Self::Closed => ("CLOSED", "the store is closed".to_owned(), json!({})),
-        };
-        instance(env, code, message, details).unwrap_or_else(|error| error)
-    }
+/// What a failed call throws. Only on the JavaScript thread.
+pub fn thrown(error: Error, env: &Env) -> napi::Error {
+    let error = match error {
+        Error::Redaction(cause) => match cause.downcast::<napi::Error>() {
+            Ok(thrown) => return *thrown,
+            Err(cause) => Error::Redaction(cause),
+        },
+        Error::Model(cause) => match cause.downcast::<napi::Error>() {
+            Ok(thrown) => return *thrown,
+            Err(cause) => Error::Model(cause),
+        },
+        error => error,
+    };
+    let (code, message, details) = describe(&error);
+    instance(env, code, message, details).unwrap_or_else(|error| error)
 }
 
 fn instance(
@@ -101,6 +88,7 @@ fn describe(error: &Error) -> (&'static str, String, Value) {
         Error::NotEmpty(path) => ("NOT_EMPTY", json!({ "path": path.to_string_lossy() })),
         Error::Import { line, reason } => ("IMPORT", json!({ "line": line, "reason": reason })),
         Error::Busy => ("BUSY", json!({})),
+        Error::Closed => ("CLOSED", json!({})),
         Error::Io(_) => ("IO", json!({})),
         Error::Storage(error) => ("STORAGE", describe_storage(error)),
         _ => ("UNKNOWN", json!({})),

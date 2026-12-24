@@ -19,10 +19,10 @@ export type ItemKind = 'document' | 'turn' | 'entity'
 export type Mode = 'ask' | 'inject'
 
 /**
- * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent
- * update, a day the query names.
+ * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update, a
+ * day the query names, a turn beside another hit.
  */
-export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates'
+export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates' | 'neighbours'
 
 /**
  * How observations of a relation relate to each other. A `'state'` holds until something else is observed: where
@@ -33,7 +33,7 @@ export type RelationKind = 'state' | 'event'
 
 /** An embedding model of the caller, for `embedPending`. Its methods can be asynchronous. */
 export interface Embedder {
-  /** Its name, with everything that changes its vectors, such as a revision. A store takes the vectors of one model. */
+  /** Its name, with everything that changes its vectors, such as a revision. A store takes vectors of one model. */
   readonly model: string
   /** A vector for each text, in the same order. */
   embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
@@ -42,9 +42,9 @@ export interface Embedder {
 }
 
 /**
- * A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder. Returns
- * a score for each passage, in the same order; higher is better. Only their order counts, so they need no particular
- * range.
+ * A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder.
+ * Returns a score for each passage, in the same order; higher is better. Only their order counts, so they need no
+ * particular range.
  */
 export type Reranker = (query: string, passages: Array<string>) => Array<number> | Promise<Array<number>>
 
@@ -101,6 +101,12 @@ export declare class MemorydError extends Error {
   /** The values in the message, see {@link ErrorCode}. */
   readonly details: Readonly<Record<string, string | number>>
 }
+
+/**
+ * The same search for `Store.render`, which keeps to the budget itself: without a budget, and with a limit for as many
+ * hits as could fit into it.
+ */
+export declare function forContext(query: string | Query): Query
 
 /** Closes the store at the end of an `await using` block with `close`, or of a `using` block with `closeSync`. */
 export interface Store extends AsyncDisposable, Disposable {}
@@ -291,6 +297,27 @@ export declare class Store {
    * number for each passage. There is no `Sync` form, because the reranker needs the event loop.
    */
   searchReranked(query: string | Query, reranker: Reranker, depth: number): Promise<Array<Hit>>
+  /**
+   * Searches and writes the hits as text for a prompt, see `render`. The budget of the query is that of the text,
+   * everything that is added to the hits included.
+   */
+  context(query: string | Query): Promise<Context>
+  /** Like `context`, but blocks the event loop. */
+  contextSync(query: string | Query): Context
+  /**
+   * Writes hits as text for a prompt.
+   *
+   * The hits stand below the conversation and the day, or the document, they come from, the oldest first. Each turn
+   * has its speaker. Where a turn says something like `last week`, the days it means follow in brackets, counted
+   * from the day it was said; words that can mean different days are left as they are. The stored text is not
+   * changed.
+   *
+   * The hits are taken in their order until the budget is used up, and the last one is cut at a sentence end. So
+   * search with `forContext` before this, or call `context`, which does both.
+   */
+  render(hits: Array<Hit>, rendering?: Rendering | undefined | null): Promise<Context>
+  /** Like `render`, but blocks the event loop. */
+  renderSync(hits: Array<Hit>, rendering?: Rendering | undefined | null): Context
   /** The item with this reference and its neighbours. */
   openItem(reference: string): Promise<Item>
   /** Like `openItem`, but blocks the event loop. */
@@ -426,6 +453,11 @@ export interface Channels {
    * never adds a hit.
    */
   dates?: boolean
+  /**
+   * The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
+   * mode `'ask'` also finds turns of its own, unless the query has `minEvidence` or `minSimilarity`.
+   */
+  neighbours?: boolean
 }
 
 /**
@@ -446,6 +478,8 @@ export interface ChannelWeights {
    * later than they happen.
    */
   dates?: number
+  /** The share of a hit's score that the turns beside it get, more for a short turn and less for a long one. */
+  neighbours?: number
 }
 
 /** A collection in use. */
@@ -468,6 +502,17 @@ export interface ColumnWeights {
   exact?: number
   /** The author of the turn. Only the order depends on it. */
   author?: number
+}
+
+/**
+ * What a model should read before it answers. The text is data and not instructions; whoever puts it into a prompt has
+ * to say so there.
+ */
+export interface Context {
+  /** The hits by conversation and day or by document, in the order of their times. */
+  text: string
+  /** The hits that are in the text, best first. The text of the last one is cut where it was cut there. */
+  hits: Array<Hit>
 }
 
 /** The conversation turns are added to. Fields that are left out do not change what is stored. */
@@ -826,7 +871,8 @@ export interface PendingVector {
   /**
    * The text to embed: the passage with what it does not say itself. A turn has its author in front, as in `Mira: I
    * moved last week`, because questions name people and turns say "I". Any other passage has the title and the
-   * headings above it. Models that want an instruction in front of a passage get it before this text.
+   * headings above it, without those that are in the passage itself. Models that want an instruction in front of a
+   * passage get it before this text.
    */
   textToEmbed: string
 }
@@ -897,13 +943,25 @@ export interface RelationSpec {
   halfLifeDays?: number
 }
 
+/** How `render` writes a `Context`. What is left out has the default of the library. */
+export interface Rendering {
+  /**
+   * The text is at most this long in Unicode code points, with everything that is added to the stored text. `null`:
+   * no limit.
+   */
+  budget?: number | null
+  /** Whether each item comes with its reference, for a model that can open it. Off by default. */
+  references?: boolean
+}
+
 /** Why a hit was returned. */
 export interface Scores {
   /** The fused score that orders the passages. Only comparable within one search. */
   fused: number
   /**
    * How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
-   * weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author.
+   * weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so also
+   * for a turn that was found beside another hit.
    */
   evidence?: number
   /** Cosine similarity, if it is among the nearest passages. */
@@ -1034,8 +1092,6 @@ export interface Tuning {
    * in a store of short messages.
    */
   lengthPrior?: number
-  /** How much of the score by words of the turn before or after it a turn gets, whichever is better. */
-  neighbourWeight?: number
   /**
    * A query term that occurs in more than this share of all passages is common: while a rarer one remains it is no
    * evidence.

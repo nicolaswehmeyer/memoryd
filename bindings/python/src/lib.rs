@@ -5,9 +5,9 @@
 mod defaults;
 mod error;
 mod file;
-mod handle;
 mod input;
 mod model;
+mod open;
 mod output;
 mod redactor;
 mod store;
@@ -21,5 +21,5 @@ mod _native {
     use super::store::Store;
 
     #[pymodule_export]
-    use super::defaults::defaults;
+    use super::defaults::{context_limit, defaults};
 }

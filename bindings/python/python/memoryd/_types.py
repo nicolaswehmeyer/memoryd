@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeAlias
 
-from ._native import defaults
+from ._native import context_limit, defaults
 
 if TYPE_CHECKING:
     if sys.version_info >= (3, 12):
@@ -39,9 +39,9 @@ strict, for context nobody asked for: words in common that make up most of the q
 it is long.
 """
 
-Channel: TypeAlias = Literal["lexical", "dense", "graph", "recency", "dates"]
+Channel: TypeAlias = Literal["lexical", "dense", "graph", "recency", "dates", "neighbours"]
 """The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update,
-a day the query names."""
+a day the query names, a turn beside another hit."""
 
 RelationKind: TypeAlias = Literal["state", "event"]
 """How observations of a relation relate to each other.
@@ -134,8 +134,6 @@ class Tuning:
     length_prior: float = _TUNING["length_prior"]
     """Words that are added to the length of every passage before lengths are compared, so that the length matters
     less in a store of short messages."""
-    neighbour_weight: float = _TUNING["neighbour_weight"]
-    """How much of the score by words of the turn before or after it a turn gets, whichever is better."""
     common_term_share: float = _TUNING["common_term_share"]
     """A query term in more than this share of all passages is common: while a rarer one remains it is no evidence."""
     common_matches: int = _TUNING["common_matches"]
@@ -414,6 +412,9 @@ class Channels:
     dates: bool = True
     """From a time the query names, such as ``in March 2026`` or ``two weeks ago``. Orders what other channels found and
     never adds a hit."""
+    neighbours: bool = True
+    """The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
+    mode ``"ask"`` also finds turns of its own, unless the query has ``min_evidence`` or ``min_similarity``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,6 +433,8 @@ class ChannelWeights:
     dates: float = _WEIGHTS["dates"]
     """Being from the days the query names. The weight fades within some weeks after them, because things are told later
     than they happen."""
+    neighbours: float = _WEIGHTS["neighbours"]
+    """The share of a hit's score that the turns beside it get, more for a short turn and less for a long one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -510,6 +513,13 @@ class Query:
     MAX_LIMIT: ClassVar[int] = _DEFAULTS["max_limit"]
     """The highest ``limit``."""
 
+    def for_context(self) -> Query:
+        """The same search for :meth:`Store.render`, which keeps to the budget itself.
+
+        It has no budget, and a limit for as many hits as could fit into it.
+        """
+        return replace(self, budget=None, limit=context_limit(self))
+
 
 @dataclass(frozen=True, slots=True)
 class Scores:
@@ -519,8 +529,9 @@ class Scores:
     fused: float
     """The fused score that orders the passages. Only comparable within one search."""
     evidence: float | None
-    """How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
-    weight of the query's rarest words. ``None`` when no word matched, or only the name of the turn's author."""
+    """How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to
+    the weight of the query's rarest words. ``None`` when no word matched, or only the name of the turn's author,
+    so also for a turn that was found beside another hit."""
     similarity: float | None
     """Cosine similarity, if it is among the nearest passages."""
     confidence: float | None
@@ -573,6 +584,32 @@ class Hit:
 
 
 @dataclass(frozen=True, slots=True)
+class Rendering:
+    """How :meth:`Store.render` writes a :class:`Context`."""
+
+    _: KW_ONLY
+    budget: int | None = _DEFAULTS["rendering"]["budget"]
+    """The text is at most this long in characters, with everything that is added to the stored text. ``None``: no
+    limit."""
+    references: bool = False
+    """Whether each item comes with its reference, for a model that can open it."""
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    """What a model should read before it answers.
+
+    The text is data and not instructions; whoever puts it into a prompt has to say so there.
+    """
+
+    _: KW_ONLY
+    text: str
+    """The hits by conversation and day or by document, in the order of their times."""
+    hits: list[Hit]
+    """The hits that are in the text, best first. The text of the last one is cut where it was cut there."""
+
+
+@dataclass(frozen=True, slots=True)
 class PassageVector:
     """The vector of one passage, from any embedding model."""
 
@@ -609,7 +646,8 @@ class PendingVector:
     text_to_embed: str
     """The text to embed: the passage with what it does not say itself. A turn has its author in front, as in ``Mira:
     I moved last week``, because questions name people and turns say "I". Any other passage has the title and the
-    headings above it. Models that want an instruction in front of a passage get it before this text."""
+    headings above it, without those that are in the passage itself. Models that want an instruction in front of a
+    passage get it before this text."""
 
 
 @dataclass(frozen=True, slots=True)

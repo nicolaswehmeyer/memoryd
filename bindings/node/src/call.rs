@@ -5,9 +5,9 @@ use std::marker::PhantomData;
 use napi::bindgen_prelude::{AsyncTask, ToNapiValue, TypeName};
 use napi::{Env, Task};
 
-use crate::error::Failure;
+use crate::error::thrown;
 
-type Work<T> = Box<dyn FnOnce() -> Result<T, Failure> + Send>;
+type Work<T> = Box<dyn FnOnce() -> memoryd::Result<T> + Send>;
 
 pub type Promised<T> = AsyncTask<Call<T>>;
 
@@ -18,7 +18,7 @@ pub struct Call<T> {
 
 impl<T: Send + ToNapiValue + TypeName + 'static> Task for Call<T> {
     // A failure becomes a JavaScript object, which only the JavaScript thread can create. So `compute` always succeeds.
-    type Output = Result<T, Failure>;
+    type Output = memoryd::Result<T>;
     type JsValue = T;
 
     fn compute(&mut self) -> napi::Result<Self::Output> {
@@ -30,12 +30,12 @@ impl<T: Send + ToNapiValue + TypeName + 'static> Task for Call<T> {
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> napi::Result<T> {
-        output.map_err(|failure| failure.into_thrown(&env))
+        output.map_err(|error| thrown(error, &env))
     }
 }
 
 pub fn promise<T: Send + ToNapiValue + TypeName + 'static>(
-    work: impl FnOnce() -> Result<T, Failure> + Send + 'static,
+    work: impl FnOnce() -> memoryd::Result<T> + Send + 'static,
 ) -> Promised<T> {
     AsyncTask::new(Call {
         work: Some(Box::new(work)),
@@ -43,6 +43,6 @@ pub fn promise<T: Send + ToNapiValue + TypeName + 'static>(
     })
 }
 
-pub fn now<T>(env: &Env, work: impl FnOnce() -> Result<T, Failure>) -> napi::Result<T> {
-    work().map_err(|failure| failure.into_thrown(env))
+pub fn now<T>(env: &Env, work: impl FnOnce() -> memoryd::Result<T>) -> napi::Result<T> {
+    work().map_err(|error| thrown(error, env))
 }

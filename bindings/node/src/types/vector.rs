@@ -46,7 +46,8 @@ pub struct PendingVector {
     pub text: String,
     /// The text to embed: the passage with what it does not say itself. A turn has its author in front, as in `Mira: I
     /// moved last week`, because questions name people and turns say "I". Any other passage has the title and the
-    /// headings above it. Models that want an instruction in front of a passage get it before this text.
+    /// headings above it, without those that are in the passage itself. Models that want an instruction in front of a
+    /// passage get it before this text.
     pub text_to_embed: String,
 }
 

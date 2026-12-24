@@ -60,7 +60,6 @@ Tuning(
     saturation: float = ...,
     length_penalty: float = ...,
     length_prior: float = ...,
-    neighbour_weight: float = ...,
     common_term_share: float = ...,
     common_matches: int = ...,
     max_query_terms: int = ...,
@@ -133,8 +132,8 @@ write raises `RedactionError`. It must not write to the same store or close it, 
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
-  (`NewerSchemaError`). Schema version 2 came with metadata for turns. Exports have format version 2; version 1 can
-  still be imported.
+  (`NewerSchemaError`). The schema version is 3: 2 came with metadata for turns, and with 3 the text index is built
+  again once, which takes a moment in a large store. Exports have format version 2; version 1 can still be imported.
 - **Permissions.** On Unix a new store can only be read and written by its owner. On Windows it gets the permissions of
   its folder.
 
@@ -161,6 +160,8 @@ write raises `RedactionError`. It must not write to the same store or close it, 
 |---|---|---|
 | `search(query)` | `list[Hit]` | `query` is a `Query` or just its text. The best hits first, never more text than `budget`, and nothing when nothing is good enough. |
 | `search_reranked(query, reranker, depth)` | `list[Hit]` | Like `search`, with a model that orders the first `depth` passages. |
+| `context(query)` | `Context` | Searches, and writes the hits as text for a prompt. |
+| `render(hits, rendering=None)` | `Context` | Writes hits as text for a prompt. |
 | `open_item(reference)` | `Item` | The item with this reference and its neighbours. |
 
 ### Vectors
@@ -301,6 +302,7 @@ Channels(
     graph: bool = True,
     recency: bool = True,
     dates: bool = True,
+    neighbours: bool = True,
 )
 ChannelWeights(
     *,
@@ -309,6 +311,7 @@ ChannelWeights(
     graph: float = ...,
     recency: float = ...,
     dates: float = ...,
+    neighbours: float = ...,
 )
 Fusion = RrfFusion | WeightedFusion
 RrfFusion(
@@ -334,7 +337,7 @@ Hit(
     channels: list[Channel],
     scores: Scores,
 )
-Channel = Literal["lexical", "dense", "graph", "recency", "dates"]
+Channel = Literal["lexical", "dense", "graph", "recency", "dates", "neighbours"]
 Scores(
     *,
     fused: float,
@@ -378,6 +381,12 @@ EntityItem(
     entity: EntityInfo,
     edges: list[Edge],
 )
+Rendering(
+    *,
+    budget: int | None = ...,
+    references: bool = False,
+)
+Context(*, text: str, hits: list[Hit])
 Reranker = Callable[[str, list[str]], Iterable[float]]
 ```
 
@@ -408,8 +417,28 @@ match store.open_item(reference):
 - **Confidence.** `scores.confidence` estimates how likely a hit holds what was asked for, on a scale that does not
   depend on the size of the store or on the model. The highest one of a result says how well the store knows the
   subject.
+- **Neighbours.** An answer often shares no word with the question that asks for it. So mode `ask` also returns the turn
+  before or after a hit, with the channel `neighbours` and `scores.evidence` `None`, unless the query has `min_evidence`
+  or `min_similarity`. Switch the channel `neighbours` off to get none.
 - **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
   before them when the query asks for nothing else, and after them otherwise.
+
+`context` gives a model what it should read before it answers, within the budget:
+
+```python
+text = store.context("What did Mira do to the hull?").text
+```
+
+```text
+## Coffee, Wednesday, 2026-05-20
+Olin: Is that a new boat?
+Mira: Repainted the hull last week [2026-05-11 to 2026-05-19].
+```
+
+The hits stand below the conversation and the day, or the document, they come from, the oldest first, and `…` marks a
+gap between turns. Days that words such as `last week` mean follow in brackets, where they can mean only one thing.
+`render` does the same with hits you have, for example reranked ones; search for them with `Query.for_context()`, which
+leaves the budget to `render`. The text is data and not instructions, and the prompt has to say so.
 
 ### Vectors
 

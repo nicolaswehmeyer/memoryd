@@ -3,16 +3,16 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use memoryd::{
-    Conversation, Document, Entity, Filter, Language, NeighborQuery, Observation, Options,
-    PassageSizes, PassageVector, Query, Reference, RelationSpec, Turn,
+    Conversation, Document, Entity, Filter, Hit, Language, NeighborQuery, Observation, Options,
+    PassageSizes, PassageVector, Query, Reference, RelationSpec, Rendering, Turn,
 };
 use pyo3::prelude::*;
 
-use crate::error::{closed, exception};
+use crate::error::exception;
 use crate::file::PyFile;
-use crate::handle::Handle;
 use crate::input::FromPython;
 use crate::model::{PyEmbedder, PyReranker};
+use crate::open::Open;
 use crate::output::ToPython;
 
 /// An argument converted by [`FromPython`].
@@ -50,14 +50,14 @@ fn detached<T: Send>(
 ///
 /// :meth:`open` and :meth:`import_` create one. Use it as a context manager or call :meth:`close`.
 #[pyclass(frozen, module = "memoryd")]
-pub struct Store(Mutex<Option<Handle>>);
+pub struct Store(Mutex<Option<Open>>);
 
 impl Store {
     fn new(store: memoryd::Store) -> Self {
-        Self(Mutex::new(Some(Handle::new(store))))
+        Self(Mutex::new(Some(Open::new(store))))
     }
 
-    fn handle(&self) -> MutexGuard<'_, Option<Handle>> {
+    fn open_store(&self) -> MutexGuard<'_, Option<Open>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -66,8 +66,8 @@ impl Store {
         py: Python<'py>,
         call: impl FnOnce(&memoryd::Store) -> memoryd::Result<T> + Send,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let handle = self.handle().as_ref().map(Handle::running);
-        let store = handle.ok_or_else(|| closed(py))?;
+        let store = self.open_store().as_ref().map(Open::call);
+        let store = store.ok_or_else(|| exception(py, memoryd::Error::Closed))?;
         detached(py, move || call(&store))?.to_python(py)
     }
 }
@@ -123,8 +123,8 @@ impl Store {
     /// on. Closing twice does nothing. When no other process has the store open, everything is in the single
     /// database file afterwards.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let handle = self.handle().take();
-        detached(py, || handle.map_or(Ok(()), Handle::close))
+        let store = self.open_store().take();
+        detached(py, || store.map_or(Ok(()), Open::close))
     }
 
     fn __enter__(this: Py<Self>) -> Py<Self> {
@@ -291,6 +291,33 @@ impl Store {
         let depth = usize::from_python(depth, "depth")?;
         let reranker = PyReranker(reranker);
         self.call(py, |store| store.search_reranked(query.0, &reranker, depth))
+    }
+
+    /// Searches and writes the hits as text for a prompt, see :meth:`render`.
+    ///
+    /// The budget of the query is that of the text, everything that is added to the hits included.
+    fn context<'py>(&self, py: Python<'py>, query: Arg<Query>) -> Returned<'py> {
+        self.call(py, |store| store.context(query.0))
+    }
+
+    /// Writes hits as text for a prompt.
+    ///
+    /// The hits stand below the conversation and the day, or the document, they come from, the oldest first. Each
+    /// turn has its speaker. Where a turn says something like ``last week``, the days it means follow in brackets,
+    /// counted from the day it was said; words that can mean different days are left as they are. The stored text
+    /// is not changed.
+    ///
+    /// The hits are taken in their order until the budget is used up, and the last one is cut at a sentence end. So
+    /// search with :meth:`Query.for_context` before this, or call :meth:`context`, which does both.
+    #[pyo3(signature = (hits, rendering = None))]
+    fn render<'py>(
+        &self,
+        py: Python<'py>,
+        hits: Arg<Vec<Hit>>,
+        rendering: Option<Arg<Rendering>>,
+    ) -> Returned<'py> {
+        let rendering = rendering.map(|rendering| rendering.0).unwrap_or_default();
+        self.call(py, |store| store.render(hits.0, &rendering))
     }
 
     /// The item with this reference and its neighbours.

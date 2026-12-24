@@ -1,10 +1,10 @@
 //! Results of the library as the dataclasses of `memoryd._types`.
 
 use memoryd::{
-    Channel, CollectionInfo, Deleted, Document, Edge, EntityInfo, EntityItem, HistoryEntry, Hit,
-    Item, ItemKind, Language, Mention, Object, Observation, Observed, Origin, Passage, PassageItem,
-    PassageSizes, PendingVector, Reference, RelationKind, RelationSpec, Scores, SourceInfo,
-    SourceKind, Stats, Stored, StoredTurn, Timestamp, TurnItem,
+    Channel, CollectionInfo, Context, Deleted, Document, Edge, EntityInfo, EntityItem,
+    HistoryEntry, Hit, Item, ItemKind, Language, Mention, Object, Observation, Observed, Origin,
+    Passage, PassageItem, PassageSizes, PendingVector, Reference, RelationKind, RelationSpec,
+    Scores, SourceInfo, SourceKind, Stats, Stored, StoredTurn, Timestamp, TurnItem,
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyNotImplementedError;
@@ -69,6 +69,7 @@ macro_rules! dataclass {
     )*};
 }
 dataclass! {
+    Context { text, hits }
     CollectionInfo { name, sources }
     Stored { source, created, references, added, unchanged, removed, observations_removed,
         metadata_changed, redacted }

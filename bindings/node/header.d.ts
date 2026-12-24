@@ -19,10 +19,10 @@ export type ItemKind = 'document' | 'turn' | 'entity'
 export type Mode = 'ask' | 'inject'
 
 /**
- * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent
- * update, a day the query names.
+ * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update, a
+ * day the query names, a turn beside another hit.
  */
-export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates'
+export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates' | 'neighbours'
 
 /**
  * How observations of a relation relate to each other. A `'state'` holds until something else is observed: where
@@ -33,7 +33,7 @@ export type RelationKind = 'state' | 'event'
 
 /** An embedding model of the caller, for `embedPending`. Its methods can be asynchronous. */
 export interface Embedder {
-  /** Its name, with everything that changes its vectors, such as a revision. A store takes the vectors of one model. */
+  /** Its name, with everything that changes its vectors, such as a revision. A store takes vectors of one model. */
   readonly model: string
   /** A vector for each text, in the same order. */
   embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
@@ -42,9 +42,9 @@ export interface Embedder {
 }
 
 /**
- * A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder. Returns
- * a score for each passage, in the same order; higher is better. Only their order counts, so they need no particular
- * range.
+ * A model that reads a question and passages and says how well each passage answers it, usually a cross-encoder.
+ * Returns a score for each passage, in the same order; higher is better. Only their order counts, so they need no
+ * particular range.
  */
 export type Reranker = (query: string, passages: Array<string>) => Array<number> | Promise<Array<number>>
 
@@ -101,6 +101,12 @@ export declare class MemorydError extends Error {
   /** The values in the message, see {@link ErrorCode}. */
   readonly details: Readonly<Record<string, string | number>>
 }
+
+/**
+ * The same search for `Store.render`, which keeps to the budget itself: without a budget, and with a limit for as many
+ * hits as could fit into it.
+ */
+export declare function forContext(query: string | Query): Query
 
 /** Closes the store at the end of an `await using` block with `close`, or of a `using` block with `closeSync`. */
 export interface Store extends AsyncDisposable, Disposable {}

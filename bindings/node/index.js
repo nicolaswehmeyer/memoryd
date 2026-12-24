@@ -1,6 +1,6 @@
 'use strict'
 
-const { Store, __napiBindingTarget, registerErrorClass } = require('./binding.js')
+const { Store, __napiBindingTarget, contextLimit, registerErrorClass } = require('./binding.js')
 
 class MemorydError extends Error {
   constructor(code, message, details) {
@@ -15,4 +15,9 @@ registerErrorClass(MemorydError)
 Store.prototype[Symbol.dispose] = Store.prototype.closeSync
 Store.prototype[Symbol.asyncDispose] = Store.prototype.close
 
-module.exports = { Store, MemorydError, __napiBindingTarget }
+function forContext(query) {
+  const given = typeof query === 'string' ? { text: query } : query
+  return { ...given, budget: null, limit: contextLimit(given) }
+}
+
+module.exports = { Store, MemorydError, forContext, __napiBindingTarget }

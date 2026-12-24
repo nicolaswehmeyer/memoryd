@@ -87,7 +87,7 @@ def test_a_session_of_the_agents_sdk(store: Store) -> None:
         await other.clear_session()
         assert await session.get_items() == ITEMS
 
-        [hit] = store.search(Query("Fredville", filter=Filter(collections=[session.collection])))
+        [hit, *_] = store.search(Query("Fredville", filter=Filter(collections=[session.collection])))
         assert hit.text == "It is Fredville."
 
     asyncio.run(run())

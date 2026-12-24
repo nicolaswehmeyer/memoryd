@@ -1,9 +1,10 @@
 //! The defaults of the library, so that the dataclasses do not repeat them.
 
-use memoryd::{ChannelWeights, Fusion, NeighborQuery, Options, Query};
+use memoryd::{ChannelWeights, Fusion, NeighborQuery, Options, Query, Rendering};
 use pyo3::prelude::*;
 use serde_json::json;
 
+use crate::input::FromPython;
 use crate::output::ToPython;
 
 /// The defaults as they are in JSON.
@@ -18,7 +19,14 @@ pub fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
         "fusion_k": Fusion::DEFAULT_K,
         "channel_weights": ChannelWeights::DEFAULT,
         "max_limit": Query::MAX_LIMIT,
+        "rendering": Rendering::default(),
         "neighbor_query": NeighborQuery::default(),
     })
     .to_python(py)
+}
+
+/// The limit of `Query.for_context`, which is a method of the dataclass.
+#[pyfunction]
+pub fn context_limit(query: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+    Ok(Query::from_python(query, "query")?.for_context().limit)
 }

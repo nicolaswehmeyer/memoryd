@@ -29,6 +29,7 @@ from .._documents import UNLIMITED, delete, escape, search
 from .._errors import NotFoundError
 from .._native import Store
 from .._types import Document, Filter, Query, SourceInfo
+from ._hits import score
 
 __all__ = ["MemorydStore"]
 
@@ -112,7 +113,7 @@ class MemorydStore(BaseStore):
 
         if op.query:
             hits = search(self._store, Query(op.query, filter=below), end, accept)
-            return [SearchItem(**_fields_of(source), score=hit.scores.evidence) for hit, source in hits[op.offset :]]
+            return [SearchItem(**_fields_of(source), score=score(hit)) for hit, source in hits[op.offset :]]
         sources = [source for source in self._store.sources(below, UNLIMITED) if accept(source)]
         return [SearchItem(**_fields_of(source)) for source in sources[op.offset : end]]
 

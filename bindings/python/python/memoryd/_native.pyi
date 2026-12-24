@@ -6,6 +6,7 @@ from _typeshed import SupportsRead, SupportsWrite
 
 from ._types import (
     CollectionInfo,
+    Context,
     Conversation,
     Deleted,
     Document,
@@ -28,6 +29,7 @@ from ._types import (
     PendingVector,
     Query,
     RelationSpec,
+    Rendering,
     Reranker,
     SourceInfo,
     Stats,
@@ -39,6 +41,9 @@ from ._types import (
 
 def defaults() -> dict[str, Any]:
     """The defaults as they are in JSON."""
+
+def context_limit(query: Query) -> int | None:
+    """The limit of :meth:`Query.for_context`."""
 
 
 @final
@@ -205,6 +210,24 @@ class Store:
         What the reranker raises is passed on unchanged. Raises :class:`ModelError` when it returns another number
         of scores than it got passages, or one that is not a number. It runs while the search is reading, so a
         deletion meanwhile reports ``purged`` false.
+        """
+
+    def context(self, query: str | Query) -> Context:
+        """Searches and writes the hits as text for a prompt, see :meth:`render`.
+
+        The budget of the query is that of the text, everything that is added to the hits included.
+        """
+
+    def render(self, hits: Iterable[Hit], rendering: Rendering | None = None) -> Context:
+        """Writes hits as text for a prompt.
+
+        The hits stand below the conversation and the day, or the document, they come from, the oldest first. Each
+        turn has its speaker. Where a turn says something like ``last week``, the days it means follow in brackets,
+        counted from the day it was said; words that can mean different days are left as they are. The stored text
+        is not changed.
+
+        The hits are taken in their order until the budget is used up, and the last one is cut at a sentence end. So
+        search with :meth:`Query.for_context` before this, or call :meth:`context`, which does both.
         """
 
     def open_item(self, reference: str) -> Item:

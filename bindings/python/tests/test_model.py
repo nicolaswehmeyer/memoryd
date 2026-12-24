@@ -123,3 +123,23 @@ def test_other_threads_read_and_write_while_a_model_works(path: Path) -> None:
         assert len(store.search("heron")) == 2
         finish.set()
         assert embedded.result(timeout=10) == 2
+
+
+def test_closing_waits_until_everything_is_embedded(path: Path) -> None:
+    working = threading.Event()
+    finish = threading.Event()
+
+    class Slow(Letters):
+        def embed_passages(self, texts: list[str]) -> list[array[float]]:
+            working.set()
+            assert finish.wait(timeout=10)
+            return super().embed_passages(texts)
+
+    with Store.open(path) as store, ThreadPoolExecutor() as pool:
+        store.put_document(Document("a", "One heron."))
+        embedded = pool.submit(store.embed_pending, Slow())
+        assert working.wait(timeout=10)
+        close = pool.submit(store.close)
+        finish.set()
+        assert embedded.result(timeout=10) == 1
+        close.result(timeout=10)

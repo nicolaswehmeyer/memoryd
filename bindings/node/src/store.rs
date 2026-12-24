@@ -8,21 +8,21 @@ use napi::bindgen_prelude::{Either, Function, Object, Unknown};
 use napi_derive::napi;
 
 use crate::call::{Promised, now, promise};
-use crate::error::Failure;
-use crate::handle::{Handle, Running};
 use crate::model::{JsEmbedder, JsReranker, RerankArguments, promise_from_thread};
+use crate::open::{Call, Open};
 use crate::types::graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Observation, Observed,
     RelationSpec,
 };
 use crate::types::item::{Item, StoredTurn};
 use crate::types::options::{self, Options, PassageSizes};
-use crate::types::search::{Filter, Hit, Query};
+use crate::types::search::{Context, Filter, Hit, Query, Rendering};
 use crate::types::source::{
     CollectionInfo, Conversation, Deleted, Document, SourceInfo, Stats, Stored, Turn,
 };
 use crate::types::vector::{PassageVector, PendingVector};
 use crate::types::{self, all, try_all};
+use crate::value::Json;
 
 /// A memory in one file.
 ///
@@ -41,7 +41,7 @@ use crate::types::{self, all, try_all};
 /// Failures are thrown as `MemorydError`.
 #[napi]
 pub struct Store {
-    store: RefCell<Option<Handle>>,
+    store: RefCell<Option<Open>>,
     /// The redaction is a JavaScript function. A write waits for it while it holds the write lock, so nothing on the
     /// JavaScript thread may wait for that lock.
     redacts_in_js: bool,
@@ -99,7 +99,7 @@ impl Store {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn close<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
         let handle = self.store.take();
-        promise_from_thread(env, move || Ok(handle.map_or(Ok(()), Handle::close)?))
+        promise_from_thread(env, move || handle.map_or(Ok(()), Open::close))
     }
 
     /// Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls are running, because some
@@ -118,25 +118,25 @@ impl Store {
                     "calls are still running; await them, or use the form that returns a promise",
                 ));
             }
-            Ok(self.store.take().map_or(Ok(()), Handle::close)?)
+            self.store.take().map_or(Ok(()), Open::close)
         })
     }
 
     fn create(
         options: Option<Options>,
         open: impl FnOnce(memoryd::Options) -> memoryd::Result<memoryd::Store>,
-    ) -> Result<Self, Failure> {
+    ) -> memoryd::Result<Self> {
         let redacts_in_js = redacts_in_js(options.as_ref());
         let store = open(options.unwrap_or_default().try_into()?)?;
         Ok(Self {
-            store: RefCell::new(Some(Handle::new(store))),
+            store: RefCell::new(Some(Open::new(store))),
             redacts_in_js,
         })
     }
 
-    fn running(&self) -> Result<Running, Failure> {
+    fn call(&self) -> memoryd::Result<Call> {
         let store = self.store.borrow();
-        store.as_ref().map(Handle::running).ok_or(Failure::Closed)
+        store.as_ref().map(Open::call).ok_or(Error::Closed)
     }
 
     fn later<
@@ -145,8 +145,8 @@ impl Store {
         &self,
         work: impl FnOnce(&memoryd::Store) -> memoryd::Result<T> + Send + 'static,
     ) -> Promised<T> {
-        let store = self.running();
-        promise(move || Ok(work(&*store?)?))
+        let store = self.call();
+        promise(move || work(&*store?))
     }
 
     fn read<T>(
@@ -154,7 +154,7 @@ impl Store {
         env: &Env,
         work: impl FnOnce(&memoryd::Store) -> memoryd::Result<T>,
     ) -> napi::Result<T> {
-        now(env, || Ok(work(&*self.running()?)?))
+        now(env, || work(&*self.call()?))
     }
 
     fn write<T>(
@@ -471,7 +471,7 @@ impl Store {
         #[napi(ts_arg_type = "Reranker")] reranker: Function<RerankArguments, Unknown<'static>>,
         depth: f64,
     ) -> napi::Result<Object<'env>> {
-        let store = self.running();
+        let store = self.call();
         let reranker = JsReranker::new(&reranker)?;
         promise_from_thread(env, move || {
             let depth = types::whole("depth", depth)?;
@@ -481,6 +481,48 @@ impl Store {
                 depth,
             )?))
         })
+    }
+
+    /// Searches and writes the hits as text for a prompt, see `render`. The budget of the query is that of the text,
+    /// everything that is added to the hits included.
+    #[napi(ts_return_type = "Promise<Context>")]
+    pub fn context(&self, query: Either<String, Query>) -> Promised<Context> {
+        self.later(move |store| Ok(store.context(to_query(query)?)?.into()))
+    }
+
+    /// Like `context`, but blocks the event loop.
+    #[napi]
+    pub fn context_sync(&self, env: Env, query: Either<String, Query>) -> napi::Result<Context> {
+        self.read(&env, |store| Ok(store.context(to_query(query)?)?.into()))
+    }
+
+    /// Writes hits as text for a prompt.
+    ///
+    /// The hits stand below the conversation and the day, or the document, they come from, the oldest first. Each turn
+    /// has its speaker. Where a turn says something like `last week`, the days it means follow in brackets, counted
+    /// from the day it was said; words that can mean different days are left as they are. The stored text is not
+    /// changed.
+    ///
+    /// The hits are taken in their order until the budget is used up, and the last one is cut at a sentence end. So
+    /// search with `forContext` before this, or call `context`, which does both.
+    #[napi(ts_return_type = "Promise<Context>")]
+    pub fn render(
+        &self,
+        #[napi(ts_arg_type = "Array<Hit>")] hits: Vec<Json>,
+        rendering: Option<Rendering>,
+    ) -> Promised<Context> {
+        self.later(move |store| render(store, hits, rendering))
+    }
+
+    /// Like `render`, but blocks the event loop.
+    #[napi]
+    pub fn render_sync(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "Array<Hit>")] hits: Vec<Json>,
+        rendering: Option<Rendering>,
+    ) -> napi::Result<Context> {
+        self.read(&env, |store| render(store, hits, rendering))
     }
 
     /// The item with this reference and its neighbours.
@@ -569,7 +611,7 @@ impl Store {
         env: &'env Env,
         #[napi(ts_arg_type = "Embedder")] embedder: Object,
     ) -> napi::Result<Object<'env>> {
-        let store = self.running();
+        let store = self.call();
         let embedder = JsEmbedder::new(&embedder)?;
         promise_from_thread(env, move || Ok(store?.embed_pending(&embedder)? as f64))
     }
@@ -819,6 +861,32 @@ fn to_query(query: Either<String, Query>) -> memoryd::Result<memoryd::Query> {
     }
 }
 
+/// The limit with which a search finds as many hits as could fit into the budget of the query. `index.js` makes
+/// `forContext` of it, because a query is a plain object there.
+#[napi(skip_typescript)]
+pub fn context_limit(env: Env, query: Query) -> napi::Result<Option<f64>> {
+    now(&env, || {
+        let query: memoryd::Query = query.try_into()?;
+        Ok(query.for_context().limit.map(|limit| limit as f64))
+    })
+}
+
+/// The fields of a hit have the same names in JavaScript as in the JSON of the library.
+fn render(
+    store: &memoryd::Store,
+    hits: Vec<Json>,
+    rendering: Option<Rendering>,
+) -> memoryd::Result<Context> {
+    let hits = hits
+        .into_iter()
+        .map(|hit| {
+            serde_json::from_value(hit.0).map_err(|error| invalid("hits", &error.to_string()))
+        })
+        .collect::<memoryd::Result<_>>()?;
+    let rendering = rendering.map(TryInto::try_into).transpose()?;
+    Ok(store.render(hits, &rendering.unwrap_or_default())?.into())
+}
+
 fn put_turns(
     store: &memoryd::Store,
     conversation: Either<String, Conversation>,
@@ -858,16 +926,16 @@ fn redacts_in_js(options: Option<&Options>) -> bool {
     options.is_some_and(|options| matches!(options.redaction, Some(Either::B(_))))
 }
 
-fn would_deadlock() -> Failure {
+fn would_deadlock() -> Error {
     invalid(
         "redaction",
         "a function runs on the event loop, which this call blocks; use the form that returns a promise",
     )
 }
 
-fn invalid(field: &'static str, reason: &str) -> Failure {
-    Failure::Library(Error::InvalidInput {
+fn invalid(field: &'static str, reason: &str) -> Error {
+    Error::InvalidInput {
         field: field.into(),
         reason: reason.to_owned(),
-    })
+    }
 }

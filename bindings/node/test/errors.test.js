@@ -119,6 +119,7 @@ test('closing waits for running calls and refuses others', async (t) => {
   await closed
   await Promise.all(running)
   assert.equal(finished, 10)
+  await store.close()
   await fails(() => store.stats(), () => store.statsSync(), 'CLOSED', {})
 })
 
