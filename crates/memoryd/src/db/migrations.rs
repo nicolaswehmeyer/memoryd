@@ -10,6 +10,8 @@ const STEPS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("metadata.sql"),
     include_str!("dates.sql"),
+    include_str!("hints.sql"),
+    include_str!("keys.sql"),
 ];
 
 /// The schema version this build writes.
@@ -113,12 +115,8 @@ mod tests {
             .unwrap();
         drop(store);
 
-        let next = [
-            STEPS[0],
-            STEPS[1],
-            STEPS[2],
-            "ALTER TABLE sources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
-        ];
+        let step = "ALTER TABLE sources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0";
+        let next = [STEPS, &[step]].concat();
         let mut connection = Connection::open(&path).unwrap();
         let transaction = connection.transaction().unwrap();
         let version = version(&transaction, &path).unwrap();

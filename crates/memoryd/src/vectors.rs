@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZero;
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -13,7 +14,7 @@ use crate::error::Missing;
 use crate::model::check_key;
 use crate::search::{Scored, take_best};
 use crate::sources::{self, Scope};
-use crate::{Error, Reference, Result, SourceKind};
+use crate::{Error, Reference, Result, SourceKind, hints};
 
 /// Vectors per block. A block is the unit of work of a thread and of copying when vectors are added.
 const BLOCK_VECTORS: usize = 4096;
@@ -51,7 +52,7 @@ impl PassageVector {
     }
 }
 
-/// A passage without a vector, with everything a caller may want to embed.
+/// A passage without a vector, or with one that is out of date, with everything a caller may want to embed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PendingVector {
@@ -69,21 +70,31 @@ pub struct PendingVector {
     pub author: Option<String>,
     /// The passage.
     pub text: String,
+    /// The [hints](crate::Hint) of the source and of the item, if the store was opened with
+    /// [`Options::embed_hints`](crate::Options::embed_hints) and there are any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints: Option<String>,
 }
 
 impl PendingVector {
     /// The text to embed: the passage with what it does not say itself. A turn has its author in front, as in
     /// `Mira: I moved last week`, because questions name people and turns say "I". Any other passage has the title and
-    /// the headings above it on a line of its own, without those that are in the passage itself.
+    /// the headings above it on a line of its own, without those that are in the passage itself. [`hints`](Self::hints)
+    /// follow on a line of their own.
     ///
     /// Models that want an instruction in front of a passage get it before this text.
     pub fn text_to_embed(&self) -> String {
-        with_context(
+        let mut text = with_context(
             self.author.as_deref(),
             self.title.as_deref(),
             &self.heading,
             &self.text,
-        )
+        );
+        if let Some(hints) = &self.hints {
+            text.push('\n');
+            text.push_str(hints);
+        }
+        text
     }
 }
 
@@ -155,22 +166,19 @@ pub(crate) fn put(connection: &Connection, model: &str, vectors: &[PassageVector
         check_numbers("vector.vector", &entry.vector)?;
         let blob = to_blob(&normalize(&entry.vector));
         let (source, n) = sources::resolve(connection, &entry.reference)?;
-        let passage: i64 = connection
-            .prepare_cached(
-                "SELECT id FROM passages WHERE source_id = ?1 AND n = ?2 AND part = ?3",
-            )?
-            .query_row(params![source, n, entry.part], |row| row.get(0))
-            .optional()?
-            .ok_or_else(|| {
-                Error::NotFound(Missing::Part {
-                    reference: entry.reference.clone(),
-                    part: entry.part,
-                })
-            })?;
+        let passage = piece(connection, source, n, entry.part)?.ok_or_else(|| {
+            Error::NotFound(Missing::Part {
+                reference: entry.reference.clone(),
+                part: entry.part,
+            })
+        })?;
         let stored: Option<Vec<u8>> = connection
             .prepare_cached("SELECT embedding FROM vectors WHERE passage_id = ?1")?
             .query_row([passage], |row| row.get(0))
             .optional()?;
+        connection
+            .prepare_cached("DELETE FROM passages_without_vector WHERE passage_id = ?1")?
+            .execute([passage])?;
         if stored.as_ref() == Some(&blob) {
             continue;
         }
@@ -182,10 +190,55 @@ pub(crate) fn put(connection: &Connection, model: &str, vectors: &[PassageVector
         connection
             .prepare_cached("INSERT INTO vectors (passage_id, embedding) VALUES (?1, ?2)")?
             .execute(params![passage, blob])?;
-        connection
-            .prepare_cached("DELETE FROM passages_without_vector WHERE passage_id = ?1")?
-            .execute([passage])?;
     }
+    Ok(())
+}
+
+fn piece(connection: &Connection, source: i64, n: u32, part: u32) -> Result<Option<i64>> {
+    Ok(connection
+        .prepare_cached("SELECT id FROM passages WHERE source_id = ?1 AND n = ?2 AND part = ?3")?
+        .query_row(params![source, n, part], |row| row.get(0))
+        .optional()?)
+}
+
+/// Stores the vectors of texts that were handed out as pending, apart from those that have changed since or are gone.
+/// Returns how many it stored.
+pub(crate) fn put_embedded(
+    connection: &Connection,
+    model: &str,
+    embedded: Vec<(PendingVector, Vec<f32>)>,
+    with_hints: bool,
+) -> Result<usize> {
+    let mut vectors = Vec::with_capacity(embedded.len());
+    for (passage, vector) in embedded {
+        let now = match sources::resolve(connection, &passage.reference) {
+            Ok((source, n)) => piece(connection, source, n, passage.part)?,
+            Err(Error::NotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let Some(now) = now else { continue };
+        let now = describe(connection, now, with_hints)?;
+        if now.text_to_embed() == passage.text_to_embed() {
+            vectors.push(PassageVector::new(passage.reference, vector).part(passage.part));
+        }
+    }
+    put(connection, model, &vectors)?;
+    Ok(vectors.len())
+}
+
+/// Lists passages as pending because what is embedded of them has changed. They keep the vector they have until there is
+/// another one.
+pub(crate) fn ask_again(
+    connection: &Connection,
+    source_id: i64,
+    items: RangeInclusive<u32>,
+) -> Result<()> {
+    connection
+        .prepare_cached(
+            "INSERT OR IGNORE INTO passages_without_vector (passage_id) \
+             SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3",
+        )?
+        .execute(params![source_id, items.start(), items.end()])?;
     Ok(())
 }
 
@@ -237,28 +290,50 @@ fn forget_model(connection: &Connection) -> Result<()> {
     meta::remove(connection, meta::VECTOR_DIMENSION)
 }
 
-pub(crate) fn pending(connection: &Connection, limit: usize) -> Result<Vec<PendingVector>> {
+pub(crate) fn pending(
+    connection: &Connection,
+    limit: usize,
+    with_hints: bool,
+) -> Result<Vec<PendingVector>> {
+    let passages: Vec<i64> = connection
+        .prepare_cached(
+            "SELECT passage_id FROM passages_without_vector ORDER BY passage_id LIMIT ?1",
+        )?
+        .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let passages = passages.into_iter();
+    passages
+        .map(|passage| describe(connection, passage, with_hints))
+        .collect()
+}
+
+fn describe(connection: &Connection, passage: i64, with_hints: bool) -> Result<PendingVector> {
     let mut statement = connection.prepare_cached(
-        "SELECT s.kind, s.name, p.n, p.part, s.title, p.heading, t.role, t.author, p.text \
-         FROM passages_without_vector w JOIN passages p ON p.id = w.passage_id \
-         JOIN sources s ON s.id = p.source_id \
-         LEFT JOIN turns t ON t.source_id = p.source_id AND t.n = p.n ORDER BY w.passage_id LIMIT ?1",
+        "SELECT s.kind, s.name, p.n, p.part, s.title, p.heading, t.role, t.author, p.text, p.source_id \
+         FROM passages p JOIN sources s ON s.id = p.source_id \
+         LEFT JOIN turns t ON t.source_id = p.source_id AND t.n = p.n WHERE p.id = ?1",
     )?;
-    let mut rows = statement.query([i64::try_from(limit).unwrap_or(i64::MAX)])?;
-    let mut pending = Vec::new();
-    while let Some(row) = rows.next()? {
-        let kind = SourceKind::parse(&row.get::<_, String>(0)?)?;
-        pending.push(PendingVector {
-            reference: kind.item(&row.get::<_, String>(1)?, row.get(2)?),
-            part: row.get(3)?,
-            title: row.get(4)?,
-            heading: row.get(5)?,
-            role: row.get(6)?,
-            author: row.get(7)?,
-            text: row.get(8)?,
-        });
-    }
-    Ok(pending)
+    let mut rows = statement.query([passage])?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| Error::corrupt("a passage has no source"))?;
+    let kind = SourceKind::parse(&row.get::<_, String>(0)?)?;
+    let (n, part) = (row.get(2)?, row.get(3)?);
+    let hints = if with_hints {
+        hints::of_passage(connection, row.get(9)?, n, part)?
+    } else {
+        None
+    };
+    Ok(PendingVector {
+        reference: kind.item(&row.get::<_, String>(1)?, n),
+        part,
+        title: row.get(4)?,
+        heading: row.get(5)?,
+        role: row.get(6)?,
+        author: row.get(7)?,
+        text: row.get(8)?,
+        hints,
+    })
 }
 
 /// `None` while there are no vectors.

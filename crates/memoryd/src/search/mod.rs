@@ -255,7 +255,7 @@ pub(crate) fn search(
     for found in recent(connection, &mut candidates, query, &packer.sources())? {
         packer.push(found)?;
     }
-    Ok(packer.finish())
+    packer.finish(query.metadata)
 }
 
 /// Decides what is good enough to return. Words in common are enough. A near vector and a fact that has to do with the

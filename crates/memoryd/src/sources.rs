@@ -1,4 +1,4 @@
-//! Writing, listing and deleting documents and conversations.
+//! Writing documents, and listing, filtering and deleting documents and conversations.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -7,14 +7,14 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde_json::Value;
 
-use crate::db::index::{self, NewPassage};
+use crate::db::index::{self, NewPassage, Removed};
 use crate::db::meta;
 use crate::model::{check_key, check_text};
 use crate::passage::{self, Passage};
 use crate::redact::{Redaction, RedactionPass};
 use crate::{
-    CollectionInfo, Conversation, Deleted, Document, Error, Filter, ItemKind, PassageSizes,
-    Reference, Result, SourceInfo, SourceKind, Stored, Timestamp, Turn, graph, vectors,
+    CollectionInfo, Deleted, Document, Error, Filter, ItemKind, PassageSizes, Reference, Result,
+    SourceInfo, SourceKind, Stored, Timestamp, conversations, graph, hints, vectors,
 };
 
 /// The row of a source as far as writing needs it.
@@ -22,11 +22,11 @@ pub(crate) struct SourceRow {
     pub(crate) id: i64,
     pub(crate) kind: SourceKind,
     pub(crate) title: Option<String>,
-    collection: Option<String>,
+    pub(crate) collection: Option<String>,
     created: Timestamp,
     updated: Timestamp,
-    meta: Option<String>,
-    next_n: u32,
+    pub(crate) meta: Option<String>,
+    pub(crate) next_n: u32,
 }
 
 pub(crate) fn find(connection: &Connection, name: &str) -> Result<Option<SourceRow>> {
@@ -81,7 +81,7 @@ pub(crate) fn meta_text(field: &'static str, meta: &Value) -> Result<Option<Stri
     Ok(text)
 }
 
-fn check_optional_text(field: &'static str, text: Option<&str>) -> Result<()> {
+pub(crate) fn check_optional_text(field: &'static str, text: Option<&str>) -> Result<()> {
     text.map_or(Ok(()), |text| check_text(field, text))
 }
 
@@ -89,7 +89,7 @@ fn check_optional_key(field: &'static str, key: Option<&str>) -> Result<()> {
     key.map_or(Ok(()), |key| check_key(field, key))
 }
 
-fn find_of_kind(
+pub(crate) fn find_of_kind(
     connection: &Connection,
     id: &str,
     expected: SourceKind,
@@ -116,7 +116,7 @@ pub(crate) struct NewSource<'a> {
 }
 
 /// The number the first item of a new source gets.
-fn first_n(connection: &Connection) -> Result<u32> {
+pub(crate) fn first_n(connection: &Connection) -> Result<u32> {
     Ok(meta::get(connection, meta::FIRST_N)?.unwrap_or(0))
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn insert(connection: &Connection, source: &NewSource<'_>) -> Result<
     Ok(connection.last_insert_rowid())
 }
 
-fn next_number(n: &mut u32) -> Result<u32> {
+pub(crate) fn next_number(n: &mut u32) -> Result<u32> {
     let current = *n;
     *n = current
         .checked_add(1)
@@ -317,6 +317,7 @@ pub(crate) fn put_document(
         created,
         references,
         added,
+        changed: 0,
         unchanged,
         removed,
         observations_removed,
@@ -344,285 +345,6 @@ fn load_passages<'a>(connection: &Connection, source_id: i64) -> Result<OldPassa
             });
     }
     Ok(passages)
-}
-
-/// What makes two turns at the same time the same turn.
-type TurnKey<'a> = (Timestamp, &'a str, Option<&'a str>, Cow<'a, str>);
-
-/// Turns that were checked and redacted, which needs no transaction.
-pub(crate) struct CheckedTurns<'a> {
-    conversation: &'a Conversation,
-    turns: &'a [Turn],
-    title: Option<Cow<'a, str>>,
-    /// The outer `None` leaves what is stored, the inner one removes it.
-    meta: Option<Option<String>>,
-    texts: Vec<Cow<'a, str>>,
-    /// The metadata of each turn.
-    metadata: Vec<Option<String>>,
-    redacted: usize,
-}
-
-impl<'a> CheckedTurns<'a> {
-    pub(crate) fn new(
-        redaction: &Redaction,
-        conversation: &'a Conversation,
-        turns: &'a [Turn],
-    ) -> Result<Self> {
-        check_key("conversation.id", &conversation.id)?;
-        check_optional_key(
-            "conversation.collection",
-            conversation.collection.as_deref(),
-        )?;
-        for turn in turns {
-            check_key("turn.role", &turn.role)?;
-            check_optional_key("turn.author", turn.author.as_deref())?;
-        }
-        let mut redaction = RedactionPass::new(redaction);
-        let title = redaction.optional(conversation.title.as_deref())?;
-        check_optional_text("conversation.title", title.as_deref())?;
-        let meta = match &conversation.metadata {
-            Some(meta) => Some(meta_text("conversation.metadata", &redaction.json(meta)?)?),
-            None => None,
-        };
-        let mut texts = Vec::with_capacity(turns.len());
-        let mut metadata = Vec::with_capacity(turns.len());
-        for turn in turns {
-            metadata.push(meta_text(
-                "turn.metadata",
-                &redaction.json(&turn.metadata)?,
-            )?);
-            let text = redaction.text(&turn.text)?;
-            check_text("turn.text", &text)?;
-            texts.push(text);
-        }
-        Ok(Self {
-            conversation,
-            turns,
-            title,
-            meta,
-            texts,
-            metadata,
-            redacted: redaction.changed,
-        })
-    }
-
-    /// The passages of every turn.
-    pub(crate) fn passages(&self, sizes: &PassageSizes) -> Vec<Vec<Passage<'_>>> {
-        let texts = self.texts.iter();
-        texts.map(|text| passage::split(text, sizes)).collect()
-    }
-}
-
-pub(crate) fn put_turns(
-    connection: &Connection,
-    checked: &CheckedTurns<'_>,
-    passages: &[Vec<Passage<'_>>],
-) -> Result<Stored> {
-    let CheckedTurns {
-        conversation,
-        turns,
-        title,
-        meta,
-        texts,
-        metadata,
-        redacted,
-    } = checked;
-    let turns = *turns;
-
-    let now = Timestamp::now();
-    let times = || turns.iter().map(|turn| turn.time.unwrap_or(now));
-    let first_time = times().min().unwrap_or(now);
-    let last_time = times().max().unwrap_or(now);
-
-    let existing = find_of_kind(connection, &conversation.id, SourceKind::Conversation)?;
-    let created = existing.is_none();
-    let (source_id, mut next_n) = match &existing {
-        Some(row) => {
-            if let Some(title) = &title
-                && row.title.as_deref() != Some(title)
-            {
-                index::set_title(connection, row.id, Some(title))?;
-            }
-            (row.id, row.next_n)
-        }
-        None => {
-            let first_n = first_n(connection)?;
-            let source = NewSource {
-                kind: SourceKind::Conversation,
-                name: &conversation.id,
-                title: title.as_deref(),
-                collection: conversation.collection.as_deref(),
-                created: first_time,
-                updated: last_time,
-                meta: meta.as_ref().and_then(Option::as_deref),
-                next_n: first_n,
-            };
-            (insert(connection, &source)?, first_n)
-        }
-    };
-
-    let mut stored = if created {
-        HashMap::new()
-    } else {
-        load_turns_at(connection, source_id, turns)?
-    };
-    let mut position: i64 = connection
-        .prepare_cached("SELECT coalesce(max(position) + 1, 0) FROM passages WHERE source_id = ?1")?
-        .query_row([source_id], |row| row.get(0))?;
-
-    let mut references = Vec::with_capacity(turns.len());
-    let (mut added, mut unchanged, mut turns_changed) = (0, 0, false);
-    let contents = texts.iter().zip(metadata).zip(passages);
-    for (turn, ((text, metadata), passages)) in turns.iter().zip(contents) {
-        // Only a turn with a time of its own can be recognised. Without one, `ok` said twice is two turns.
-        let known = turn.time.and_then(|time| {
-            let key: TurnKey<'_> = (time, &turn.role, turn.author.as_deref(), text.clone());
-            stored.get_mut(&key).and_then(VecDeque::pop_front)
-        });
-        let n = match known {
-            Some(n) => {
-                unchanged += 1;
-                if metadata.is_some() {
-                    turns_changed |= connection
-                        .prepare_cached(
-                            "UPDATE turns SET metadata = ?3 \
-                             WHERE source_id = ?1 AND n = ?2 AND metadata IS NOT ?3",
-                        )?
-                        .execute(params![source_id, n, metadata])?
-                        > 0;
-                }
-                n
-            }
-            None => {
-                added += 1;
-                let n = next_number(&mut next_n)?;
-                let time = turn.time.unwrap_or(now);
-                insert_turn(connection, source_id, n, turn, time, metadata.as_deref())?;
-                for (part, passage) in (0..).zip(passages) {
-                    index::insert(
-                        connection,
-                        &NewPassage {
-                            source_id,
-                            position,
-                            n,
-                            part,
-                            heading: &passage.heading,
-                            text: passage.text,
-                        },
-                    )?;
-                    position += 1;
-                }
-                n
-            }
-        };
-        references.push(SourceKind::Conversation.item(&conversation.id, n));
-    }
-
-    // An empty call changes no times.
-    let (first_time, last_time) = if turns.is_empty() {
-        (None, None)
-    } else {
-        (Some(first_time.as_millis()), Some(last_time.as_millis()))
-    };
-    let source_changed = existing.is_some_and(|row| {
-        title.is_some() && row.title.as_deref() != title.as_deref()
-            || conversation.collection.is_some() && row.collection != conversation.collection
-            || meta.as_ref().is_some_and(|meta| row.meta != *meta)
-    });
-    connection
-        .prepare_cached(
-            "UPDATE sources SET next_n = ?2, collection = coalesce(?3, collection), \
-             metadata = CASE WHEN ?4 THEN ?5 ELSE metadata END, \
-             created = min(created, coalesce(?6, created)), \
-             updated = max(updated, coalesce(?7, updated)) WHERE id = ?1",
-        )?
-        .execute(params![
-            source_id,
-            next_n,
-            conversation.collection,
-            meta.is_some(),
-            meta.as_ref().and_then(Option::as_deref),
-            first_time,
-            last_time,
-        ])?;
-
-    Ok(Stored {
-        source: conversation.id.clone(),
-        created,
-        references,
-        added,
-        unchanged,
-        removed: 0,
-        observations_removed: 0,
-        metadata_changed: source_changed || turns_changed,
-        redacted: *redacted,
-    })
-}
-
-pub(crate) fn insert_turn(
-    connection: &Connection,
-    source_id: i64,
-    n: u32,
-    turn: &Turn,
-    time: Timestamp,
-    metadata: Option<&str>,
-) -> Result<()> {
-    connection
-        .prepare_cached(
-            "INSERT INTO turns (source_id, n, role, author, time, metadata) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?
-        .execute(params![
-            source_id,
-            n,
-            turn.role,
-            turn.author,
-            time.as_millis(),
-            metadata
-        ])?;
-    Ok(())
-}
-
-/// The stored turns that share a time with one of `turns`, with their numbers in order.
-fn load_turns_at<'a>(
-    connection: &Connection,
-    source_id: i64,
-    turns: &'a [Turn],
-) -> Result<HashMap<TurnKey<'a>, VecDeque<u32>>> {
-    let mut by_time: HashMap<Timestamp, Vec<&Turn>> = HashMap::new();
-    for turn in turns {
-        if let Some(time) = turn.time {
-            by_time.entry(time).or_default().push(turn);
-        }
-    }
-    let mut stored: HashMap<TurnKey<'a>, VecDeque<u32>> = HashMap::new();
-    // Without the hint SQLite prefers the primary key, which has the right order but reads the whole conversation for
-    // every time.
-    let mut statement = connection.prepare_cached(
-        "SELECT n, role, author FROM turns INDEXED BY turns_by_time \
-         WHERE source_id = ?1 AND time = ?2 ORDER BY n",
-    )?;
-    for (time, candidates) in by_time {
-        let mut rows = statement.query(params![source_id, time.as_millis()])?;
-        while let Some(row) = rows.next()? {
-            let n: u32 = row.get(0)?;
-            let role: String = row.get(1)?;
-            let author: Option<String> = row.get(2)?;
-            // Borrowing role and author from the caller's turn keeps the key cheap to look up.
-            let Some(turn) = candidates
-                .iter()
-                .find(|turn| turn.role == role && turn.author == author)
-            else {
-                continue;
-            };
-            let text = item_text(connection, source_id, n)?;
-            stored
-                .entry((time, &turn.role, turn.author.as_deref(), Cow::Owned(text)))
-                .or_default()
-                .push_back(n);
-        }
-    }
-    Ok(stored)
 }
 
 /// The row id of the source and the number of an existing passage or turn.
@@ -672,10 +394,11 @@ pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
         .prepare_cached("SELECT id FROM passages WHERE source_id = ?1")?
         .query_map([source.id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut vectors = 0;
+    let mut removed = Removed::default();
     for passage in &passages {
-        vectors += usize::from(index::delete(connection, *passage)?);
+        removed += index::delete(connection, *passage)?;
     }
+    removed.hints += hints::delete_of_source(connection, source.id)?;
     vectors::forget_model_if_unused(connection)?;
     let turns = connection
         .prepare_cached("DELETE FROM turns WHERE source_id = ?1")?
@@ -693,7 +416,8 @@ pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
     Ok(Deleted {
         passages: passages.len(),
         turns,
-        vectors,
+        vectors: removed.vectors,
+        hints: removed.hints,
         observations,
         entities,
         purged: false,
@@ -706,33 +430,14 @@ pub(crate) fn delete_turn(connection: &Connection, reference: &Reference) -> Res
         return Err(Error::invalid("reference", reason));
     }
     let (source, n) = resolve(connection, reference)?;
-    let facts = graph::remove_observations(connection, source, Some(n))?;
-    let passages: Vec<i64> = connection
-        .prepare_cached("SELECT id FROM passages WHERE source_id = ?1 AND n = ?2")?
-        .query_map(params![source, n], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut vectors = 0;
-    for passage in &passages {
-        vectors += usize::from(index::delete(connection, *passage)?);
-    }
-    vectors::forget_model_if_unused(connection)?;
-    let turns = connection
-        .prepare_cached("DELETE FROM turns WHERE source_id = ?1 AND n = ?2")?
-        .execute(params![source, n])?;
-    connection
-        .prepare_cached(
-            "UPDATE sources SET \
-             created = coalesce((SELECT min(time) FROM turns WHERE source_id = ?1), created), \
-             updated = coalesce((SELECT max(time) FROM turns WHERE source_id = ?1), updated) \
-             WHERE id = ?1",
-        )?
-        .execute([source])?;
+    let turn = conversations::delete_turn(connection, source, n)?;
     Ok(Deleted {
-        passages: passages.len(),
-        turns,
-        vectors,
-        observations: facts.observations,
-        entities: facts.entities,
+        passages: turn.passages,
+        turns: 1,
+        vectors: turn.removed.vectors,
+        hints: turn.removed.hints,
+        observations: turn.observations,
+        entities: turn.entities,
         purged: false,
     })
 }

@@ -1,6 +1,6 @@
 //! What a caller can plug in to use models of their own. The library has none and calls these only when asked to.
 
-use crate::{Error, Missing, PassageVector, Result, Store};
+use crate::{Error, Result, Store};
 
 /// Passages embedded and stored in one step of [`Store::embed_pending`].
 const EMBED_BATCH: usize = 256;
@@ -82,7 +82,8 @@ impl Store {
     /// Gives every passage without a vector one, and returns how many there were.
     ///
     /// The model runs outside of any transaction, so other reads and writes go on, and what was done before an error
-    /// stays. The texts are those of [`PendingVector::text_to_embed`](crate::PendingVector::text_to_embed).
+    /// stays. The texts are those of [`PendingVector::text_to_embed`](crate::PendingVector::text_to_embed). A passage that
+    /// changes while the model reads it is embedded again.
     ///
     /// # Errors
     ///
@@ -99,21 +100,8 @@ impl Store {
             let texts: Vec<String> = pending.iter().map(|p| p.text_to_embed()).collect();
             let vectors = embedder.embed_passages(&texts).map_err(Error::Model)?;
             check_count("vectors", vectors.len(), texts.len())?;
-            let vectors: Vec<PassageVector> = pending
-                .into_iter()
-                .zip(vectors)
-                .map(|(passage, vector)| {
-                    PassageVector::new(passage.reference, vector).part(passage.part)
-                })
-                .collect();
-            match self.put_vectors(embedder.model(), &vectors) {
-                Ok(()) => embedded += vectors.len(),
-                // A passage was replaced or deleted in the meantime. It is not pending any more, the others still are.
-                Err(Error::NotFound(
-                    Missing::Source(_) | Missing::Item(_) | Missing::Part { .. },
-                )) => {}
-                Err(error) => return Err(error),
-            }
+            embedded +=
+                self.put_embedded(embedder.model(), pending.into_iter().zip(vectors).collect())?;
         }
     }
 }

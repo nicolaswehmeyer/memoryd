@@ -20,6 +20,11 @@ pub(super) fn register(connection: &Connection) -> rusqlite::Result<()> {
         let time: Option<i64> = context.get(1)?;
         Ok(text::index_body(argument(context, 0)?, time, &languages))
     })?;
+    connection.create_scalar_function("memoryd_hints", 3, flags, |context| {
+        let languages = meta::parse_languages(argument(context, 2)?);
+        let hints = [argument(context, 0)?, argument(context, 1)?];
+        Ok(text::index_hints(hints, &languages))
+    })?;
     connection.create_scalar_function("memoryd_identifiers", 3, flags, |context| {
         Ok(text::index_identifiers([
             argument(context, 0)?,

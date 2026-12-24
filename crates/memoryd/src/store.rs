@@ -4,18 +4,19 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::calls::Calls;
+use crate::conversations::{self, CheckedTurns, Others};
 use crate::db::file::{Partial, with_suffix};
 use crate::db::{self, Database, index, meta};
 use crate::graph::{CheckedEntity, CheckedObservations};
 use crate::redact::RedactionPass;
-use crate::sources::{CheckedDocument, CheckedTurns};
+use crate::sources::CheckedDocument;
 use crate::vectors::{self, VectorCache};
 use crate::{
     CollectionInfo, Context, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error,
-    Filter, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Object, Observation,
-    Observed, Options, PassageSizes, PassageVector, PendingVector, Query, Reference, RelationSpec,
-    Rendering, Reranker, Result, SourceInfo, Stats, Stored, StoredTurn, Turn, context, graph, item,
-    search, sources, transfer,
+    Filter, Hint, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Object, Observation,
+    Observed, Options, Origin, PassageSizes, PassageVector, PendingHint, PendingVector, Query,
+    Reference, RelationSpec, Rendering, Reranker, Result, SourceInfo, Stats, Stored, StoredTurn,
+    Turn, context, graph, hints, item, search, sources, transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -176,6 +177,7 @@ impl Store {
                 observations: count("SELECT count(*) FROM observations")?,
                 edges: count("SELECT count(*) FROM edges")?,
                 vectors: count("SELECT count(*) FROM vectors")?,
+                hints: count("SELECT count(*) FROM hints")?,
                 vector_model: meta::get(connection, meta::VECTOR_MODEL)?,
                 vector_dimension: vectors::dimension(connection)?,
                 vector_min_similarity: vectors::min_similarity(connection)?,
@@ -268,7 +270,9 @@ impl Store {
     /// Adds turns to the end of a conversation, creating it if needed.
     ///
     /// A turn with a time that is already stored with the same role, author and text is recognised and not added
-    /// again, so a growing log can be passed as a whole each time. Turns without a time are always added.
+    /// again, so a growing log can be passed as a whole each time. A turn with a [key](Turn::key) is recognised by that:
+    /// when its content is another one, it is replaced and keeps its reference, and the text, the vector, the hints and the
+    /// observations it had are gone. Turns without a time and without a key are always added.
     ///
     /// The author is searched along with the text, but his name alone does not make a turn a hit.
     ///
@@ -288,8 +292,46 @@ impl Store {
         conversation: impl Into<Conversation>,
         turns: &[Turn],
     ) -> Result<Stored> {
+        self.write_turns(conversation.into(), turns, Others::Stay)
+    }
+
+    /// Makes a conversation consist of exactly these turns, creating it if needed. For a log that is kept elsewhere and
+    /// was edited, shortened or rewritten there.
+    ///
+    /// Compares the turns in their order with the stored ones, by [key](Turn::key) where they have one and else by role,
+    /// author, text and time, if one is given. What is the same keeps its reference, its vector, its hints and the
+    /// observations made from it. A turn whose key is known gets its new content under the same reference; when the text
+    /// is another one, what was derived from the old one goes. Stored turns that are not given are deleted.
+    ///
+    /// References say in which order turns came. So when a new turn stands before stored ones, those behind it are stored
+    /// again under new references. A log that only grows, shrinks or changes in place never comes to that.
+    ///
+    /// ```
+    /// # use memoryd::{Options, Store, Turn};
+    /// # let directory = tempfile::tempdir().unwrap();
+    /// # let store = Store::open(directory.path().join("memory.db"), Options::default())?;
+    /// let said = |key: &str, text: &str| Turn::new("user", text).key(key);
+    /// store.put_turns("chat", &[said("a", "Tuesday works."), said("b", "Bring the maps.")])?;
+    /// let edited = store.replace_turns("chat", &[said("a", "Friday works.")])?;
+    /// assert_eq!((edited.changed, edited.removed), (1, 1));
+    /// assert_eq!(store.turn("chat", "a")?.turn.text, "Friday works.");
+    /// # Ok::<(), memoryd::Error>(())
+    /// ```
+    pub fn replace_turns(
+        &self,
+        conversation: impl Into<Conversation>,
+        turns: &[Turn],
+    ) -> Result<Stored> {
+        self.write_turns(conversation.into(), turns, Others::Go)
+    }
+
+    fn write_turns(
+        &self,
+        conversation: Conversation,
+        turns: &[Turn],
+        others: Others,
+    ) -> Result<Stored> {
         let _call = self.calls.enter()?;
-        let conversation = conversation.into();
         let checked = CheckedTurns::new(&self.options.redaction, &conversation, turns)?;
         let sizes = self.database.read(meta::passage_sizes)?;
         let mut passages = checked.passages(&sizes);
@@ -298,7 +340,7 @@ impl Store {
             if current != sizes {
                 passages = checked.passages(&current);
             }
-            sources::put_turns(transaction, &checked, &passages)
+            conversations::put_turns(transaction, &checked, &passages, others)
         })
     }
 
@@ -343,6 +385,17 @@ impl Store {
             .read(|connection| item::turns(connection, conversation))
     }
 
+    /// The turn that was stored with this [key](Turn::key).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`](crate::Error::NotFound) when the conversation does not exist or no turn has the key.
+    pub fn turn(&self, conversation: &str, key: &str) -> Result<StoredTurn> {
+        let _call = self.calls.enter()?;
+        self.database
+            .read(|connection| conversations::turn_with_key(connection, conversation, key))
+    }
+
     /// The document or conversation with this id.
     pub fn source(&self, id: &str) -> Result<SourceInfo> {
         let _call = self.calls.enter()?;
@@ -370,6 +423,58 @@ impl Store {
     fn purge_after(&self, deleted: Deleted) -> Deleted {
         let purged = self.database.purge_log(DELETION_PATIENCE).unwrap_or(false);
         Deleted { purged, ..deleted }
+    }
+}
+
+/// Hints.
+impl Store {
+    /// Attaches [text that is searched and never returned](Hint) to passages, turns or sources, all or none. Replaces the
+    /// hints a target has. Returns how many were not stored like this already.
+    ///
+    /// References and passages stay as they are. The hints of a passage or a turn go with its text: when the document is
+    /// stored again with another text in this place, when the turn is replaced, or when it is deleted. Those of a source
+    /// stay until the source is deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`](crate::Error::NotFound) when a target does not exist, and
+    /// [`Error::InvalidInput`](crate::Error::InvalidInput) for an entity, which has
+    /// [aliases](crate::Entity::aliases) instead.
+    pub fn put_hints(&self, hints: &[Hint]) -> Result<usize> {
+        let _call = self.calls.enter()?;
+        let hints = hints::check(&self.options.redaction, hints)?;
+        let embedded = self.options.embed_hints;
+        self.database
+            .write(|transaction| hints::put(transaction, &hints, embedded))
+    }
+
+    /// Removes the hints of these targets, which are pending again then. Targets without hints are left alone.
+    pub fn delete_hints(&self, targets: &[Origin]) -> Result<Deleted> {
+        let _call = self.calls.enter()?;
+        let embedded = self.options.embed_hints;
+        let hints = self
+            .database
+            .write(|transaction| hints::delete(transaction, targets, embedded))?;
+        Ok(self.purge_after(Deleted {
+            hints,
+            ..Deleted::default()
+        }))
+    }
+
+    /// The hints of a passage, a turn or a source; `None` when it has none.
+    pub fn hint(&self, target: &Origin) -> Result<Option<String>> {
+        let _call = self.calls.enter()?;
+        self.database
+            .read(|connection| hints::get(connection, target))
+    }
+
+    /// Passages and turns without hints of their own that pass the filter, those of the oldest sources first. For a
+    /// caller who writes hints in the background: ask for a few, store something for each, and go on until there are
+    /// none.
+    pub fn pending_hints(&self, filter: &Filter, limit: usize) -> Result<Vec<PendingHint>> {
+        let _call = self.calls.enter()?;
+        self.database
+            .read(|connection| hints::pending(connection, filter, limit))
     }
 }
 
@@ -554,11 +659,23 @@ impl Store {
             .write(|transaction| vectors::set_min_similarity(transaction, similarity))
     }
 
-    /// Passages that have no vector yet, oldest first.
+    /// The vectors of texts that were handed out as pending. Returns how many were stored.
+    pub(crate) fn put_embedded(
+        &self,
+        model: &str,
+        embedded: Vec<(PendingVector, Vec<f32>)>,
+    ) -> Result<usize> {
+        let hints = self.options.embed_hints;
+        self.database
+            .write(|transaction| vectors::put_embedded(transaction, model, embedded, hints))
+    }
+
+    /// Passages that have no vector yet, oldest first. A passage is also listed when it has one and what was embedded has
+    /// changed since: the author of a turn, or its hints with [`Options::embed_hints`].
     pub fn pending_vectors(&self, limit: usize) -> Result<Vec<PendingVector>> {
         let _call = self.calls.enter()?;
         self.database
-            .read(|connection| vectors::pending(connection, limit))
+            .read(|connection| vectors::pending(connection, limit, self.options.embed_hints))
     }
 
     /// Removes all vectors, for example to change the model. Returns how many there were.

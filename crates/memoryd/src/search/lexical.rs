@@ -45,7 +45,7 @@ use std::rc::Rc;
 use rusqlite::{Connection, params};
 
 use super::candidates::{Candidate, Scored};
-use crate::db::index;
+use crate::db::index::{self, Tokens};
 use crate::sources::Scope;
 use crate::text::{Term, index_words, query_terms};
 use crate::{Language, Result, SourceKind, Tuning};
@@ -279,6 +279,9 @@ impl Matches {
 
 struct Scoring<'a> {
     passages: f64,
+    /// Words of the average passage as FTS5 counts them, which includes the hints.
+    fts5_length: f64,
+    /// The same without the hints. They are no part of the text, so many of them do not make it a long one.
     average_length: f64,
     /// Size of the store for the evidence.
     collection: f64,
@@ -312,9 +315,12 @@ struct Frequency {
 impl<'a> Scoring<'a> {
     fn new(connection: &Connection, tuning: &'a Tuning) -> Result<Self> {
         let totals = index::totals(connection)?;
+        let average = |tokens: u64| tokens as f64 / totals.passages.max(1) as f64;
         Ok(Self {
             passages: totals.passages as f64,
-            average_length: totals.tokens as f64 / totals.passages.max(1) as f64,
+            fts5_length: average(totals.tokens.all),
+            // A store can have passages with nothing but hints.
+            average_length: average(totals.tokens.text).max(1.0),
             collection: totals.passages.max(tuning.min_collection) as f64,
             tuning,
         })
@@ -444,7 +450,7 @@ impl<'a> Scoring<'a> {
         let weights = &self.tuning.columns;
         // The order of the joins is fixed because only the text index can start the search.
         let mut statement = connection.prepare_cached(
-            "SELECT f.rowid, p.source_id, -bm25(passages_fts, ?2, ?3, ?4, ?5, ?6), d.sz \
+            "SELECT f.rowid, p.source_id, -bm25(passages_fts, ?2, ?3, ?4, ?5, ?6, ?7), d.sz \
              FROM passages_fts f CROSS JOIN passages_fts_docsize d ON d.id = f.rowid \
              CROSS JOIN passages p ON p.id = f.rowid \
              WHERE passages_fts MATCH ?1 ORDER BY f.rowid",
@@ -455,20 +461,21 @@ impl<'a> Scoring<'a> {
             weights.heading,
             weights.body,
             weights.exact,
-            weights.author
+            weights.author,
+            weights.hints
         ])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
             let sizes = row.get_ref(3)?.as_blob().map_err(rusqlite::Error::from)?;
-            let length = index::token_count(sizes) as f64 / self.average_length;
             let score: f64 = row.get(2)?;
-            found.push((row.get(0)?, row.get(1)?, score, length));
+            found.push((row.get(0)?, row.get(1)?, score, Tokens::of_passage(sizes)));
         }
         let idf = self.fts5_idf(found.len() as f64);
         Ok(found
             .into_iter()
-            .map(|(passage, source, score, length)| {
-                let mentions = mentions(score / idf, length);
+            .map(|(passage, source, score, tokens)| {
+                let mentions = mentions(score / idf, tokens.all as f64 / self.fts5_length);
+                let length = tokens.text as f64 / self.average_length;
                 Frequency {
                     passage,
                     source,
@@ -558,7 +565,7 @@ fn pieces(connection: &Connection, source: i64, n: u32) -> Result<Vec<Piece>> {
         let sizes = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
         pieces.push(Piece {
             passage: row.get(0)?,
-            tokens: index::token_count(sizes),
+            tokens: Tokens::of_passage(sizes).text,
         });
     }
     Ok(pieces)
@@ -597,6 +604,7 @@ mod tests {
     fn scoring(tuning: &Tuning, passages: f64) -> Scoring<'_> {
         Scoring {
             passages,
+            fts5_length: 100.0,
             average_length: 100.0,
             collection: passages,
             tuning,

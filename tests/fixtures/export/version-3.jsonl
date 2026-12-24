@@ -1,0 +1,19 @@
+{"type":"memoryd","version":3,"languages":["en"],"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"first_n":0,"vector_model":"toy","vector_min_similarity":0.7}
+{"type":"source","id":"note","kind":"document","title":"Note","collection":"birds","created":"2026-01-01T12:00:00.000Z","updated":"2026-01-01T12:00:00.000Z","metadata":{"tags":["a",1]},"next_n":1}
+{"type":"passage","n":0,"heading":"","text":"The heron nests in March."}
+{"type":"hint","target":{"source":"note"},"text":"birds"}
+{"type":"hint","target":{"item":"doc:note#0"},"text":"breeding season, spring"}
+{"type":"source","id":"chat","kind":"conversation","title":null,"collection":null,"created":"2026-01-02T12:00:00.000Z","updated":"2026-01-03T12:00:00.000Z","metadata":null,"next_n":2}
+{"type":"turn","n":0,"role":"user","author":"Mira","time":"2026-01-02T12:00:00.000Z","parts":[{"heading":"","text":"Where does it nest?"}]}
+{"type":"turn","n":1,"role":"assistant","author":null,"time":"2026-01-03T12:00:00.000Z","metadata":{"model":"m-1"},"key":"m-17","parts":[{"heading":"","text":"By the weir."}]}
+{"type":"relation","name":"nests_in","kind":"state","half_life_days":null}
+{"type":"relation","name":"seen","kind":"event","half_life_days":12.5}
+{"type":"entity","id":"mira","kind":"person","name":"Mira","aliases":["Miri"],"attrs":{"a":1.5},"declared":true}
+{"type":"entity","id":"heron","kind":null,"name":"heron","aliases":[],"attrs":null,"declared":false}
+{"type":"entity","id":"miri","kind":null,"name":"miri","aliases":[],"attrs":null,"declared":false}
+{"type":"merge","duplicate":"miri","into":"mira"}
+{"type":"observation","subject":"heron","relation":"nests_in","object":{"value":"the weir"},"time":"2026-01-03T12:00:00.000Z","weight":0.5,"source":{"item":"doc:note#0"}}
+{"type":"observation","subject":"mira","relation":"seen","object":{"entity":"heron"},"time":"2026-01-04T12:00:00.000Z","weight":1.0,"source":{"source":"chat"}}
+{"type":"observation","subject":"miri","relation":"seen","object":{"entity":"heron"},"time":"2026-01-05T12:00:00.000Z","weight":1.0,"source":null}
+{"type":"vector","reference":"doc:note#0","part":0,"vector":[0.6,0.8]}
+{"type":"end","records":18}

@@ -4,10 +4,21 @@
 //! of its source, so the order matters in ways a trigger on `passages` cannot see: entries must be removed while the
 //! rows they were made from are still unchanged.
 
+use std::ops::RangeInclusive;
+
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::meta;
 use crate::Result;
+
+/// Writes the entries of the passages with the numbers from `?2` to `?3` of the source `?1`.
+const INSERT_ENTRIES: &str = "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints) \
+     SELECT id, title, heading, body, exact, author, hints FROM passage_index \
+     WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
+/// Removes the same entries, for which the rows they were made from have to be unchanged.
+const REMOVE_ENTRIES: &str = "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints) \
+     SELECT 'delete', id, title, heading, body, exact, author, hints FROM passage_index \
+     WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
 
 pub(crate) struct NewPassage<'a> {
     pub(crate) source_id: i64,
@@ -35,8 +46,8 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
     let id = connection.last_insert_rowid();
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author) \
-             SELECT id, title, heading, body, exact, author FROM passage_index WHERE id = ?1",
+            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints) \
+             SELECT id, title, heading, body, exact, author, hints FROM passage_index WHERE id = ?1",
         )?
         .execute([id])?;
     connection
@@ -45,12 +56,33 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
     Ok(())
 }
 
-/// Removes a passage with its index entry and its vector. Returns whether it had a vector.
-pub(crate) fn delete(connection: &Connection, id: i64) -> Result<bool> {
+/// What went with a passage.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Removed {
+    pub(crate) vectors: usize,
+    pub(crate) hints: usize,
+}
+
+impl std::ops::AddAssign for Removed {
+    fn add_assign(&mut self, other: Self) {
+        self.vectors += other.vectors;
+        self.hints += other.hints;
+    }
+}
+
+/// Removes a passage with its index entry, its hints and its vector.
+pub(crate) fn delete(connection: &Connection, id: i64) -> Result<Removed> {
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author) \
-             SELECT 'delete', id, title, heading, body, exact, author FROM passage_index WHERE id = ?1",
+            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints) \
+             SELECT 'delete', id, title, heading, body, exact, author, hints FROM passage_index WHERE id = ?1",
+        )?
+        .execute([id])?;
+    // The entry of the first piece was the only one with them.
+    let hints = connection
+        .prepare_cached(
+            "DELETE FROM hints WHERE (source_id, n) IN \
+             (SELECT source_id, n FROM passages WHERE id = ?1 AND part = 0)",
         )?
         .execute([id])?;
     let vectors = connection
@@ -65,7 +97,22 @@ pub(crate) fn delete(connection: &Connection, id: i64) -> Result<bool> {
     connection
         .prepare_cached("DELETE FROM passages WHERE id = ?1")?
         .execute([id])?;
-    Ok(vectors > 0)
+    Ok(Removed { vectors, hints })
+}
+
+/// Runs `change` between removing and writing the index entries of the items with these numbers, for a change to
+/// something that is part of the entries.
+pub(crate) fn replace_entries(
+    connection: &Connection,
+    source_id: i64,
+    items: RangeInclusive<u32>,
+    change: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let items = params![source_id, items.start(), items.end()];
+    connection.prepare_cached(REMOVE_ENTRIES)?.execute(items)?;
+    change()?;
+    connection.prepare_cached(INSERT_ENTRIES)?.execute(items)?;
+    Ok(())
 }
 
 /// Changes the title of a source and the index entries of all its passages.
@@ -74,30 +121,43 @@ pub(crate) fn set_title(
     source_id: i64,
     title: Option<&str>,
 ) -> Result<()> {
-    connection
-        .prepare_cached(
-            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author) \
-             SELECT 'delete', id, title, heading, body, exact, author FROM passage_index \
-             WHERE id IN (SELECT id FROM passages WHERE source_id = ?1)",
-        )?
-        .execute([source_id])?;
-    connection
-        .prepare_cached("UPDATE sources SET title = ?2 WHERE id = ?1")?
-        .execute(params![source_id, title])?;
-    connection
-        .prepare_cached(
-            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author) \
-             SELECT id, title, heading, body, exact, author FROM passage_index \
-             WHERE id IN (SELECT id FROM passages WHERE source_id = ?1)",
-        )?
-        .execute([source_id])?;
-    Ok(())
+    replace_entries(connection, source_id, 0..=u32::MAX, || {
+        connection
+            .prepare_cached("UPDATE sources SET title = ?2 WHERE id = ?1")?
+            .execute(params![source_id, title])?;
+        Ok(())
+    })
 }
 
 /// Size of the text index.
 pub(crate) struct Totals {
     pub(crate) passages: u64,
-    pub(crate) tokens: u64,
+    pub(crate) tokens: Tokens,
+}
+
+/// Numbers of tokens in the text index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tokens {
+    pub(crate) all: u64,
+    /// Without the hints, which are no part of the length of a text.
+    pub(crate) text: u64,
+}
+
+impl Tokens {
+    /// From one number for each column. The last one has the hints.
+    fn read(columns: impl Iterator<Item = u64>) -> Self {
+        let mut tokens = Self::default();
+        for column in columns {
+            tokens.text = tokens.all;
+            tokens.all += column;
+        }
+        tokens
+    }
+
+    /// Of a passage, from its row in the FTS5 table `passages_fts_docsize`.
+    pub(crate) fn of_passage(sizes: &[u8]) -> Self {
+        Self::read(varints(sizes))
+    }
 }
 
 /// Reads the totals FTS5 itself keeps for BM25: its "averages record", the number of rows followed by the number of
@@ -111,13 +171,8 @@ pub(crate) fn totals(connection: &Connection) -> Result<Totals> {
     let mut numbers = varints(&record);
     Ok(Totals {
         passages: numbers.next().unwrap_or(0),
-        tokens: numbers.sum(),
+        tokens: Tokens::read(numbers),
     })
-}
-
-/// Number of tokens of a passage from its row in the FTS5 table `passages_fts_docsize`, one number per column.
-pub(crate) fn token_count(sizes: &[u8]) -> u64 {
-    varints(sizes).sum()
 }
 
 /// Numbers in the variable-length format of SQLite: big-endian groups of seven bits, all but the last marked with the
@@ -152,7 +207,7 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<()> {
 mod tests {
     use proptest::prelude::*;
 
-    use crate::{Conversation, Document, Language, Options, Query, Store, Turn};
+    use crate::{Conversation, Document, Hint, Language, Options, Origin, Query, Store, Turn};
 
     /// Compares every index entry with what the passages would give now.
     fn check(store: &Store) {
@@ -169,13 +224,14 @@ mod tests {
                     .query_map([], |row| row.get(0))?
                     .collect::<rusqlite::Result<_>>()?;
                 assert_eq!(totals.passages, sizes.len() as u64);
-                assert_eq!(
-                    totals.tokens,
+                let tokens = |of: fn(super::Tokens) -> u64| -> u64 {
+                    let sizes = sizes.iter();
                     sizes
-                        .iter()
-                        .map(|sizes| super::token_count(sizes))
-                        .sum::<u64>()
-                );
+                        .map(|sizes| of(super::Tokens::of_passage(sizes)))
+                        .sum()
+                };
+                assert_eq!(totals.tokens.all, tokens(|tokens| tokens.all));
+                assert_eq!(totals.tokens.text, tokens(|tokens| tokens.text));
                 Ok(())
             })
             .unwrap();
@@ -246,6 +302,16 @@ mod tests {
                 };
                 store.put_turns(conversation, &[Turn::new("user", text.clone())]).unwrap();
                 check(&store);
+                // Hints for a source and a piece of it, and a turn that changes under its key.
+                store
+                    .put_hints(&[
+                        Hint::new(Origin::Source("d".to_owned()), title.clone()),
+                        Hint::new(Origin::Item(store.turns("t").unwrap()[0].reference.clone()), text.clone()),
+                    ])
+                    .unwrap();
+                check(&store);
+                store.replace_turns("k", &[Turn::new(format!("role{n}"), text.clone()).key("a")]).unwrap();
+                check(&store);
                 if n % 2 == 0 {
                     store.set_languages(&[Language::German, Language::French]).unwrap();
                 } else {
@@ -253,8 +319,10 @@ mod tests {
                 }
                 check(&store);
             }
-            store.delete_source("t").unwrap();
-            check(&store);
+            for source in ["k", "t"] {
+                store.delete_source(source).unwrap();
+                check(&store);
+            }
             store.delete_source("d").unwrap();
             check(&store);
         }

@@ -115,20 +115,11 @@ pub(crate) fn open(connection: &Connection, reference: &Reference) -> Result<Ite
             }))
         }
         SourceKind::Conversation => {
-            let near = |sql| near_turn(connection, sql, source_id, id, n);
+            let near = |condition| near_turn(connection, condition, source_id, id, n);
             Ok(Item::Turn(TurnItem {
-                turn: near(
-                    "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 AND n = ?2",
-                )?
-                .ok_or_else(|| Error::missing(reference))?,
-                before: near(
-                    "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 AND n < ?2 \
-                     ORDER BY n DESC LIMIT 1",
-                )?,
-                after: near(
-                    "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 AND n > ?2 \
-                     ORDER BY n LIMIT 1",
-                )?,
+                turn: near("n = ?2")?.ok_or_else(|| Error::missing(reference))?,
+                before: near("n < ?2 ORDER BY n DESC LIMIT 1")?,
+                after: near("n > ?2 ORDER BY n LIMIT 1")?,
                 source,
             }))
         }
@@ -156,9 +147,9 @@ pub(crate) fn document(connection: &Connection, id: &str) -> Result<Document> {
 /// Every turn of a conversation in order.
 pub(crate) fn turns(connection: &Connection, id: &str) -> Result<Vec<StoredTurn>> {
     let (source_id, _) = sources::info_of_kind(connection, id, SourceKind::Conversation)?;
-    let mut statement = connection.prepare_cached(
-        "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 ORDER BY n",
-    )?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {TURN_COLUMNS} FROM turns WHERE source_id = ?1 ORDER BY n"
+    ))?;
     let mut rows = statement.query([source_id])?;
     let mut turns = Vec::new();
     while let Some(row) = rows.next()? {
@@ -190,20 +181,25 @@ fn passage(
 
 fn near_turn(
     connection: &Connection,
-    sql: &str,
+    condition: &str,
     source_id: i64,
     id: &str,
     n: u32,
 ) -> Result<Option<StoredTurn>> {
-    let mut statement = connection.prepare_cached(sql)?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {TURN_COLUMNS} FROM turns WHERE source_id = ?1 AND {condition}"
+    ))?;
     let mut rows = statement.query(params![source_id, n])?;
     rows.next()?
         .map(|row| stored_turn(connection, source_id, id, row))
         .transpose()
 }
 
-/// Reads a row of number, role, author, time and metadata and adds the text.
-fn stored_turn(
+/// What [`stored_turn`] reads.
+pub(crate) const TURN_COLUMNS: &str = "n, role, author, time, metadata, key";
+
+/// Reads a row of [`TURN_COLUMNS`] and adds the text.
+pub(crate) fn stored_turn(
     connection: &Connection,
     source_id: i64,
     id: &str,
@@ -218,6 +214,7 @@ fn stored_turn(
             time: Some(timestamp(row, 3)?),
             text: item_text(connection, source_id, n)?,
             metadata: parse_meta(row.get(4)?)?,
+            key: row.get(5)?,
         },
     })
 }

@@ -51,7 +51,7 @@
 //!
 //! - Types that calls return, and enums, are marked `#[non_exhaustive]` and can gain fields or variants in a minor
 //!   release.
-//! - Types that calls take ([`Document`], [`Conversation`], [`Turn`], [`Entity`], [`Observation`], [`RelationSpec`],
+//! - Types that calls take ([`Document`], [`Conversation`], [`Turn`], [`Hint`], [`Entity`], [`Observation`], [`RelationSpec`],
 //!   [`PassageVector`], [`Query`], [`Filter`], [`NeighborQuery`], [`Channels`], [`ChannelWeights`], [`Options`]) can get
 //!   new fields in a minor release too. Build them with their constructor and the methods named like the fields. A
 //!   struct literal must end with `..` and such a value, for example `..Query::new("text")`.
@@ -69,9 +69,11 @@ struct Readme;
 
 mod calls;
 mod context;
+mod conversations;
 mod db;
 mod error;
 mod graph;
+mod hints;
 mod hooks;
 mod item;
 mod model;
@@ -93,6 +95,7 @@ pub use graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Object, Observation, Observed,
     Origin, RelationKind, RelationSpec,
 };
+pub use hints::{Hint, PendingHint};
 pub use hooks::{Embedder, ModelError, Reranker};
 pub use item::{EntityItem, Item, Passage, PassageItem, StoredTurn, TurnItem};
 pub use model::{

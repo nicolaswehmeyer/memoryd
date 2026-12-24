@@ -1,7 +1,7 @@
 //! Export and import as JSON Lines.
 //!
 //! The first line is a header, the last one counts the records between them, so a file that was cut off is noticed.
-//! Sources come with their passages or turns, then relations, entities, merges, observations and vectors. Edges are
+//! Sources come with their passages or turns and their hints, then relations, entities, merges, observations and vectors. Edges are
 //! not written because they follow from the observations.
 //!
 //! The records are types of their own and not those of the API, so that a change to the API cannot change the format.
@@ -12,6 +12,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::conversations::insert_turn;
 use crate::db::index::{self, NewPassage};
 use crate::db::meta;
 use crate::graph::{CheckedEntity, CheckedObservations};
@@ -20,13 +21,13 @@ use crate::redact::{Redaction, RedactionPass};
 use crate::sources::{self, NewSource, meta_text, parse_meta, timestamp};
 use crate::vectors::{self, PassageVector};
 use crate::{
-    Entity, Error, Language, Object, Observation, Origin, PassageSizes, Reference, RelationKind,
-    RelationSpec, Result, SourceKind, Timestamp, Turn, graph,
+    Entity, Error, Hint, Language, Object, Observation, Origin, PassageSizes, Reference,
+    RelationKind, RelationSpec, Result, SourceKind, Timestamp, Turn, graph, hints,
 };
 
 /// Raise this when the meaning of a record changes or a field is added that a reader must not ignore.
-/// Version 1 had no metadata for turns, and that of a source was called `meta`.
-const FORMAT_VERSION: u32 = 2;
+/// Version 1 had no metadata for turns, and that of a source was called `meta`. Version 2 had no hints and no keys.
+const FORMAT_VERSION: u32 = 3;
 /// Longest line an import reads. A text may have [`MAX_TEXT_BYTES`](crate::model::MAX_TEXT_BYTES), and JSON needs up to
 /// six bytes for one.
 const MAX_LINE_BYTES: u64 = 8 * crate::model::MAX_TEXT_BYTES as u64;
@@ -72,7 +73,14 @@ enum Record {
         time: Timestamp,
         #[serde(default, skip_serializing_if = "Value::is_null")]
         metadata: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
         parts: Vec<Piece>,
+    },
+    /// About the source above or one of its items.
+    Hint {
+        target: Place,
+        text: String,
     },
     Relation {
         name: String,
@@ -165,12 +173,30 @@ enum Target {
     Value(String),
 }
 
-/// Where an observation was found.
+/// Where an observation was found, or what a hint is about.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Place {
     Item(Reference),
     Source(String),
+}
+
+impl From<Origin> for Place {
+    fn from(origin: Origin) -> Self {
+        match origin {
+            Origin::Item(reference) => Self::Item(reference),
+            Origin::Source(id) => Self::Source(id),
+        }
+    }
+}
+
+impl From<Place> for Origin {
+    fn from(place: Place) -> Self {
+        match place {
+            Place::Item(reference) => Self::Item(reference),
+            Place::Source(id) => Self::Source(id),
+        }
+    }
 }
 
 pub(crate) fn export(connection: &Connection, writer: &mut dyn Write) -> Result<()> {
@@ -228,8 +254,9 @@ fn export_sources(connection: &Connection, output: &mut Output<'_>) -> Result<()
     while let Some(row) = rows.next()? {
         let source_id: i64 = row.get(0)?;
         let kind = SourceKind::parse(&row.get::<_, String>(2)?)?;
+        let id: String = row.get(1)?;
         output.write(&Record::Source {
-            id: row.get(1)?,
+            id: id.clone(),
             kind,
             title: row.get(3)?,
             collection: row.get(4)?,
@@ -241,6 +268,12 @@ fn export_sources(connection: &Connection, output: &mut Output<'_>) -> Result<()
         match kind {
             SourceKind::Document => export_passages(connection, source_id, output)?,
             SourceKind::Conversation => export_turns(connection, source_id, output)?,
+        }
+        for hint in hints::of_source(connection, kind, &id, source_id)? {
+            output.write(&Record::Hint {
+                target: hint.target.into(),
+                text: hint.text,
+            })?;
         }
     }
     Ok(())
@@ -265,7 +298,7 @@ fn export_passages(connection: &Connection, source_id: i64, output: &mut Output<
 
 fn export_turns(connection: &Connection, source_id: i64, output: &mut Output<'_>) -> Result<()> {
     let mut turns = connection.prepare_cached(
-        "SELECT n, role, author, time, metadata FROM turns WHERE source_id = ?1 ORDER BY n",
+        "SELECT n, role, author, time, metadata, key FROM turns WHERE source_id = ?1 ORDER BY n",
     )?;
     let mut pieces = connection.prepare_cached(
         "SELECT heading, text FROM passages WHERE source_id = ?1 AND n = ?2 ORDER BY part",
@@ -287,6 +320,7 @@ fn export_turns(connection: &Connection, source_id: i64, output: &mut Output<'_>
             author: row.get(2)?,
             time: timestamp(row, 3)?,
             metadata: parse_meta(row.get(4)?)?,
+            key: row.get(5)?,
             parts,
         })?;
     }
@@ -343,10 +377,7 @@ fn export_graph(connection: &Connection, output: &mut Output<'_>) -> Result<()> 
                 .at
                 .ok_or_else(|| Error::corrupt("an observation has no time"))?,
             weight: observation.weight,
-            source: observation.source.map(|origin| match origin {
-                Origin::Item(reference) => Place::Item(reference),
-                Origin::Source(id) => Place::Source(id),
-            }),
+            source: observation.source.map(Place::from),
         })?;
     }
     Ok(())
@@ -538,11 +569,15 @@ impl Import<'_> {
                 author,
                 time,
                 metadata,
+                key,
                 parts,
             } => {
                 check_key("turn.role", &role)?;
                 if let Some(author) = &author {
                     check_key("turn.author", author)?;
+                }
+                if let Some(key) = &key {
+                    check_key("turn.key", key)?;
                 }
                 if parts.is_empty() {
                     return Err(malformed("a turn without parts"));
@@ -550,13 +585,20 @@ impl Import<'_> {
                 let source = self.current(SourceKind::Conversation)?.id;
                 let turn = Turn {
                     author,
+                    key,
                     ..Turn::new(role, "")
                 };
                 // Before its pieces, because the author is part of their index entries.
                 let metadata = RedactionPass::new(self.redaction).json(&metadata)?;
                 let metadata = meta_text("turn.metadata", &metadata)?;
-                sources::insert_turn(self.connection, source, n, &turn, time, metadata.as_deref())?;
+                insert_turn(self.connection, source, n, &turn, time, metadata.as_deref())?;
                 self.pieces(SourceKind::Conversation, n, &parts)
+            }
+            Record::Hint { target, text } => {
+                let hint = [Hint::new(target.into(), text)];
+                let checked = hints::check(self.redaction, &hint)?;
+                hints::put(self.connection, &checked, false)?;
+                Ok(())
             }
             Record::Relation {
                 name,
@@ -611,10 +653,7 @@ impl Import<'_> {
                     },
                     at: Some(time),
                     weight,
-                    source: source.map(|found| match found {
-                        Place::Item(reference) => Origin::Item(reference),
-                        Place::Source(id) => Origin::Source(id),
-                    }),
+                    source: source.map(Origin::from),
                 });
                 if self.observations.len() == BATCH {
                     self.flush()?;

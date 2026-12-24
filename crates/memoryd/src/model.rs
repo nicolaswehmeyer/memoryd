@@ -188,6 +188,10 @@ pub struct Turn {
     /// Anything the caller wants to keep with the turn, for example the id of a tool call. Not searched.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub metadata: Value,
+    /// An id the caller has for the turn, unique within the conversation. A turn that is stored again under its key is
+    /// recognised by it, also when its text has changed. Not searched, and not redacted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl Turn {
@@ -199,6 +203,7 @@ impl Turn {
             time: None,
             text: text.into(),
             metadata: Value::Null,
+            key: None,
         }
     }
 
@@ -219,9 +224,16 @@ impl Turn {
         self.metadata = metadata.into();
         self
     }
+
+    /// Sets [`key`](Self::key).
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
 }
 
-/// What a call to [`put_document`](crate::Store::put_document) or [`put_turns`](crate::Store::put_turns) did.
+/// What a call to [`put_document`](crate::Store::put_document), [`put_turns`](crate::Store::put_turns) or
+/// [`replace_turns`](crate::Store::replace_turns) did.
 ///
 /// Items are passages of a document or turns of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,12 +247,16 @@ pub struct Stored {
     pub references: Vec<Reference>,
     /// Items written.
     pub added: usize,
+    /// Turns that were stored under the same [key](Turn::key) with another text, author, role or time. They keep their
+    /// reference.
+    pub changed: usize,
     /// Items that were already stored exactly like this. Says nothing about the source itself, see
     /// [`metadata_changed`](Self::metadata_changed).
     pub unchanged: usize,
-    /// Passages of the previous version of a document that are gone.
+    /// Passages of the previous version of a document that are gone, or turns that
+    /// [`replace_turns`](crate::Store::replace_turns) removed.
     pub removed: usize,
-    /// Observations that were derived from removed passages and are gone with them.
+    /// Observations that were derived from text that is gone, and are gone with it.
     pub observations_removed: usize,
     /// True when the source existed and its title, collection or metadata is another one now, or a document got another
     /// time from the caller.
@@ -259,6 +275,8 @@ pub struct Deleted {
     pub turns: usize,
     /// Vectors.
     pub vectors: usize,
+    /// [Hints](crate::Hint).
+    pub hints: usize,
     /// Observations.
     pub observations: usize,
     /// Entities, including those that only existed because of a removed observation.
@@ -435,6 +453,8 @@ pub struct Stats {
     pub edges: u64,
     /// Passages with a vector.
     pub vectors: u64,
+    /// Passages, turns and sources with [hints](crate::Hint), those included for which there is nothing to say.
+    pub hints: u64,
     /// The model the vectors come from.
     pub vector_model: Option<String>,
     /// The dimension of the vectors.

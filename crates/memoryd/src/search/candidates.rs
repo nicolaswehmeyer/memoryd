@@ -4,9 +4,10 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::rc::Rc;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
 
-use crate::sources::{Scope, timestamp};
+use crate::sources::{Scope, parse_meta, timestamp};
 use crate::{ItemKind, Reference, Result, SourceKind, Timestamp};
 
 /// A passage with a score; the order puts higher scores first and older passages first among equals.
@@ -66,6 +67,7 @@ pub(super) struct Candidate {
     pub(super) time: Timestamp,
     pub(super) role: Option<String>,
     pub(super) author: Option<String>,
+    pub(super) key: Option<String>,
 }
 
 impl Candidate {
@@ -77,6 +79,19 @@ impl Candidate {
         Ok(connection
             .prepare_cached("SELECT text FROM passages WHERE id = ?1")?
             .query_row([self.id], |row| row.get(0))?)
+    }
+
+    /// The metadata of the source and that of the turn.
+    pub(super) fn metadata(&self, connection: &Connection) -> Result<(Value, Value)> {
+        let (source, turn) = connection
+            .prepare_cached(
+                "SELECT s.metadata, t.metadata FROM sources s \
+                 LEFT JOIN turns t ON t.source_id = s.id AND t.n = ?2 WHERE s.id = ?1",
+            )?
+            .query_row(params![self.source_id, self.n], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        Ok((parse_meta(source)?, parse_meta(turn)?))
     }
 
     pub(super) fn item_kind(&self) -> ItemKind {
@@ -139,7 +154,7 @@ fn load(connection: &Connection, passage: i64) -> Result<Option<Candidate>> {
     let row = connection
         .prepare_cached(
             "SELECT p.source_id, s.kind, s.name, s.title, s.collection, p.position, p.n, p.heading, \
-                    coalesce(t.time, s.updated), t.role, t.author \
+                    coalesce(t.time, s.updated), t.role, t.author, t.key \
              FROM passages p JOIN sources s ON s.id = p.source_id \
              LEFT JOIN turns t ON t.source_id = p.source_id AND t.n = p.n WHERE p.id = ?1",
         )?
@@ -159,6 +174,7 @@ fn load(connection: &Connection, passage: i64) -> Result<Option<Candidate>> {
                     time: timestamp(row, 8)?,
                     role: row.get(9)?,
                     author: row.get(10)?,
+                    key: row.get(11)?,
                 },
             ))
         })

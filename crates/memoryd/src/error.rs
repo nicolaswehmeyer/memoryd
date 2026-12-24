@@ -29,7 +29,8 @@ pub enum Error {
         /// |---|---|
         /// | [`Document`](crate::Document) | `document.id`, `document.title`, `document.text`, `document.collection`, `document.metadata` |
         /// | [`Conversation`](crate::Conversation) | `conversation.id`, `conversation.title`, `conversation.collection`, `conversation.metadata` |
-        /// | [`Turn`](crate::Turn) | `turn.role`, `turn.author`, `turn.text`, `turn.metadata` |
+        /// | [`Turn`](crate::Turn) | `turn.role`, `turn.author`, `turn.text`, `turn.metadata`, `turn.key` |
+        /// | [`Hint`](crate::Hint) | `hint.target`, `hint.text` |
         /// | [`Entity`](crate::Entity) | `entity.id`, `entity.kind`, `entity.name`, `entity.aliases`, `entity.attrs` |
         /// | [`Observation`](crate::Observation) | `observation.subject`, `observation.relation`, `observation.object`, `observation.weight`, `observation.at` |
         /// | [`RelationSpec`](crate::RelationSpec) | `relation.name`, `relation.half_life_days` |
@@ -148,6 +149,13 @@ pub enum Missing {
         /// The piece asked for.
         part: u32,
     },
+    /// No turn of the conversation has this [key](crate::Turn::key).
+    Key {
+        /// The conversation.
+        conversation: String,
+        /// The key asked for.
+        key: String,
+    },
     /// No entity has this id.
     Entity(String),
     /// No observation of this subject and relation is stored exactly like the one given.
@@ -165,6 +173,9 @@ impl fmt::Display for Missing {
             Self::Source(id) => write!(f, "source {id:?}"),
             Self::Item(reference) => write!(f, "{reference}"),
             Self::Part { reference, part } => write!(f, "{reference} part {part}"),
+            Self::Key { conversation, key } => {
+                write!(f, "a turn with the key {key:?} in {conversation:?}")
+            }
             Self::Entity(id) => write!(f, "entity {id:?}"),
             Self::Observation { subject, relation } => {
                 write!(

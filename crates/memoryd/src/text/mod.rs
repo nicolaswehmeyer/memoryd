@@ -93,6 +93,19 @@ pub(crate) fn index_identifiers<'a>(texts: impl IntoIterator<Item = &'a str>) ->
     out
 }
 
+/// The words and the identifiers of hints, which have one column for both.
+pub(crate) fn index_hints<'a>(
+    hints: impl IntoIterator<Item = &'a str> + Clone,
+    languages: &[Language],
+) -> String {
+    let mut out = String::new();
+    for hint in hints.clone() {
+        push(&mut out, &index_words(hint, languages));
+    }
+    push(&mut out, &index_identifiers(hints));
+    out.trim().to_owned()
+}
+
 /// A word of a text in the form entity names are compared in, with its byte range in the original.
 #[derive(Debug)]
 pub(crate) struct NameWord {

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rusqlite::Connection;
+use serde_json::Value;
 
 use super::candidates::Candidate;
 use super::{Found, Hit, Item, reference};
@@ -36,7 +37,7 @@ impl Group {
         })
     }
 
-    fn into_hit(self) -> Hit {
+    fn into_hit(self, connection: &Connection, metadata: bool) -> Result<Hit> {
         let best = reference(&self.best.item);
         let references = self
             .passages
@@ -59,27 +60,40 @@ impl Group {
             time: Some(item.time()),
             role: None,
             author: None,
+            key: None,
+            source_metadata: Value::Null,
+            turn_metadata: Value::Null,
             text: self.text,
             truncated: self.truncated,
             channels,
             scores,
         };
-        match item {
+        Ok(match item {
             Item::Entity(card) => Hit {
                 title: Some(card.entity.name),
                 ..hit
             },
-            Item::Passage(candidate) => Hit {
-                kind: candidate.item_kind(),
-                source: Some(candidate.source.clone()),
-                title: candidate.title.clone(),
-                heading: Some(candidate.heading.clone()).filter(|heading| !heading.is_empty()),
-                collection: candidate.collection.clone(),
-                role: candidate.role.clone(),
-                author: candidate.author.clone(),
-                ..hit
-            },
-        }
+            Item::Passage(candidate) => {
+                let (source_metadata, turn_metadata) = if metadata {
+                    candidate.metadata(connection)?
+                } else {
+                    Default::default()
+                };
+                Hit {
+                    kind: candidate.item_kind(),
+                    source: Some(candidate.source.clone()),
+                    title: candidate.title.clone(),
+                    heading: Some(candidate.heading.clone()).filter(|heading| !heading.is_empty()),
+                    collection: candidate.collection.clone(),
+                    role: candidate.role.clone(),
+                    author: candidate.author.clone(),
+                    key: candidate.key.clone(),
+                    source_metadata,
+                    turn_metadata,
+                    ..hit
+                }
+            }
+        })
     }
 }
 
@@ -127,8 +141,12 @@ impl<'a> Packer<'a> {
             .collect()
     }
 
-    pub(super) fn finish(self) -> Vec<Hit> {
-        self.groups.into_iter().map(Group::into_hit).collect()
+    /// The hits, with the metadata of their sources and turns if that is asked for.
+    pub(super) fn finish(self, metadata: bool) -> Result<Vec<Hit>> {
+        let groups = self.groups.into_iter();
+        groups
+            .map(|group| group.into_hit(self.connection, metadata))
+            .collect()
     }
 
     /// Takes finds in order until there are `limit` hits. The budget is spent in the same order: a passage that continues

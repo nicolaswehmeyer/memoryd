@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::vectors::check_query;
 use crate::{Error, Filter, ItemKind, Reference, Result, Timestamp};
@@ -249,6 +250,9 @@ pub struct Query {
     /// Adds up to this many of the most recently updated sources after the hits, whatever they are about. A document
     /// is shown with its start, a conversation with its last turn.
     pub recent: usize,
+    /// Whether hits come with the metadata of their source and of their turn. Off by default, because it can be larger
+    /// than the text and does not count for the budget.
+    pub metadata: bool,
     /// Which channels take part.
     pub channels: Channels,
     /// How their rankings become one.
@@ -286,6 +290,7 @@ impl Default for Query {
             per_source: Self::DEFAULT_PER_SOURCE,
             filter: Filter::default(),
             recent: 0,
+            metadata: false,
             channels: Channels::default(),
             fusion: Fusion::default(),
             min_evidence: None,
@@ -367,6 +372,12 @@ impl Query {
     /// Sets [`recent`](Self::recent).
     pub fn recent(mut self, recent: usize) -> Self {
         self.recent = recent;
+        self
+    }
+
+    /// Sets [`metadata`](Self::metadata).
+    pub fn metadata(mut self, metadata: bool) -> Self {
+        self.metadata = metadata;
         self
     }
 
@@ -534,6 +545,15 @@ pub struct Hit {
     pub role: Option<String>,
     /// Author, for a turn that has one.
     pub author: Option<String>,
+    /// The id the caller has given the turn, see [`Turn::key`](crate::Turn::key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The metadata of the source, if [`Query::metadata`] asks for it; null without any.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub source_metadata: Value,
+    /// The metadata of the turn itself, if [`Query::metadata`] asks for it; null for everything else.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub turn_metadata: Value,
     /// The passage without surrounding white space; for an entity the facts the query is about, one per line. Pieces of a long
     /// turn that do not touch are separated by a line with `[…]`.
     pub text: String,

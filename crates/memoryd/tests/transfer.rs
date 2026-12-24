@@ -2,8 +2,8 @@ mod common;
 
 use common::{Fixture, day, document, paragraph, store, store_path, turn};
 use memoryd::{
-    Conversation, Document, Entity, Error, NeighborQuery, Object, Observation, Options, Origin,
-    PassageVector, Query, RelationSpec, Stats, Store,
+    Conversation, Document, Entity, Error, Hint, NeighborQuery, Object, Observation, Options,
+    Origin, PassageVector, Query, RelationSpec, Stats, Store,
 };
 use serde_json::json;
 
@@ -172,7 +172,7 @@ fn a_damaged_export_leaves_an_empty_store() {
     let mut twice = lines.clone();
     twice.insert(1, lines[1]);
     let garbage = text.replacen("{\"type\":\"turn\"", "{\"type\":\"trun\"", 1);
-    let future = text.replacen("\"version\":2", "\"version\":3", 1);
+    let future = text.replacen("\"version\":3", "\"version\":4", 1);
     let after = format!("{text}{}\n", lines[1]);
     for (name, damaged) in [
         ("cut", cut),
@@ -208,9 +208,16 @@ fn small_store() -> Fixture {
     let reference = s.put_document(&note).unwrap().references.remove(0);
     let turns = [
         turn("user", day(2), "Where does it nest?").author("Mira"),
-        turn("assistant", day(3), "By the weir.").metadata(json!({"model": "m-1"})),
+        turn("assistant", day(3), "By the weir.")
+            .metadata(json!({"model": "m-1"}))
+            .key("m-17"),
     ];
     s.put_turns("chat", &turns).unwrap();
+    s.put_hints(&[
+        Hint::new(Origin::Item(reference.clone()), "breeding season, spring"),
+        Hint::new(Origin::Source("note".into()), "birds"),
+    ])
+    .unwrap();
     s.declare_relation(&RelationSpec::state("nests_in"))
         .unwrap();
     s.declare_relation(&RelationSpec::event("seen", 12.5))
@@ -258,8 +265,24 @@ fn version_1_of_the_format_is_still_read() {
 }
 
 #[test]
-fn version_2_of_the_format_is_written_and_read_as_ever() {
+fn version_2_of_the_format_is_still_read() {
     let golden = include_str!("../../../tests/fixtures/export/version-2.jsonl");
+    let (_directory, store) = import(golden.as_bytes());
+    let store = store.unwrap();
+    let current = small_store().store;
+    assert_eq!(
+        store.document("note").unwrap(),
+        current.document("note").unwrap()
+    );
+    let mut turns = current.turns("chat").unwrap();
+    turns[1].turn.key = None;
+    assert_eq!(store.turns("chat").unwrap(), turns);
+    assert_eq!(store.stats().unwrap().hints, 0);
+}
+
+#[test]
+fn version_3_of_the_format_is_written_and_read_as_ever() {
+    let golden = include_str!("../../../tests/fixtures/export/version-3.jsonl");
     let written = String::from_utf8(export(&small_store().store)).unwrap();
     assert_eq!(written, golden);
     let (_directory, store) = import(golden.as_bytes());
@@ -268,6 +291,50 @@ fn version_2_of_the_format_is_written_and_read_as_ever() {
     // The author is part of the index, also after an import.
     let hits = store.search(Query::new("Mira nest")).unwrap();
     assert_eq!(hits[0].reference.to_string(), "turn:chat#0");
+    let hits = store.search("breeding season").unwrap();
+    assert_eq!(hits[0].reference.to_string(), "doc:note#0");
+}
+
+/// `0.1.0.store` was written by the command line tool of that version.
+#[test]
+fn a_store_of_version_0_1_is_upgraded_with_all_it_has() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = store_path(directory.path());
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/stores/0.1.0.store"
+    );
+    std::fs::copy(old, &path).unwrap();
+    let store = Store::open(&path, Options::default()).unwrap();
+    let current = small_store().store;
+    assert_eq!(
+        store.document("note").unwrap(),
+        current.document("note").unwrap()
+    );
+    assert_eq!(
+        store.history("heron", "nests_in").unwrap(),
+        current.history("heron", "nests_in").unwrap()
+    );
+    let stats = store.stats().unwrap();
+    assert_eq!((stats.passages, stats.vectors, stats.hints), (11, 1, 0));
+    let hits = store.search("dishwasher hose").unwrap();
+    assert_eq!(hits[0].reference.to_string(), "turn:leak#1");
+
+    // What is new works with what is old. The number of the deleted conversation is not given again.
+    let long = &store.turns("long").unwrap()[0].reference;
+    assert_eq!(long.to_string(), "turn:long#1");
+    store
+        .put_hints(&[Hint::new(Origin::Item(long.clone()), "quay")])
+        .unwrap();
+    assert_eq!(&store.search("quay").unwrap()[0].reference, long);
+    let known = store.turns("leak").unwrap().remove(0).turn.key("a");
+    assert_eq!(store.put_turns("leak", &[known]).unwrap().unchanged, 1);
+    assert_eq!(
+        store.turn("leak", "a").unwrap().reference.to_string(),
+        "turn:leak#0"
+    );
+    let (_directory, copy) = import(&export(&store));
+    assert_eq!(export(&copy.unwrap()), export(&store));
 }
 
 #[test]

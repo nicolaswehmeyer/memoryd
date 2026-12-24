@@ -19,6 +19,10 @@ pub struct Options {
     pub redaction: Redaction,
     /// How long a call waits for another process that is writing.
     pub busy_timeout: Duration,
+    /// Whether [hints](crate::Hint) are part of the text to embed. [`Store::pending_vectors`](crate::Store::pending_vectors)
+    /// then hands them out, and a passage whose hints change is pending again. Not recorded in the file, so everybody who
+    /// writes hints or vectors has to open the store the same way. Off by default.
+    pub embed_hints: bool,
     /// Sizes, weights and thresholds. Experimental, see [`Tuning`].
     pub tuning: Tuning,
 }
@@ -29,6 +33,7 @@ impl Default for Options {
             languages: vec![Language::English],
             redaction: Redaction::Default,
             busy_timeout: Self::DEFAULT_BUSY_TIMEOUT,
+            embed_hints: false,
             tuning: Tuning::default(),
         }
     }
@@ -61,6 +66,12 @@ impl Options {
     /// Sets [`busy_timeout`](Self::busy_timeout).
     pub fn busy_timeout(mut self, timeout: Duration) -> Self {
         self.busy_timeout = timeout;
+        self
+    }
+
+    /// Sets [`embed_hints`](Self::embed_hints).
+    pub fn embed_hints(mut self, embed: bool) -> Self {
+        self.embed_hints = embed;
         self
     }
 
@@ -195,9 +206,10 @@ impl Tuning {
             body,
             exact,
             author,
+            hints,
         } = self.columns;
         // FTS5 divides by a sum that includes the weighted frequency; a zero weight would score a match as nothing.
-        if [title, heading, body, exact, author]
+        if [title, heading, body, exact, author, hints]
             .iter()
             .any(|weight| !weight.is_finite() || *weight <= 0.0)
         {
@@ -314,6 +326,8 @@ pub struct ColumnWeights {
     pub exact: f64,
     /// The author of the turn. Only the order depends on it: the name of its author is no evidence for a turn.
     pub author: f64,
+    /// The [hints](crate::Hint) of the caller.
+    pub hints: f64,
 }
 
 impl Default for ColumnWeights {
@@ -324,6 +338,7 @@ impl Default for ColumnWeights {
             body: 1.0,
             exact: 2.0,
             author: 1.0,
+            hints: 1.0,
         }
     }
 }
