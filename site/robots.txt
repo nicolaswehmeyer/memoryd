@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nicolaswehmeyer.github.io/memoryd/sitemap.xml

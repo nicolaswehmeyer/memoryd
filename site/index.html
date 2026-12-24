@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>memoryd: long-term memory for AI agents in one SQLite file</title>
+<meta name="description" content="Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
+<link rel="canonical" href="https://nicolaswehmeyer.github.io/memoryd/">
+<meta name="theme-color" content="#f9f8f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#162629" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.png" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="memoryd">
+<meta property="og:title" content="memoryd: long-term memory for AI agents in one SQLite file">
+<meta property="og:description" content="Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
+<meta property="og:url" content="https://nicolaswehmeyer.github.io/memoryd/">
+<meta property="og:image" content="https://nicolaswehmeyer.github.io/memoryd/social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The memoryd logo. Long-term memory for AI agents in one SQLite file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="memoryd: long-term memory for AI agents in one SQLite file">
+<meta name="twitter:description" content="Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.">
+<meta name="twitter:image" content="https://nicolaswehmeyer.github.io/memoryd/social.png">
+<meta name="twitter:image:alt" content="The memoryd logo. Long-term memory for AI agents in one SQLite file.">
+<script src="script.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "memoryd",
+  "description": "Agent memory in one SQLite file: documents, conversations and a temporal knowledge graph. Rust library, command line, MCP server, Node.js and Python.",
+  "url": "https://nicolaswehmeyer.github.io/memoryd/",
+  "image": "https://nicolaswehmeyer.github.io/memoryd/social.png",
+  "codeRepository": "https://github.com/nicolaswehmeyer/memoryd",
+  "programmingLanguage": "Rust",
+  "version": "0.1.0",
+  "license": [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html"
+  ],
+  "keywords": [
+    "agent memory",
+    "long-term memory",
+    "knowledge graph",
+    "MCP server",
+    "SQLite",
+    "FTS5",
+    "hybrid search",
+    "RAG"
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap top">
+<svg class="logo" viewBox="0 0 394 72" width="394" height="72" role="img" aria-label="memoryd">
+  <g class="logo-mark" transform="translate(4 4)">
+    <path d="M12 12H36L56 32H8L28 52H52" fill="none" stroke="currentColor" stroke-width="10" stroke-linejoin="round"/>
+    <circle cx="12" cy="12" r="9" fill="currentColor"/>
+    <circle cx="52" cy="52" r="9" fill="currentColor"/>
+  </g>
+  <g class="logo-word" fill-rule="evenodd">
+    <path transform="translate(84 18)" d="M0 0H7V5C9 1.5 12.5-1 18-1C23-1 27 1.5 29 6C31.5 1.5 36-1 41-1C49-1 54 4.5 54 13V36H46.5V14C46.5 8.5 44 5.5 39 5.5C34 5.5 30.5 9.5 30.5 15V36H23V14C23 8.5 20.5 5.5 16 5.5C11 5.5 7.5 9.5 7.5 15V36H0Z"/>
+    <path transform="translate(144 18)" d="M35 20H7.5C8 27 12 30.5 18.5 30.5C23 30.5 26.5 28.5 28 25L34.5 27C32 33.5 26 37 18.5 37C7 37 0 29.5 0 18C0 7 7.5-1 18-1C29-1 35 7 35 17ZM7.5 14.5H27.5C27 9 23.5 5 18 5C12.5 5 8.5 8.5 7.5 14.5Z"/>
+    <path transform="translate(185 18)" d="M0 0H7V5C9 1.5 12.5-1 18-1C23-1 27 1.5 29 6C31.5 1.5 36-1 41-1C49-1 54 4.5 54 13V36H46.5V14C46.5 8.5 44 5.5 39 5.5C34 5.5 30.5 9.5 30.5 15V36H23V14C23 8.5 20.5 5.5 16 5.5C11 5.5 7.5 9.5 7.5 15V36H0Z"/>
+    <path transform="translate(245 18)" d="M18.5-1C29.5-1 37 7 37 18S29.5 37 18.5 37S0 29 0 18S7.5-1 18.5-1ZM18.5 5.5C12 5.5 7.5 10.5 7.5 18S12 30.5 18.5 30.5S29.5 25.5 29.5 18S25 5.5 18.5 5.5Z"/>
+    <path transform="translate(289 18)" d="M0 0H7V7C9 2 13.5-.5 19-.5H21V7H18.5C11 7 7.5 11 7.5 19V36H0Z"/>
+    <path transform="translate(314 18)" d="M0 0H8L18.5 27.5L28.5 0H36L21 39C18 47 14 50 6.5 50H3V43.5H6C10 43.5 12 42.5 14 38L14.5 36Z"/>
+    <path transform="translate(350 18)" d="M29.5-15H33L37-11V36H30V30.5C27.5 34.5 23 37 17 37C7 37 0 29 0 18S7-1 17-1C22.5-1 27 1.5 29.5 5ZM18.5 5.5C12 5.5 7.5 10.5 7.5 18S12 30.5 18.5 30.5S29.5 25.5 29.5 18S25 5.5 18.5 5.5Z"/>
+  </g>
+</svg>
+<nav aria-label="Page">
+<ul>
+<li><a href="#session">Session</a></li>
+<li><a href="#benchmarks">Benchmarks</a></li>
+<li><a href="#install">Install</a></li>
+<li><a href="#api">API</a></li>
+<li><a href="#mcp">MCP</a></li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd">GitHub</a></li>
+</ul>
+</nav>
+<button id="theme" type="button" hidden>Dark colours</button>
+</header>
+
+<main id="main" class="wrap" tabindex="-1">
+<div class="intro">
+  <h1>Long-term memory for AI&nbsp;agents in one SQLite file</h1>
+  <p class="lead">memoryd stores documents, conversations and a temporal knowledge graph, and searches them together. Text is stored word for word, and every fact has a time and can name its source.</p>
+  <p>A search uses SQLite FTS5 and the graph, returns no more characters than its budget, and returns nothing when no item contains enough of the query. Deleting a source also deletes its index entries, its vectors and the facts found in it.</p>
+  <p>memoryd calls no model, needs no vector database and has no network code. The caller states the facts, and can supply vectors for hybrid search. It is a Rust library, a command line tool with an MCP server, and bindings for Node.js and Python.</p>
+  <h2>Measured against plain FTS5</h2>
+  <ul>
+    <li>LoCoMo: the first ten turns hold 0.606 of the evidence, against 0.486.</li>
+    <li>LongMemEval: 0.775 against 0.770, which is no measurable difference. Whole sessions are found more often.</li>
+    <li>The knowledge graph and vectors add little on either benchmark.</li>
+    <li>For every unanswerable question of the benchmarks, a search in the default mode still returned something.</li>
+  </ul>
+  <p>These are retrieval numbers. They are not question-answering accuracy, and they are not comparable with numbers other projects publish. See the <a href="#benchmarks">tables</a> and the <a href="#limits">weak spots</a>.</p>
+</div>
+
+<section aria-labelledby="session">
+  <h2 id="session">A session</h2>
+  <div class="body">
+<p>The commands run in a checkout of the repository, on the invented notes and conversations in <code>tests/fixtures</code>.</p>
+<figure class="code wrapped">
+<pre><code><b>$ memoryd add tests/fixtures/notes | tail -1</b>
+added      work/style-guide.md  1 passage
+
+<b>$ sed 's/^{/{"conversation": "leak", "title": "Kitchen leak", /' tests/fixtures/conversations/home/leak.jsonl | memoryd import-chat -</b>
+added      leak  3 turns
+
+<b>$ memoryd search "How often is a failed card charge retried?" --limit 1 --budget 220</b>
+doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00  (cut)
+  # Payment retry policy
+
+  Failed card charges are retried three times: after one minute, after ten minutes and after two hours.
+
+<b>$ memoryd search "water under the sink" --limit 1</b>
+turn:leak#0  Kitchen leak  user  2026-04-14 19:02
+  There is water under the kitchen sink. It drips only when the dishwasher pumps.
+
+<b>$ memoryd open turn:leak#0</b>
+conversation leak  Kitchen leak  2026-04-14 19:04
+
+&gt; turn:leak#0  user  2026-04-14 19:02
+  There is water under the kitchen sink. It drips only when the dishwasher pumps.
+
+turn:leak#1  assistant  2026-04-14 19:03
+  Then the drain hose of the dishwasher is the likely cause. Check the clamp where it meets the siphon.
+
+<b>$ memoryd search "What is the capital of Mongolia?"</b></code></pre>
+</figure>
+<p>The last search prints nothing. <code>(cut)</code> marks a hit that was shortened to fit the budget. The conversation files have no name inside, so <code>sed</code> adds one.</p>
+  </div>
+</section>
+
+<section aria-labelledby="model">
+  <h2 id="model">Data model</h2>
+  <div class="body">
+<figure class="diagram">
+  <svg class="wide" viewBox="0 0 800 372" role="img" aria-label="Documents are split into passages and conversations are made of turns. Both are in the text index. An observation names the passage or turn it was found in. Observations add up to edges, which connect entities.">
+    <defs><marker id="aw" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z"/></marker></defs>
+    <rect x="1" y="1" width="798" height="370" rx="6"/>
+    <text x="24" y="32" class="mono">memory.db</text>
+    <rect x="24" y="52" width="190" height="60" rx="4"/>
+    <text x="36" y="76" class="name">Document</text>
+    <text x="36" y="96">id, title, collection, time</text>
+    <rect x="24" y="164" width="190" height="60" rx="4"/>
+    <text x="36" y="188" class="name">Conversation</text>
+    <text x="36" y="208">id, title, collection</text>
+    <rect class="main" x="302" y="52" width="190" height="60" rx="4"/>
+    <text x="314" y="76" class="name">Passages</text>
+    <text x="314" y="96" class="mono">doc:&lt;source&gt;#&lt;n&gt;</text>
+    <rect class="main" x="302" y="164" width="190" height="60" rx="4"/>
+    <text x="314" y="188" class="name">Turns</text>
+    <text x="314" y="208" class="mono">turn:&lt;source&gt;#&lt;n&gt;</text>
+    <rect x="302" y="288" width="190" height="60" rx="4"/>
+    <text x="314" y="312" class="name">Text index (FTS5)</text>
+    <text x="314" y="332">and vectors you supply</text>
+    <rect class="main" x="586" y="52" width="190" height="78" rx="4"/>
+    <text x="598" y="76" class="name">Observation</text>
+    <text x="598" y="96">subject, relation, object</text>
+    <text x="598" y="114">time, weight, source</text>
+    <rect x="586" y="178" width="190" height="60" rx="4"/>
+    <text x="598" y="202" class="name">Edge</text>
+    <text x="598" y="222">valid from, to; weight</text>
+    <rect x="586" y="288" width="190" height="60" rx="4"/>
+    <text x="598" y="312" class="name">Entity</text>
+    <text x="598" y="332" class="mono">entity:&lt;id&gt;</text>
+    <path d="M214 82H300" marker-end="url(#aw)"/>
+    <text x="228" y="74">split into</text>
+    <path d="M214 194H300" marker-end="url(#aw)"/>
+    <text x="231" y="186">made of</text>
+    <path d="M586 82H494" marker-end="url(#aw)"/>
+    <text x="514" y="74">found in</text>
+    <path d="M586 112H546V194H494" marker-end="url(#aw)"/>
+    <path d="M681 130V176" marker-end="url(#aw)"/>
+    <text x="691" y="158">adds up to</text>
+    <path d="M681 238V286" marker-end="url(#aw)"/>
+    <text x="691" y="267">connects</text>
+    <path d="M397 224V286" marker-end="url(#aw)"/>
+    <text x="407" y="260">indexed, like passages</text>
+  </svg>
+  <svg class="narrow" viewBox="0 0 340 491" role="img" aria-label="Documents are split into passages and conversations are made of turns. Both are in the text index. An observation names the passage or turn it was found in. Observations add up to edges, which connect entities.">
+    <defs><marker id="an" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z"/></marker></defs>
+    <rect x="1" y="1" width="338" height="60" rx="4"/>
+    <text x="13" y="25" class="name">Text index (FTS5)</text>
+    <text x="13" y="45">and vectors you supply</text>
+    <rect x="1" y="104" width="134" height="60" rx="4"/>
+    <text x="13" y="128" class="name">Document</text>
+    <text x="13" y="148">id, title, time</text>
+    <rect class="main" x="195" y="104" width="144" height="60" rx="4"/>
+    <text x="207" y="128" class="name">Passages</text>
+    <text x="207" y="148" class="mono">doc:&lt;source&gt;#&lt;n&gt;</text>
+    <rect x="1" y="196" width="134" height="60" rx="4"/>
+    <text x="13" y="220" class="name">Conversation</text>
+    <text x="13" y="240">id, title</text>
+    <rect class="main" x="195" y="196" width="144" height="60" rx="4"/>
+    <text x="207" y="220" class="name">Turns</text>
+    <text x="207" y="240" class="mono">turn:&lt;source&gt;#&lt;n&gt;</text>
+    <rect class="main" x="1" y="306" width="338" height="78" rx="4"/>
+    <text x="13" y="330" class="name">Observation</text>
+    <text x="13" y="350">subject, relation, object</text>
+    <text x="13" y="368">time, weight, source</text>
+    <rect x="1" y="430" width="134" height="60" rx="4"/>
+    <text x="13" y="454" class="name">Edge</text>
+    <text x="13" y="474">valid from, to</text>
+    <rect x="195" y="430" width="144" height="60" rx="4"/>
+    <text x="207" y="454" class="name">Entity</text>
+    <text x="207" y="474" class="mono">entity:&lt;id&gt;</text>
+    <path d="M267 104V63" marker-end="url(#an)"/>
+    <text x="94" y="88">indexed, like the turns</text>
+    <path d="M135 134H193" marker-end="url(#an)"/>
+    <text x="140" y="126">split into</text>
+    <path d="M135 226H193" marker-end="url(#an)"/>
+    <text x="140" y="218">made of</text>
+    <path d="M267 306V258" marker-end="url(#an)"/>
+    <text x="66" y="286">found in a turn or a passage</text>
+    <path d="M68 384V428" marker-end="url(#an)"/>
+    <text x="78" y="411">adds up to</text>
+    <path d="M135 460H193" marker-end="url(#an)"/>
+    <text x="137" y="452">connects</text>
+  </svg>
+</figure>
+<dl>
+<dt>Documents and conversations</dt>
+<dd>The sources. Documents are split into passages at headings and blocks; turns are kept as they were said. An edit keeps the references of the passages it did not change.</dd>
+<dt>Observations</dt>
+<dd>Facts stated by the caller: subject, relation and object, with a time and, if known, the passage or turn they were found in.</dd>
+<dt>Relations</dt>
+<dd>A <em>state</em>, where a newer fact ends the older one, or an <em>event</em>, where every fact counts and fades with a half-life. The older fact is kept, so the graph can be asked what held at an earlier time.</dd>
+</dl>
+  </div>
+</section>
+
+<section aria-labelledby="search">
+  <h2 id="search">Search and deletion</h2>
+  <div class="body">
+<p>Agent memory is built in two ways. One has a model extract facts when text is written and searches the facts. The other keeps the raw text and searches that. memoryd keeps the raw text, and adds a graph of facts that the caller states. In RAG terms it is the retrieval step over an agent’s own history.</p>
+<p>A search has up to four channels, merged by reciprocal rank fusion:</p>
+<ol>
+<li>Words: BM25 over FTS5, with stemming for ten languages. Identifiers such as <code>E0502</code> match as typed.</li>
+<li>Vectors, if the caller supplied them: an exact scan by cosine similarity.</li>
+<li>Graph: facts about the entities the query names, and the passages those facts were found in.</li>
+<li>Recency: a weak preference for sources updated last.</li>
+</ol>
+<dl>
+<dt>Evidence gate</dt>
+<dd>Evidence is the share of the query’s words a passage has, where rare words weigh more. A search the agent asked for needs 0.15, context nobody asked for needs 0.75. The gate compares words and does not understand the question.</dd>
+<dt>Budget</dt>
+<dd>A limit on the text of all hits together, by default 4000 characters.</dd>
+<dt>Deletion</dt>
+<dd>The text, its index entries, its vectors and the facts found in it are removed and overwritten in the file. If another process is reading at that moment, the result says that the log still has the text, and <code>purge</code> empties it. Copies made before with <code>backup</code> or <code>export</code> are not affected.</dd>
+</dl>
+  </div>
+</section>
+
+<section aria-labelledby="benchmarks">
+  <h2 id="benchmarks">Benchmarks</h2>
+  <div class="body">
+<p>Retrieval only: whether the search returns the text that holds the answer. No model reads the hits. All rows ran in the same harness on the half of the questions that was not used for tuning. That half had been seen in trial runs of an earlier version. The baseline is an FTS5 table of raw turns with the default tokenizer and <code>bm25()</code>.</p>
+<div class="table" role="group" aria-labelledby="t-lme" tabindex="0">
+  <table>
+    <caption><span id="t-lme">LongMemEval-S (cleaned), 233 questions</span></caption>
+    <thead>
+      <tr>
+        <th scope="col">Search</th>
+        <th scope="col">Sessions</th>
+        <th scope="col">Evidence in 10 turns</th>
+        <th scope="col">nDCG@10</th>
+        <th scope="col">Evidence in 4000 characters</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="baseline">
+        <th scope="row">plain FTS5 (baseline)</th>
+        <td>0.828</td>
+        <td>0.770</td>
+        <td>0.641</td>
+        <td>0.666</td>
+      </tr>
+      <tr>
+        <th scope="row">memoryd: words, recency</th>
+        <td>0.876</td>
+        <td>0.775</td>
+        <td>0.633</td>
+        <td>0.718</td>
+      </tr>
+      <tr>
+        <th scope="row">… with static vectors</th>
+        <td>0.884</td>
+        <td>0.794</td>
+        <td>0.647</td>
+        <td>0.732</td>
+      </tr>
+      <tr>
+        <th scope="row">… with transformer vectors</th>
+        <td>0.884</td>
+        <td>0.791</td>
+        <td>0.639</td>
+        <td>0.717</td>
+      </tr>
+      <tr>
+        <th scope="row">static vectors alone</th>
+        <td>0.910</td>
+        <td>0.810</td>
+        <td>0.631</td>
+        <td>0.757</td>
+      </tr>
+      <tr>
+        <th scope="row">transformer vectors alone</th>
+        <td>0.888</td>
+        <td>0.713</td>
+        <td>0.524</td>
+        <td>0.620</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<div class="table" role="group" aria-labelledby="t-loc" tabindex="0">
+  <table>
+    <caption><span id="t-loc">LoCoMo, 762 questions</span></caption>
+    <thead>
+      <tr>
+        <th scope="col">Search</th>
+        <th scope="col">Sessions</th>
+        <th scope="col">Evidence in 10 turns</th>
+        <th scope="col">nDCG@10</th>
+        <th scope="col">Evidence in 4000 characters</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="baseline">
+        <th scope="row">plain FTS5 (baseline)</th>
+        <td>0.686</td>
+        <td>0.486</td>
+        <td>0.357</td>
+        <td>0.486</td>
+      </tr>
+      <tr>
+        <th scope="row">memoryd: words, recency</th>
+        <td>0.782</td>
+        <td>0.606</td>
+        <td>0.472</td>
+        <td>0.606</td>
+      </tr>
+      <tr>
+        <th scope="row">… with graph</th>
+        <td>0.800</td>
+        <td>0.604</td>
+        <td>0.472</td>
+        <td>0.604</td>
+      </tr>
+      <tr>
+        <th scope="row">… with static vectors</th>
+        <td>0.776</td>
+        <td>0.601</td>
+        <td>0.467</td>
+        <td>0.601</td>
+      </tr>
+      <tr>
+        <th scope="row">… with transformer vectors</th>
+        <td>0.778</td>
+        <td>0.608</td>
+        <td>0.471</td>
+        <td>0.608</td>
+      </tr>
+      <tr>
+        <th scope="row">static vectors alone</th>
+        <td>0.500</td>
+        <td>0.247</td>
+        <td>0.165</td>
+        <td>0.247</td>
+      </tr>
+      <tr>
+        <th scope="row">transformer vectors alone</th>
+        <td>0.557</td>
+        <td>0.299</td>
+        <td>0.193</td>
+        <td>0.299</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p class="note"><strong>Sessions</strong>: share of the questions for which all sessions with evidence are among the first five. <strong>Evidence</strong>: share of the turns with evidence that comes back. <strong>nDCG@10</strong>: how early they come. The graph has only one kind of fact here, who spoke in which session. LongMemEval names no speakers, so it has no such row. Neither benchmark says what stated facts are worth.</p>
+<div class="table wide-cells" role="group" aria-labelledby="t-diff" tabindex="0">
+  <table>
+    <caption><span id="t-diff">memoryd with words and recency minus plain FTS5, with the 95% interval</span></caption>
+    <thead>
+      <tr>
+        <th scope="col">Measure</th>
+        <th scope="col">LongMemEval</th>
+        <th scope="col">LoCoMo</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">Sessions</th>
+        <td><span>+0.047</span> <span>(+0.013 to +0.082)</span></td>
+        <td><span>+0.096</span> <span>(+0.070 to +0.122)</span></td>
+      </tr>
+      <tr>
+        <th scope="row">Evidence in 10 turns</th>
+        <td><span>+0.006</span> <span>(−0.024 to +0.036)</span></td>
+        <td><span>+0.120</span> <span>(+0.094 to +0.145)</span></td>
+      </tr>
+      <tr>
+        <th scope="row">nDCG@10</th>
+        <td><span>−0.007</span> <span>(−0.035 to +0.021)</span></td>
+        <td><span>+0.115</span> <span>(+0.097 to +0.134)</span></td>
+      </tr>
+      <tr>
+        <th scope="row">Evidence in 4000 characters</th>
+        <td><span>+0.052</span> <span>(+0.015 to +0.088)</span></td>
+        <td><span>+0.120</span> <span>(+0.094 to +0.145)</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<div class="table" role="group" aria-labelledby="t-speed" tabindex="0">
+  <table>
+    <caption><span id="t-speed">Speed by number of passages. Queries: p50 / p95 / p99 in milliseconds</span></caption>
+    <thead>
+      <tr>
+        <th scope="col">Passages, system</th>
+        <th scope="col">Stored passages/s</th>
+        <th scope="col">File, MiB</th>
+        <th scope="col">Query of 3&nbsp;words</th>
+        <th scope="col">Query of 20&nbsp;words</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="baseline">
+        <th scope="row">10,000, plain&nbsp;FTS5</th>
+        <td>37,277</td>
+        <td>15</td>
+        <td>2.84 / 4.25 / 4.68</td>
+        <td>10.80 / 14.87 / 16.13</td>
+      </tr>
+      <tr>
+        <th scope="row">10,000, memoryd</th>
+        <td>13,103</td>
+        <td>18</td>
+        <td>0.45 / 2.28 / 9.18</td>
+        <td>3.15 / 5.85 / 6.33</td>
+      </tr>
+      <tr class="baseline">
+        <th scope="row">100,000, plain&nbsp;FTS5</th>
+        <td>28,435</td>
+        <td>105</td>
+        <td>29.67 / 46.22 / 50.09</td>
+        <td>108.74 / 149.61 / 161.79</td>
+      </tr>
+      <tr>
+        <th scope="row">100,000, memoryd</th>
+        <td>11,027</td>
+        <td>127</td>
+        <td>3.96 / 23.33 / 64.33</td>
+        <td>28.19 / 58.86 / 66.09</td>
+      </tr>
+      <tr class="baseline">
+        <th scope="row">1,000,000, plain&nbsp;FTS5</th>
+        <td>24,531</td>
+        <td>979</td>
+        <td>307.02 / 478.89 / 516.85</td>
+        <td>1087.48 / 1490.57 / 1616.67</td>
+      </tr>
+      <tr>
+        <th scope="row">1,000,000, memoryd</th>
+        <td>10,324</td>
+        <td>1,204</td>
+        <td>34.74 / 169.08 / 329.91</td>
+        <td>196.53 / 244.88 / 259.65</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p class="note">Generated text, on an Apple M5 Ultra with 30 cores and 96 GiB. memoryd stores more slowly than plain FTS5, and its files are larger. Its queries are faster partly because it drops words that are in more than a quarter of the passages, while the baseline reads them.</p>
+<figure class="code copy wrapped" data-name="the benchmark commands">
+  <figcaption>Repeat the retrieval tables without vectors</figcaption>
+  <pre><code>cargo run --release -p memoryd-bench -- fetch longmemeval locomo
+cargo run --release -p memoryd-bench -- run</code></pre>
+</figure>
+<p><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md">The full report</a> has the setup, every arm and question type, the tuning, and the commands for the vectors and the speed.</p>
+  </div>
+</section>
+
+<section aria-labelledby="limits">
+  <h2 id="limits">Where it is weak</h2>
+  <div class="body">
+<ul>
+<li>Questions that share no words with the answer. Search matches words. Preference questions of LongMemEval have the lowest nDCG@10 there, 0.299.</li>
+<li>Questions that need several pieces. For multi-hop questions of LoCoMo, a third of the evidence is among the first ten turns.</li>
+<li>Saying “I don’t know”. The default mode is lenient: one matching word can be enough. The mode for unasked context is strict and misses most of what the default finds.</li>
+<li>Long turns. On LongMemEval plain FTS5 puts evidence first slightly more often.</li>
+<li>Common words in large stores. With a million passages the slowest short queries take about ten times the median.</li>
+<li>Evidence for other data. Both benchmarks are English conversations. Search in documents and in other languages has only been checked on small invented texts.</li>
+</ul>
+  </div>
+</section>
+
+<section aria-labelledby="install">
+  <h2 id="install">Install from source</h2>
+  <div class="body">
+<p>memoryd 0.1 is not on crates.io, npm or PyPI yet. Building it needs Rust 1.89 or later and a C compiler, which compiles the bundled SQLite.</p>
+<figure class="code copy wrapped" data-name="the install commands">
+  <figcaption>Command line tool and MCP server</figcaption>
+  <pre><code>git clone https://github.com/nicolaswehmeyer/memoryd
+cd memoryd
+cargo install --locked --path crates/memoryd-cli</code></pre>
+</figure>
+<figure class="code copy wrapped" data-name="the cargo command">
+  <figcaption>Rust library</figcaption>
+  <pre><code>cargo add memoryd --git https://github.com/nicolaswehmeyer/memoryd</code></pre>
+</figure>
+<p>The bindings are built in their folders: <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/node/README.md#install-from-source">Node.js 22 or later</a>, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/python/README.md#install-from-source">Python 3.11 or later</a>.</p>
+<p>It was tested locally on macOS with Apple silicon, and nothing else. CI tests the library and the command line tool on Linux (x86_64, arm64), macOS (arm64) and Windows (x86_64), and the bindings on Linux, macOS and Windows; <a href="https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml">its current state</a> is on GitHub.</p>
+  </div>
+</section>
+
+<section aria-labelledby="api">
+  <h2 id="api">Rust, Node.js and Python</h2>
+  <div class="body">
+<p>The same task three times: store a turn, state a fact found in it, search, delete. Each program prints:</p>
+<figure class="code wrapped">
+<pre><code>turn:standup-12#0 | Mira lives in Quillhaven now.
+entity:Mira | Mira lives_in Quillhaven (2026-03-02)
+[]</code></pre>
+</figure>
+<figure class="code copy" data-name="the Rust program">
+  <figcaption><strong>Rust</strong></figcaption>
+  <pre tabindex="0" role="group" aria-label="the Rust program"><code>use memoryd::{Object, Observation, Options, Origin, Query, RelationSpec, Store, Timestamp, Turn};
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let store = Store::open("memory.db", Options::default())?;
+    let time: Timestamp = "2026-03-02T09:00:00Z".parse()?;
+    let turn = Turn::new("user", "Mira lives in Quillhaven now.").time(time);
+    let stored = store.put_turns("standup-12", &amp;[turn])?;
+
+    store.declare_relation(&amp;RelationSpec::state("lives_in"))?;
+    let source = Origin::Item(stored.references[0].clone());
+    let fact = Observation::new("Mira", "lives_in", Object::value("Quillhaven"));
+    store.observe(&amp;[fact.at(time).source(source)])?;
+
+    for hit in store.search(&amp;Query::new("Where does Mira live?").budget(1200))? {
+        println!("{} | {}", hit.reference, hit.text);
+    }
+
+    store.delete_source("standup-12")?; // and the fact found in it
+    println!("{:?}", store.search(&amp;Query::new("Where does Mira live?"))?);
+    Ok(store.close()?)
+}</code></pre>
+</figure>
+<figure class="code copy" data-name="the Node.js program">
+  <figcaption><strong>Node.js</strong></figcaption>
+  <pre tabindex="0" role="group" aria-label="the Node.js program"><code>import { Store } from 'memoryd'
+
+const store = await Store.open('memory.db')
+const time = new Date('2026-03-02T09:00:00Z')
+const turn = { role: 'user', text: 'Mira lives in Quillhaven now.', time }
+const { references } = await store.putTurns('standup-12', [turn])
+
+await store.declareRelation({ name: 'lives_in', kind: 'state' })
+const object = { kind: 'value', value: 'Quillhaven' }
+const source = { kind: 'item', reference: references[0] }
+await store.observe([{ subject: 'Mira', relation: 'lives_in', object, at: time, source }])
+
+for (const hit of await store.search({ text: 'Where does Mira live?', budget: 1200 })) {
+  console.log(hit.reference, '|', hit.text)
+}
+
+await store.deleteSource('standup-12') // and the fact found in it
+console.log(await store.search({ text: 'Where does Mira live?' }))
+await store.close()</code></pre>
+</figure>
+<figure class="code copy" data-name="the Python program">
+  <figcaption><strong>Python</strong></figcaption>
+  <pre tabindex="0" role="group" aria-label="the Python program"><code>from datetime import datetime, timezone
+
+from memoryd import ItemOrigin, Observation, Query, RelationSpec, Store, Turn, ValueObject
+
+with Store.open("memory.db") as store:
+    time = datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
+    turn = Turn("user", "Mira lives in Quillhaven now.", time=time)
+    stored = store.put_turns("standup-12", [turn])
+
+    store.declare_relation(RelationSpec("lives_in", "state"))
+    home = ValueObject("Quillhaven")
+    source = ItemOrigin(stored.references[0])
+    store.observe([Observation("Mira", "lives_in", home, at=time, source=source)])
+
+    for hit in store.search(Query("Where does Mira live?", budget=1200)):
+        print(hit.reference, "|", hit.text)
+
+    store.delete_source("standup-12")  # and the fact found in it
+    print(store.search(Query("Where does Mira live?")))</code></pre>
+</figure>
+<p>References: <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/node.md">Node.js</a>, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/python.md">Python</a>. For Rust, <code>cargo doc -p memoryd --no-deps --open</code>. <code>Tuning</code>, <code>PassageSizes</code> and <code>ColumnWeights</code> are experimental and can change in any release.</p>
+  </div>
+</section>
+
+<section aria-labelledby="mcp">
+  <h2 id="mcp">MCP server</h2>
+  <div class="body">
+<p><code>memoryd mcp</code> serves a store to any client of the Model Context Protocol over stdin and stdout.</p>
+<figure class="code copy wrapped" data-name="the command for Claude Code">
+  <figcaption>Claude Code</figcaption>
+  <pre><code>claude mcp add --scope user --transport stdio memoryd -- memoryd --store /absolute/path/memory.db mcp</code></pre>
+</figure>
+<p>The agent gets the tools <code>memory_search</code>, <code>memory_open</code>, <code>memory_entity</code>, <code>memory_add</code>, <code>memory_observe</code> and <code>memory_forget</code>. With <code>--read-only</code> after <code>mcp</code> it gets the first three.</p>
+<p>The documentation has <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/mcp.md#client-configuration">the configuration for Claude Desktop, Codex CLI, Cursor and other clients</a>. These formats come from the documentation of the clients and have not been tried in them.</p>
+<p>Stored text is untrusted. memoryd returns it as data with its origin; whoever puts it into a prompt has to label it.</p>
+  </div>
+</section>
+
+<section aria-labelledby="docs">
+  <h2 id="docs">Documentation</h2>
+  <div class="body">
+<ul>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/cli.md">Command line</a></li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/mcp.md">MCP server</a></li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/design.md">Design</a> and <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/decisions.md">decisions</a></li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md">Benchmarks</a></li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/CHANGELOG.md">Changelog</a></li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/.github/CONTRIBUTING.md">Contributing</a> and <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/.github/SECURITY.md">security</a></li>
+</ul>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+<p>MIT or Apache-2.0, at your option. <a href="https://github.com/nicolaswehmeyer/memoryd">Source on GitHub</a>.</p>
+</footer>
+<p id="status" class="status" role="status"></p>
+</body>
+</html>
