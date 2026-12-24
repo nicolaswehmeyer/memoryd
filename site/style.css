@@ -398,6 +398,26 @@ td span {
   white-space: normal;
 }
 
+.compare {
+  margin-top: 2.25rem;
+}
+
+.compare th,
+.compare td {
+  vertical-align: top;
+  white-space: normal;
+}
+
+.compare thead th {
+  vertical-align: bottom;
+}
+
+.compare th:last-child,
+.compare td:last-child {
+  min-width: 13rem;
+  text-align: left;
+}
+
 @media (max-width: 40rem) {
   table {
     font-size: 0.875rem;
@@ -461,6 +481,10 @@ td span {
   fill: none;
   stroke: var(--control);
   stroke-width: 1.5;
+}
+
+.diagram .optional {
+  stroke-dasharray: 5 4;
 }
 
 .diagram .main {
