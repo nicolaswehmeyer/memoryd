@@ -1,0 +1,333 @@
+//! Speed and size on generated text.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::Result;
+use memoryd::{Channels, Document, Options, PassageVector, Query, Store};
+use serde::{Deserialize, Serialize};
+
+use crate::baseline::Baseline;
+use crate::data::TurnId;
+use crate::metrics::{Random, percentile};
+use crate::provenance::Provenance;
+use crate::run::{milliseconds, write_json};
+
+const VOCABULARY: usize = 50_000;
+const PARAGRAPHS_PER_DOCUMENT: usize = 10;
+const WORDS_PER_PARAGRAPH: usize = 110;
+const SHORT_QUERY_WORDS: usize = 3;
+const LONG_QUERY_WORDS: usize = 20;
+const QUERIES: usize = 200;
+/// Documents of one transaction when they are stored in batches.
+const BATCH: usize = 100;
+const DIMENSION: usize = 384;
+const VECTOR_BATCH: usize = 4096;
+
+#[derive(Serialize, Deserialize)]
+pub struct Speed {
+    pub provenance: Provenance,
+    pub sizes: Vec<Measured>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Measured {
+    pub passages: u64,
+    pub text_mib: f64,
+    pub memoryd: System,
+    pub baseline: System,
+    pub vector_store_seconds: f64,
+    pub file_mib_with_vectors: f64,
+    /// The first dense search reads all vectors into memory.
+    pub first_dense_ms: f64,
+    pub dense: Latency,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct System {
+    /// Seconds with a transaction for each document, and with one for [`BATCH`] documents.
+    pub ingest_seconds: f64,
+    pub batch_ingest_seconds: f64,
+    pub file_mib: f64,
+    pub short: Latency,
+    pub long: Latency,
+}
+
+/// Milliseconds.
+#[derive(Serialize, Deserialize)]
+pub struct Latency {
+    pub p50: f64,
+    pub p95: f64,
+    pub p99: f64,
+}
+
+pub fn run(sizes: &[u64], output: &Path) -> Result<PathBuf> {
+    let provenance = Provenance::collect()?;
+    let folder = output.join(provenance.folder());
+    let sizes = sizes
+        .iter()
+        .map(|&passages| measure(passages))
+        .collect::<Result<_>>()?;
+    fs::create_dir_all(&folder)?;
+    write_json(&folder.join("speed.json"), &Speed { provenance, sizes })?;
+    Ok(folder)
+}
+
+/// The paragraphs of one document.
+fn paragraphs(words: &Words, random: &mut Random) -> Vec<String> {
+    (0..PARAGRAPHS_PER_DOCUMENT)
+        .map(|_| words.text(random, WORDS_PER_PARAGRAPH))
+        .collect()
+}
+
+struct Filled {
+    store: Store,
+    baseline: Baseline,
+    passages: u64,
+    bytes: usize,
+    library_seconds: f64,
+    baseline_seconds: f64,
+}
+
+/// Fills a store and the baseline with the same text, `batch` documents in each transaction.
+fn fill(directory: &Path, words: &Words, passages: u64, batch: usize) -> Result<Filled> {
+    let mut filled = Filled {
+        store: Store::open(directory.join("memory.db"), Options::default())?,
+        baseline: Baseline::open(&directory.join("log.db"))?,
+        passages: 0,
+        bytes: 0,
+        library_seconds: 0.0,
+        baseline_seconds: 0.0,
+    };
+    let mut random = Random::new(7);
+    let mut number = 0;
+    while filled.passages < passages {
+        let paragraphs: Vec<Vec<String>> =
+            (0..batch).map(|_| paragraphs(words, &mut random)).collect();
+        let documents: Vec<Document> = (number..)
+            .zip(&paragraphs)
+            .map(|(number, text)| Document::new(format!("document-{number}"), text.join("\n\n")))
+            .collect();
+        filled.bytes += documents
+            .iter()
+            .map(|document| document.text.len())
+            .sum::<usize>();
+        let start = Instant::now();
+        let stored = filled.store.put_documents(&documents)?;
+        filled.library_seconds += start.elapsed().as_secs_f64();
+        filled.passages += stored.iter().map(|stored| stored.added as u64).sum::<u64>();
+        let start = Instant::now();
+        let turns = (number..).zip(&paragraphs).flat_map(|(session, text)| {
+            text.iter()
+                .enumerate()
+                .map(move |(turn, text)| (TurnId { session, turn }, text.as_str()))
+        });
+        filled.baseline.add(turns)?;
+        filled.baseline_seconds += start.elapsed().as_secs_f64();
+        number += batch;
+    }
+    Ok(filled)
+}
+
+fn measure(passages: u64) -> Result<Measured> {
+    eprintln!("{passages} passages");
+    let words = Words::new();
+    let (library_batched, baseline_batched) = {
+        let directory = tempfile::tempdir()?;
+        let filled = fill(directory.path(), &words, passages, BATCH)?;
+        (filled.library_seconds, filled.baseline_seconds)
+    };
+    let directory = tempfile::tempdir()?;
+    let Filled {
+        store,
+        baseline,
+        passages: stored,
+        bytes,
+        library_seconds,
+        baseline_seconds,
+    } = fill(directory.path(), &words, passages, 1)?;
+    let mut random = Random::new(8);
+    let short = words.queries(SHORT_QUERY_WORDS);
+    let long = words.queries(LONG_QUERY_WORDS);
+    let lexical = |text: &String| -> Result<()> {
+        store.search(&Query::new(text.as_str()))?;
+        Ok(())
+    };
+    let log = |text: &String| -> Result<()> {
+        let defaults = Query::default();
+        baseline.search(text, defaults.limit, Some(defaults.budget))?;
+        Ok(())
+    };
+    let library = System {
+        ingest_seconds: library_seconds,
+        batch_ingest_seconds: library_batched,
+        file_mib: mib(store.stats()?.file_bytes),
+        short: latency(&short, lexical)?,
+        long: latency(&long, lexical)?,
+    };
+    let baseline = System {
+        ingest_seconds: baseline_seconds,
+        batch_ingest_seconds: baseline_batched,
+        file_mib: mib(files_size(&directory.path().join("log.db"))?),
+        short: latency(&short, log)?,
+        long: latency(&long, log)?,
+    };
+
+    let start = Instant::now();
+    loop {
+        let pending = store.pending_vectors(VECTOR_BATCH)?;
+        if pending.is_empty() {
+            break;
+        }
+        let vectors: Vec<PassageVector> = pending
+            .into_iter()
+            .map(|passage| PassageVector {
+                reference: passage.reference,
+                part: passage.part,
+                vector: vector(&mut random),
+            })
+            .collect();
+        store.put_vectors("random", &vectors)?;
+    }
+    let vector_store_seconds = start.elapsed().as_secs_f64();
+    let queries: Vec<Query> = (0..=QUERIES)
+        .map(|_| Query {
+            channels: Channels {
+                dense: true,
+                ..Channels::NONE
+            },
+            // Random vectors are not similar; the gate would let nothing through to be loaded.
+            min_similarity: Some(-1.0),
+            ..Query::new("").vector(vector(&mut random))
+        })
+        .collect();
+    let search = |query: &Query| -> Result<()> {
+        store.search(query)?;
+        Ok(())
+    };
+    let start = Instant::now();
+    search(&queries[0])?;
+    Ok(Measured {
+        passages: stored,
+        text_mib: bytes as f64 / f64::from(1 << 20),
+        memoryd: library,
+        baseline,
+        vector_store_seconds,
+        file_mib_with_vectors: mib(store.stats()?.file_bytes),
+        first_dense_ms: milliseconds(start),
+        dense: latency(&queries[1..], search)?,
+    })
+}
+
+fn latency<T>(queries: &[T], search: impl Fn(&T) -> Result<()>) -> Result<Latency> {
+    let mut times = Vec::with_capacity(queries.len());
+    for query in queries {
+        let start = Instant::now();
+        search(query)?;
+        times.push(milliseconds(start));
+    }
+    times.sort_by(f64::total_cmp);
+    Ok(Latency {
+        p50: percentile(&times, 0.5),
+        p95: percentile(&times, 0.95),
+        p99: percentile(&times, 0.99),
+    })
+}
+
+fn vector(random: &mut Random) -> Vec<f32> {
+    (0..DIMENSION)
+        .map(|_| (random.unit() * 2.0 - 1.0) as f32)
+        .collect()
+}
+
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / f64::from(1 << 20)
+}
+
+/// The database and its write-ahead log, which is what [`memoryd::Stats::file_bytes`] counts.
+fn files_size(path: &Path) -> Result<u64> {
+    let log = path.with_extension("db-wal");
+    let log = fs::metadata(log).map_or(0, |metadata| metadata.len());
+    Ok(fs::metadata(path)?.len() + log)
+}
+
+/// Invented words whose frequencies follow Zipf's law, as those of a language roughly do.
+struct Words {
+    words: Vec<String>,
+    /// Running sums of the frequencies.
+    cumulative: Vec<f64>,
+}
+
+impl Words {
+    fn new() -> Self {
+        let mut sum = 0.0;
+        Self {
+            words: (0..VOCABULARY).map(word).collect(),
+            cumulative: (1..=VOCABULARY)
+                .map(|rank| {
+                    sum += 1.0 / rank as f64;
+                    sum
+                })
+                .collect(),
+        }
+    }
+
+    fn text(&self, random: &mut Random, count: usize) -> String {
+        let total = self.cumulative.last().copied().unwrap_or(0.0);
+        let words: Vec<&str> = (0..count)
+            .map(|_| {
+                let point = random.unit() * total;
+                let index = self.cumulative.partition_point(|sum| *sum <= point);
+                self.words[index.min(VOCABULARY - 1)].as_str()
+            })
+            .collect();
+        words.join(" ")
+    }
+
+    fn queries(&self, count: usize) -> Vec<String> {
+        let mut random = Random::new(count as u64);
+        (0..QUERIES)
+            .map(|_| self.text(&mut random, count))
+            .collect()
+    }
+}
+
+/// A distinct pronounceable word for every number: its digits written as syllables.
+fn word(mut number: usize) -> String {
+    const CONSONANTS: &[u8] = b"bdfgklmnprstvz";
+    const VOWELS: &[u8] = b"aeiou";
+    let mut word = String::new();
+    loop {
+        word.push(char::from(CONSONANTS[number % CONSONANTS.len()]));
+        number /= CONSONANTS.len();
+        word.push(char::from(VOWELS[number % VOWELS.len()]));
+        number /= VOWELS.len();
+        if number == 0 {
+            // Without an ending the stemmer would take some of the vowels for one.
+            word.push('x');
+            return word;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn words_are_distinct() {
+        let words: BTreeSet<String> = (0..VOCABULARY).map(word).collect();
+        assert_eq!(words.len(), VOCABULARY);
+    }
+
+    #[test]
+    fn a_small_measurement_is_complete() {
+        let measured = measure(20).unwrap();
+        assert!(measured.passages >= 20);
+        assert!(measured.file_mib_with_vectors >= measured.memoryd.file_mib);
+        assert!(measured.dense.p50 <= measured.dense.p99);
+    }
+}

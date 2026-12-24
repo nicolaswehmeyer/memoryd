@@ -1,0 +1,38 @@
+[package]
+name = "memoryd-bench"
+description = "Retrieval and speed benchmarks for memoryd"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The arms with vectors. They need the embedding models, see `memoryd-bench fetch models`.
+dense = ["dep:fastembed", "dep:model2vec-rs"]
+
+[dependencies]
+memoryd = { version = "0.1.0", path = "../crates/memoryd" }
+# Errors with context on the way to the terminal.
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+# Runs the transformer model. Downloads the ONNX runtime while it is built. Version 8 pins a version of
+# `unicode-normalization` that the library cannot use.
+fastembed = { version = "7.8", default-features = false, features = ["ort-download-binaries-rustls-tls", "fancy-regex"], optional = true }
+# The timestamps of the datasets.
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+# Static word embeddings, computed on the CPU without a runtime of their own.
+model2vec-rs = { version = "0.6.1", default-features = false, features = ["fancy-regex"], optional = true }
+# The baseline: the same SQLite build the library uses.
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Checksums of the downloads and the split of the questions.
+sha2 = "0.11"
+tempfile = "3.27"
+# Downloads over HTTPS.
+ureq = "3.6"
+
+[lints]
+workspace = true

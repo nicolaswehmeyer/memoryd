@@ -1,0 +1,35 @@
+[
+  {
+    "question_id": "sample1",
+    "question_type": "single-session-user",
+    "question": "Which instrument did I start to learn?",
+    "question_date": "2024/03/20 (Wed) 10:00",
+    "answer": "the cello",
+    "answer_session_ids": ["answer_s1"],
+    "haystack_dates": ["2024/03/04 (Mon) 18:30", "2024/02/28 (Wed) 09:15"],
+    "haystack_session_ids": ["answer_s1", "filler_1"],
+    "haystack_sessions": [
+      [
+        {"role": "user", "content": "I started cello lessons last week. How often should I practise?", "has_answer": true},
+        {"role": "assistant", "content": "Twenty minutes a day is a good start.", "has_answer": false}
+      ],
+      [
+        {"role": "user", "content": "How do I descale a kettle?"},
+        {"role": "assistant", "content": "Boil it with diluted citric acid and rinse it twice."}
+      ]
+    ]
+  },
+  {
+    "question_id": "sample2_abs",
+    "question_type": "single-session-user",
+    "question": "Which violin teacher did I choose?",
+    "question_date": "2024/03/20 (Wed) 10:00",
+    "answer": "You never mentioned a violin teacher.",
+    "answer_session_ids": ["answer_s1"],
+    "haystack_dates": ["2024/03/04 (Mon) 18:30"],
+    "haystack_session_ids": ["answer_s1"],
+    "haystack_sessions": [
+      [{"role": "user", "content": "I started cello lessons last week.", "has_answer": true}]
+    ]
+  }
+]
