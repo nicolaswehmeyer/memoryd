@@ -1,0 +1,4 @@
+{"role": "user", "author": "Mira", "time": "2026-03-02T09:00:00Z", "text": "Short round. What is in the way today?"}
+{"role": "user", "author": "Bram", "time": "2026-03-02T09:01:00Z", "text": "The staging system runs out of disk every weekend. I delete old images by hand each Monday."}
+{"role": "user", "author": "Olin", "time": "2026-03-02T09:02:00Z", "text": "I will add a job that keeps only the last five images."}
+{"role": "user", "author": "Juno", "time": "2026-03-02T09:03:00Z", "text": "I need real ship names for the demo. The invented ones are all the same length."}

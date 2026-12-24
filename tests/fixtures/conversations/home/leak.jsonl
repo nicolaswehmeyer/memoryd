@@ -1,0 +1,3 @@
+{"role": "user", "time": "2026-04-14T19:02:00Z", "text": "There is water under the kitchen sink. It drips only when the dishwasher pumps."}
+{"role": "assistant", "time": "2026-04-14T19:03:00Z", "text": "Then the drain hose of the dishwasher is the likely cause. Check the clamp where it meets the siphon."}
+{"role": "user", "time": "2026-04-14T19:04:00Z", "text": "The clamp was loose. Dry since an hour ago."}

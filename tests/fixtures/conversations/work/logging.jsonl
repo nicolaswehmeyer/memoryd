@@ -1,0 +1,4 @@
+{"role": "user", "time": "2026-03-23T13:15:00Z", "text": "Our log volume tripled in a week and the disk of petrel is almost full."}
+{"role": "assistant", "time": "2026-03-23T13:16:00Z", "text": "Look for messages that repeat. `sort | uniq -c | sort -rn` over one hour usually shows the culprit."}
+{"role": "user", "time": "2026-03-23T13:17:00Z", "text": "It is the consumer. It prints a line for every heartbeat since the last release."}
+{"role": "assistant", "time": "2026-03-23T13:18:00Z", "text": "Lower that line to the debug level and rotate the log daily until the disk has room again."}

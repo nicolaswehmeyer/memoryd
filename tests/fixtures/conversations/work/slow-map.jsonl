@@ -1,0 +1,4 @@
+{"role": "user", "time": "2026-05-11T14:03:00Z", "text": "The berth map takes nine seconds to load in Port Ellery. Where do I look?"}
+{"role": "assistant", "time": "2026-05-11T14:04:00Z", "text": "Check the query in `load_moorings` first. It reads all moorings since 2019 and filters them in the browser."}
+{"role": "user", "time": "2026-05-11T14:05:00Z", "text": "That was it. With an index on `arrival_day` it is down to 300 milliseconds."}
+{"role": "assistant", "time": "2026-05-11T14:06:00Z", "text": "Good. Consider a limit on the time range as well, so that it stays fast when the table grows."}

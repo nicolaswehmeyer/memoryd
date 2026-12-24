@@ -1,0 +1,3 @@
+{"role": "user", "time": "2026-02-17T16:40:00Z", "text": "I get E0499 when I call `assign` twice on the same planner inside a loop."}
+{"role": "assistant", "time": "2026-02-17T16:41:00Z", "text": "The first call returns a reference that keeps the planner mutably borrowed. Return the berth number instead of a reference and the second call compiles."}
+{"role": "user", "time": "2026-02-17T16:42:00Z", "text": "Works. The number is all I need anyway."}
