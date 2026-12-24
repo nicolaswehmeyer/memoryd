@@ -1,6 +1,7 @@
 //! Runs the channels, fuses their rankings and decides what is good enough to return.
 
 mod candidates;
+mod confidence;
 mod entities;
 mod lexical;
 mod pack;
@@ -12,6 +13,7 @@ pub(crate) use candidates::{Scored, take_best};
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use rusqlite::Connection;
@@ -19,12 +21,17 @@ use rusqlite::Connection;
 use crate::db::meta;
 use crate::hooks::check_count;
 use crate::sources::Scope;
+use crate::text::{day_of, days_meant};
 use crate::vectors::{self, VectorCache};
 use crate::{Error, ItemKind, Reference, Reranker, Result, Timestamp, Tuning, sources};
 
 use candidates::{Candidate, Candidates};
+use confidence::{Scale, confidence};
 use entities::EntityCard;
 use lexical::{Evidence, Matches};
+
+/// How many days after a time the preference for it has fallen to about a third.
+const DAYS_TO_TELL: f64 = 7.0;
 
 /// Something that can become a hit.
 enum Item {
@@ -134,11 +141,11 @@ pub(crate) fn search(
     for (candidate, scored) in lexical {
         ranking.add_passage(candidate, Channel::Lexical, Some(scored.score / best_score));
     }
-    let best_similarity = dense.first().map_or(1.0, |best| best.score);
+    let best_similarity = dense.first().map(|best| best.score);
     for scored in dense {
         if let Some(candidate) = candidates.get(scored.passage)? {
             let above = (scored.score - average_similarity).max(0.0);
-            let most = best_similarity - average_similarity;
+            let most = best_similarity.unwrap_or(1.0) - average_similarity;
             // When all are equally similar, every one is the best.
             let score = if most > 0.0 { above / most } else { 1.0 };
             let found = ranking.add_passage(candidate, Channel::Dense, Some(score));
@@ -158,6 +165,12 @@ pub(crate) fn search(
         }
     }
 
+    let scale = vectors::min_similarity(connection)?
+        .filter(|_| best_similarity.is_some())
+        .map(|threshold| Scale {
+            average: average_similarity,
+            threshold,
+        });
     let mut found = ranking.found;
     found.retain_mut(|found| {
         let evidence = match &found.item {
@@ -165,10 +178,20 @@ pub(crate) fn search(
             Item::Entity(_) => None,
         };
         found.scores.evidence = evidence.map(|evidence| evidence.share);
+        if matches!(found.item, Item::Passage(_)) {
+            let evidence = found.scores.evidence.unwrap_or(0.0);
+            let similarity = found.scores.similarity;
+            found.scores.confidence = Some(confidence(evidence, similarity, scale));
+        }
         gate.lets_through(found, evidence)
     });
     if query.channels.recency {
         add_recency(&mut found, &query.fusion);
+    }
+    if query.channels.dates
+        && let Some(days) = days_meant(&query.text, &languages, now)
+    {
+        add_dates(&mut found, &query.fusion, &days);
     }
     // Stable: among equals the order of the channels decides.
     found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
@@ -316,6 +339,7 @@ fn contribution(fusion: &Fusion, channel: Channel, rank: usize, score: f64) -> f
         Channel::Dense => weights.dense,
         Channel::Graph => weights.graph,
         Channel::Recency => weights.recency,
+        Channel::Dates => weights.dates,
     };
     match fusion {
         Fusion::Rrf { k, .. } => weight / (k + rank as f64),
@@ -338,6 +362,18 @@ fn add_recency(found: &mut [Found], fusion: &Fusion) {
         }
         found[index].scores.fused +=
             contribution(fusion, Channel::Recency, rank, 1.0 / rank as f64);
+    }
+}
+
+/// A preference for what is from the days the query names, or from the weeks after them.
+fn add_dates(found: &mut [Found], fusion: &Fusion, days: &RangeInclusive<i64>) {
+    let full = contribution(fusion, Channel::Dates, 1, 1.0);
+    for found in found {
+        let day = day_of(found.item.time());
+        if day >= *days.start() {
+            let later = (day - days.end()).max(0) as f64;
+            found.scores.fused += full * (-later / DAYS_TO_TELL).exp();
+        }
     }
 }
 

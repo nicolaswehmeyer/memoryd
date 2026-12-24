@@ -145,7 +145,7 @@ fn pool_tokens(tokens: &[f32], pooling: Pooling) -> Vec<f32> {
         // The store brings a vector to unit length, so the sum is as good as the mean.
         Pooling::Mean => {
             let mut sum = vec![0.0; DIMENSION];
-            for token in tokens.chunks_exact(DIMENSION) {
+            for token in tokens.as_chunks::<DIMENSION>().0 {
                 for (sum, value) in sum.iter_mut().zip(token) {
                     *sum += value;
                 }

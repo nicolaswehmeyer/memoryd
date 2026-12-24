@@ -35,17 +35,26 @@ pub struct Embedding {
 pub enum Model {
     /// English
     English,
+    /// Around a hundred languages, English among them; larger
+    Multilingual,
     /// Reads questions and passages together to improve the order; English
     Reranker,
 }
 
 impl Model {
-    pub const ALL: [Self; 2] = [Self::English, Self::Reranker];
+    pub const ALL: [Self; 3] = [Self::English, Self::Multilingual, Self::Reranker];
+
+    /// The model a store has recorded with its vectors.
+    pub fn with_vectors_of(id: &str) -> Option<Self> {
+        let made_them = |model: &Self| model.embedding().is_some_and(|known| known.id == id);
+        Self::ALL.into_iter().find(made_them)
+    }
 
     /// As the command line spells it. Also the name of its folder.
     pub fn name(self) -> &'static str {
         match self {
             Self::English => "english",
+            Self::Multilingual => "multilingual",
             Self::Reranker => "reranker",
         }
     }
@@ -54,6 +63,7 @@ impl Model {
     pub fn origin(self) -> &'static str {
         match self {
             Self::English => "BAAI/bge-small-en-v1.5, MIT",
+            Self::Multilingual => "intfloat/multilingual-e5-small, MIT",
             Self::Reranker => "cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0",
         }
     }
@@ -66,7 +76,14 @@ impl Model {
                 pooling: Pooling::First,
                 before_question: "Represent this sentence for searching relevant passages: ",
                 before_passage: "",
-                min_similarity: 0.7,
+                min_similarity: 0.72,
+            }),
+            Self::Multilingual => Some(Embedding {
+                id: "multilingual-e5-small@int8-761b726d",
+                pooling: Pooling::Mean,
+                before_question: "query: ",
+                before_passage: "passage: ",
+                min_similarity: 0.875,
             }),
             Self::Reranker => None,
         }
@@ -87,6 +104,20 @@ impl Model {
                     url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/tokenizer.json",
                     sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
                     bytes: 711_396,
+                },
+            ],
+            Self::Multilingual => [
+                Download {
+                    name: "model.onnx",
+                    url: "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/onnx/model_quantized.onnx",
+                    sha256: "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
+                    bytes: 118_308_185,
+                },
+                Download {
+                    name: "tokenizer.json",
+                    url: "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/tokenizer.json",
+                    sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+                    bytes: 17_082_730,
                 },
             ],
             Self::Reranker => [

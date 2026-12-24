@@ -73,8 +73,7 @@ impl Models {
 
     /// `None` when the vectors come from somewhere else, or the model was not downloaded.
     fn embedder_of(&self, name: &str) -> memoryd::Result<Option<&LocalEmbedder>> {
-        let is_named = |model: &Model| model.embedding().is_some_and(|known| known.id == name);
-        let Some(model) = Model::ALL.into_iter().find(is_named) else {
+        let Some(model) = Model::with_vectors_of(name) else {
             return Ok(None);
         };
         if !self.folder.has(model) {
@@ -139,6 +138,9 @@ fn embed(store: &Store, embedder: &LocalEmbedder) -> memoryd::Result<usize> {
 /// server do the same for new text and for questions. `memoryd models download` gets the model first.
 #[derive(Args)]
 pub struct Embed {
+    /// Which one: english or multilingual. Without it the one the store has, or english
+    #[arg(long, value_enum)]
+    model: Option<Model>,
     /// Remove vectors that come from another model first
     #[arg(long)]
     replace: bool,
@@ -153,9 +155,12 @@ struct Embedded {
 impl Embed {
     pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
         location.with(|store| {
-            let embedder = location.models().embedder(Model::English)?;
+            let stored = store.vector_model()?;
+            let current = stored.as_deref().and_then(Model::with_vectors_of);
+            let model = self.model.or(current).unwrap_or(Model::English);
+            let embedder = location.models().embedder(model)?;
             let model = embedder.model().to_owned();
-            if self.replace && store.vector_model()?.is_some_and(|stored| stored != model) {
+            if self.replace && stored.is_some_and(|stored| stored != model) {
                 store.clear_vectors()?;
             }
             let embedded = embed(store, embedder)?;

@@ -35,6 +35,9 @@ pub enum Channel {
     /// Recently updated. Orders what other channels found and never adds a hit, apart from
     /// [`Query::recent`].
     Recency,
+    /// From a time the query names, such as `in March 2026` or `two weeks ago`. Orders what other channels found and never
+    /// adds a hit.
+    Dates,
 }
 
 /// Which channels take part.
@@ -49,6 +52,8 @@ pub struct Channels {
     pub graph: bool,
     /// See [`Channel::Recency`].
     pub recency: bool,
+    /// See [`Channel::Dates`].
+    pub dates: bool,
 }
 
 impl Default for Channels {
@@ -58,6 +63,7 @@ impl Default for Channels {
             dense: true,
             graph: true,
             recency: true,
+            dates: true,
         }
     }
 }
@@ -69,6 +75,7 @@ impl Channels {
         dense: false,
         graph: false,
         recency: false,
+        dates: false,
     };
 }
 
@@ -85,6 +92,9 @@ pub struct ChannelWeights {
     pub graph: f64,
     /// Weight of [`Channel::Recency`]. The default decides between equals and between hits further down.
     pub recency: f64,
+    /// Weight of [`Channel::Dates`]. The full weight is for the days the query names, and it fades within some weeks after
+    /// them, because things are told later than they happen.
+    pub dates: f64,
 }
 
 impl ChannelWeights {
@@ -94,6 +104,7 @@ impl ChannelWeights {
         dense: 1.0,
         graph: 0.5,
         recency: 0.05,
+        dates: 0.3,
     };
 }
 
@@ -132,6 +143,7 @@ pub enum Fusion {
     /// - Vectors: how far the similarity is above the average of all passages that were searched, relative to the best
     ///   one. That makes models comparable that put unrelated texts at 0.1 and at 0.7.
     /// - Graph and recency, which only have an order: `1 / rank`.
+    /// - Dates: 1 within the days the query names, less after them.
     Weighted {
         /// Weight of each channel. The defaults in JSON without it.
         #[serde(default)]
@@ -240,7 +252,8 @@ pub struct Query {
     /// the value [the store has for its model](crate::Store::set_min_similarity), and without one a vector alone is never
     /// enough.
     pub min_similarity: Option<f64>,
-    /// The time that decides which facts hold and how far they have faded; now if `None`.
+    /// The time that decides which facts hold, how far they have faded, and what `last month` in the query means; now if
+    /// `None`.
     pub now: Option<Timestamp>,
 }
 
@@ -392,8 +405,9 @@ impl Query {
             dense,
             graph,
             recency,
+            dates,
         } = weights;
-        let numbers = [k, lexical, dense, graph, recency];
+        let numbers = [k, lexical, dense, graph, recency, dates];
         if numbers.iter().any(|x| !x.is_finite() || *x < 0.0) {
             return Err(Error::invalid(
                 "query.fusion",
@@ -445,6 +459,15 @@ pub struct Scores {
     pub evidence: Option<f64>,
     /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
+    /// How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. Of the hits
+    /// with a confidence around 0.3, about a third held it in the two public benchmarks of this repository. That is a
+    /// statement about those; read it as a scale that does not depend on the size of the store or on the model.
+    ///
+    /// The highest confidence of a result says how well the store knows the subject. It tells questions about something
+    /// else apart, but hardly those that are nearly about something in the store. Similarity counts only when
+    /// [the store has a threshold](crate::Store::set_min_similarity) for its model. `None` for an entity and for a source
+    /// that was only added by [`Query::recent`].
+    pub confidence: Option<f64>,
     /// The score of the reranker, for the passages it was given. Orders them instead of `fused`.
     pub reranked: Option<f64>,
 }

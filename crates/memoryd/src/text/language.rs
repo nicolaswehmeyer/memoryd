@@ -102,6 +102,43 @@ impl Language {
             .any(|stop| stop == word)
     }
 
+    /// The names of the months, folded, from January on.
+    pub(super) fn months(self) -> impl Iterator<Item = &'static str> {
+        let names = match self {
+            Self::Danish => {
+                "januar februar marts april maj juni juli august september oktober november december"
+            }
+            Self::Dutch => {
+                "januari februari maart april mei juni juli augustus september oktober november december"
+            }
+            Self::English => {
+                "january february march april may june july august september october november december"
+            }
+            Self::French => {
+                "janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre"
+            }
+            Self::German => {
+                "januar februar marz april mai juni juli august september oktober november dezember"
+            }
+            Self::Italian => {
+                "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre"
+            }
+            Self::Norwegian => {
+                "januar februar mars april mai juni juli august september oktober november desember"
+            }
+            Self::Portuguese => {
+                "janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro"
+            }
+            Self::Spanish => {
+                "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
+            }
+            Self::Swedish => {
+                "januari februari mars april maj juni juli augusti september oktober november december"
+            }
+        };
+        names.split_ascii_whitespace()
+    }
+
     /// Folded, like the words they are compared with. Apostrophes split words, so `don't` is covered by `don` and `t`.
     fn stop_words(self) -> &'static str {
         match self {

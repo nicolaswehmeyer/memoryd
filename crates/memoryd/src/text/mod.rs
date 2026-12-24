@@ -3,11 +3,13 @@
 //! An index entry can only be removed by repeating it exactly. The store therefore records the [`fingerprint`] of the
 //! analysis that wrote its index, and builds the index again when it meets another one.
 
+mod dates;
 mod fold;
 mod language;
 mod query;
 mod token;
 
+pub(crate) use dates::{day_of, days_meant};
 pub use language::Language;
 pub(crate) use query::{Term, content_words, query_terms};
 #[cfg(test)]
