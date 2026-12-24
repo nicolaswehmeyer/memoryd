@@ -94,7 +94,8 @@ The npm workflow publishes under the tag `latest`, and a prerelease under `next`
    scripts/check-version.sh
    ```
 
-   `npm run build` writes the version into `binding.js` as well. Commit that too.
+   `npm run build` writes the version into `binding.js` as well. Commit that too. If an update changed the dependencies,
+   `scripts/notices.sh` writes `THIRD-PARTY-NOTICES` again.
 2. Merge the change into `main` and wait until CI and the audit are green. The release workflow does not run the tests.
 3. Start the three publishing workflows on `main` without the option to upload. They build and test every package.
 4. Tag the commit and push the tag:
@@ -105,7 +106,7 @@ The npm workflow publishes under the tag `latest`, and a prerelease under `next`
    ```
 
    `release.yml` compares the tag with the manifests, builds the program for seven targets and creates the release with
-   the archives, `SHA256SUMS` and generated notes. A version with a hyphen, such as `v1.2.3-rc.1`, becomes a prerelease.
+   the archives, `SHA256SUMS` and generated notes. Every archive has the two licences and `THIRD-PARTY-NOTICES`. A version with a hyphen, such as `v1.2.3-rc.1`, becomes a prerelease.
 5. Read the notes and correct them.
 6. Start **Publish to crates.io**, **Publish to npm** and **Publish to PyPI** with the option to upload. Choose the tag
    under "Use workflow from"; on a branch the upload is refused.

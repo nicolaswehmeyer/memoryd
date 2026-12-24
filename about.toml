@@ -1,0 +1,59 @@
+# Collects the licences for THIRD-PARTY-NOTICES with cargo-about. Run scripts/notices.sh after a change of dependencies.
+
+# The targets of .github/workflows/release.yml.
+targets = [
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+]
+# Only what ends up in the program.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# In this order when a crate offers a choice. deny.toml says what is allowed at all.
+accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+
+# These crates have a licence file that cargo-about does not recognise. It would print the text without the names of the
+# copyright holders. A changed file fails the checksum and has to be read again.
+
+[rmcp.clarify]
+license = "Apache-2.0"
+[[rmcp.clarify.files]]
+path = "LICENSE"
+checksum = "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+
+[rmcp-macros.clarify]
+license = "Apache-2.0"
+[[rmcp-macros.clarify.files]]
+path = "LICENSE"
+checksum = "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+
+[windows-link.clarify]
+license = "MIT"
+[[windows-link.clarify.files]]
+path = "license-mit"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[windows-sys.clarify]
+license = "MIT"
+[[windows-sys.clarify.files]]
+path = "license-mit"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+# Our own crates, so that they are a group of their own, which about.hbs leaves out.
+
+[memoryd.clarify]
+license = "MIT"
+[[memoryd.clarify.files]]
+path = "../../LICENSE-MIT"
+checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"
+
+[memoryd-cli.clarify]
+license = "MIT"
+[[memoryd-cli.clarify.files]]
+path = "../../LICENSE-MIT"
+checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"

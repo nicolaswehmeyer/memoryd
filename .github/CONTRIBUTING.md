@@ -27,6 +27,10 @@ cargo deny --all-features check
 actionlint
 ```
 
+`THIRD-PARTY-NOTICES` has the licences of everything that is compiled into the program. When `Cargo.lock` changes, write
+it again with `scripts/notices.sh`, which needs [cargo-about](https://github.com/EmbarkStudios/cargo-about), and commit
+it. CI fails if it is not current, also for the pull requests of Dependabot.
+
 CI runs all of this on Linux, macOS and Windows.
 
 ## Private data
