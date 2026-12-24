@@ -51,11 +51,12 @@ impl Backend {
                 let model = StaticModel::from_bytes(tokenizer, weights, config, None)?;
                 Ok(Self::Static(model))
             }
-            Model::Transformer => {
+            Model::Transformer | Model::Bge => {
                 let files: [Vec<u8>; 5] = files
                     .try_into()
                     .map_err(|_| anyhow!("the transformer has five files"))?;
-                Ok(Self::Transformer(Transformer::load(cache, files)?))
+                let known = cache.join("vectors").join(model.vector_file());
+                Ok(Self::Transformer(Transformer::load(&known, files)?))
             }
         }
     }
@@ -85,7 +86,7 @@ impl Backend {
 }
 
 impl Transformer {
-    fn load(cache: &Path, files: [Vec<u8>; 5]) -> Result<Self> {
+    fn load(known: &Path, files: [Vec<u8>; 5]) -> Result<Self> {
         let [config, tokenizer, special_tokens, tokenizer_config, weights] = files;
         let model = UserDefinedEmbeddingModel::new(
             weights,
@@ -109,7 +110,7 @@ impl Transformer {
             .collect::<Result<_>>()?;
         Ok(Self {
             sessions: Mutex::new(sessions),
-            known: Mutex::new(VectorFile::open(&cache.join("vectors/transformer.bin"))?),
+            known: Mutex::new(VectorFile::open(known)?),
         })
     }
 

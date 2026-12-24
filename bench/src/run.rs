@@ -273,7 +273,7 @@ impl Run<'_> {
         for embedder in self.embedders {
             // A store has the vectors of one model at a time.
             store.clear_vectors()?;
-            let storing = embedder.embed_store(&store)?;
+            let storing = embedder.embed_store(&store, |_| None)?;
             for arm in Arm::of_model(embedder.model) {
                 measure(arm, storing, Some(embedder))?;
             }
@@ -378,7 +378,10 @@ impl Probe<'_> {
     /// The gates of the settings. Vectors alone have none by default and would return nothing, so they get one that is
     /// always open.
     fn gates(&self) -> Gates {
-        let is_alone = matches!(self.arm, Arm::StaticOnly | Arm::TransformerOnly);
+        let is_alone = matches!(
+            self.arm,
+            Arm::StaticOnly | Arm::TransformerOnly | Arm::BgeOnly
+        );
         Gates {
             evidence: None,
             similarity: is_alone.then_some(-1.0),

@@ -246,7 +246,7 @@ fn mib(bytes: u64) -> f64 {
 }
 
 /// The database and its write-ahead log, which is what [`memoryd::Stats::file_bytes`] counts.
-fn files_size(path: &Path) -> Result<u64> {
+pub fn files_size(path: &Path) -> Result<u64> {
     let log = path.with_extension("db-wal");
     let log = fs::metadata(log).map_or(0, |metadata| metadata.len());
     Ok(fs::metadata(path)?.len() + log)

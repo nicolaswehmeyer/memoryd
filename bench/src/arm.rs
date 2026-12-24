@@ -22,6 +22,8 @@ pub enum Arm {
     /// The same two with the transformer.
     Transformer,
     TransformerOnly,
+    Bge,
+    BgeOnly,
 }
 
 impl Arm {
@@ -35,6 +37,8 @@ impl Arm {
             Self::StaticOnly => "static only",
             Self::Transformer => "lexical + recency + transformer",
             Self::TransformerOnly => "transformer only",
+            Self::Bge => "lexical + recency + bge-small",
+            Self::BgeOnly => "bge-small only",
         }
     }
 
@@ -42,6 +46,7 @@ impl Arm {
         match model {
             Model::Static => [Self::Static, Self::StaticOnly],
             Model::Transformer => [Self::Transformer, Self::TransformerOnly],
+            Model::Bge => [Self::Bge, Self::BgeOnly],
         }
     }
 
@@ -69,11 +74,11 @@ impl Arm {
                 graph: true,
                 ..recency
             }),
-            Self::Static | Self::Transformer => Some(Channels {
+            Self::Static | Self::Transformer | Self::Bge => Some(Channels {
                 dense: true,
                 ..recency
             }),
-            Self::StaticOnly | Self::TransformerOnly => Some(Channels {
+            Self::StaticOnly | Self::TransformerOnly | Self::BgeOnly => Some(Channels {
                 dense: true,
                 ..Channels::NONE
             }),

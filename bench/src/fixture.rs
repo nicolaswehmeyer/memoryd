@@ -59,7 +59,7 @@ pub fn measure(
         fill(&store, &root, collection)?;
     }
     if let Some(embedder) = embedder {
-        embedder.embed_store(&store)?;
+        embedder.embed_store(&store, |_| None)?;
     }
     let mut measured = Vec::new();
     for line in fs::read_to_string(root.join("questions.jsonl"))?.lines() {

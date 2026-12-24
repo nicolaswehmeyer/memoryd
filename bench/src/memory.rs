@@ -97,6 +97,10 @@ impl Memory {
         Ok((Self { path, turns }, store))
     }
 
+    pub fn turn(&self, reference: &Reference) -> Option<TurnId> {
+        self.turns.get(reference).copied()
+    }
+
     /// Opens the store again, with other constants.
     pub fn reopen(&self, tuning: &Tuning) -> Result<Store> {
         open(&self.path, tuning)

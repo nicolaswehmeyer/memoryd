@@ -2,6 +2,7 @@
 
 mod arm;
 mod baseline;
+mod compare;
 mod data;
 mod embed;
 mod fetch;
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use data::Dataset;
+use data::{Dataset, Split};
 use embed::{Embedder, Model};
 use memory::Settings;
 
@@ -92,6 +93,46 @@ enum Command {
         #[arg(long)]
         into: Option<PathBuf>,
     },
+    /// Write the datasets for the adapters in `bench/compare`, and what the baseline returns.
+    Export {
+        #[arg(long, default_value = "bench/.cache/compare")]
+        folder: PathBuf,
+    },
+    /// Write what memoryd returns, like an adapter, to `<folder>/<benchmark>.<label>.jsonl`.
+    Own {
+        benchmark: Benchmark,
+        #[arg(long)]
+        label: String,
+        /// Only the questions of one half.
+        #[arg(long)]
+        half: Option<Split>,
+        /// Search with the vectors of this model as well.
+        #[arg(long)]
+        model: Option<Model>,
+        /// Embed the name of the speaker with the text.
+        #[arg(long)]
+        embed_author: bool,
+        /// Similarity from which a vector alone is enough; -1 for always.
+        #[arg(long, allow_negative_numbers = true)]
+        min_similarity: Option<f64>,
+        /// Settings instead of the defaults of the library.
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        #[arg(long, default_value = "bench/.cache/compare")]
+        folder: PathBuf,
+    },
+    /// Score what systems returned. The first file is what the others are compared with.
+    Score {
+        benchmark: Benchmark,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Only the questions of one half.
+        #[arg(long)]
+        half: Option<Split>,
+        /// Also write the numbers as JSON.
+        #[arg(long)]
+        json: Option<PathBuf>,
+    },
     /// Print the default settings of the library as JSON.
     Settings,
 }
@@ -112,7 +153,7 @@ enum Source {
     Longmemeval,
     /// CC BY-NC 4.0: not for commercial use.
     Locomo,
-    /// The embedding models, MIT and Apache-2.0, 212 MiB.
+    /// The embedding models, MIT and Apache-2.0, 340 MiB.
     Models,
 }
 
@@ -197,6 +238,42 @@ fn main() -> Result<()> {
                 Ok(())
             }
         },
+        Command::Export { folder } => {
+            for benchmark in [Benchmark::Longmemeval, Benchmark::Locomo] {
+                let dataset = load(&cli.cache, benchmark, None)?;
+                compare::export(&dataset, &folder)?;
+                compare::run_baseline(&dataset, &folder)?;
+            }
+            Ok(())
+        }
+        Command::Own {
+            benchmark,
+            label,
+            half,
+            model,
+            embed_author,
+            min_similarity,
+            settings,
+            folder,
+        } => {
+            let embedder = model
+                .map(|model| Embedder::load(&cli.cache, model))
+                .transpose()?;
+            compare::Own {
+                label: &label,
+                settings: read_settings(settings)?,
+                embedder: embedder.as_ref(),
+                embed_author,
+                min_similarity,
+            }
+            .run(&load(&cli.cache, benchmark, half)?, &folder)
+        }
+        Command::Score {
+            benchmark,
+            files,
+            half,
+            json,
+        } => compare::score(&load(&cli.cache, benchmark, half)?, &files, json.as_deref()),
         Command::Settings => {
             println!("{}", serde_json::to_string_pretty(&Settings::default())?);
             Ok(())
@@ -220,6 +297,17 @@ fn fetch(cache: &Path, what: &[Source]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn load(cache: &Path, benchmark: Benchmark, half: Option<Split>) -> Result<Dataset> {
+    let mut dataset = match benchmark {
+        Benchmark::Longmemeval => load_longmemeval(cache)?,
+        Benchmark::Locomo => load_locomo(cache)?,
+    };
+    if let Some(half) = half {
+        dataset.keep(half);
+    }
+    Ok(dataset)
 }
 
 fn load_longmemeval(cache: &Path) -> Result<Dataset> {

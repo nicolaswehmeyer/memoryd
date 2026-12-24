@@ -745,7 +745,7 @@ impl<'a> Tuner<'a> {
                 Memory::add_graph(&store, &dataset.instances[index])?;
             }
             if let Some(embedder) = self.embedder(model) {
-                embedder.embed_store(&store)?;
+                embedder.embed_store(&store, |_| None)?;
             }
             Ok((index, memory))
         })?;

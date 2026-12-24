@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use jiff::civil::DateTime;
 use memoryd::Timestamp;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::data::{BenchTurn, Dataset, Instance, Question, Session, TurnId, UNANSWERABLE};
 
@@ -15,6 +16,8 @@ struct Entry {
     question_id: String,
     question_type: String,
     question: String,
+    /// A text or a number.
+    answer: Value,
     question_date: String,
     haystack_dates: Vec<String>,
     haystack_session_ids: Vec<String>,
@@ -92,6 +95,7 @@ fn instance(entry: Entry) -> Result<Instance> {
         time: timestamp(&entry.question_date)?,
         id: entry.question_id,
         text: entry.question,
+        answer: crate::data::plain(&entry.answer),
         answerable,
         gold_turns,
         gold_sessions,
@@ -111,6 +115,7 @@ fn instance(entry: Entry) -> Result<Instance> {
         })
         .collect();
     Ok(Instance {
+        id: question.id.clone(),
         sessions,
         questions: vec![question],
         named_speakers: false,

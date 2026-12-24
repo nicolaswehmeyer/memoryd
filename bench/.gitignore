@@ -1,2 +1,5 @@
 /.cache
 /results/**/questions.jsonl
+/compare/.venv-*
+/compare/node/node_modules/
+__pycache__/

@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
-use memoryd::{PassageVector, Store};
+use clap::ValueEnum;
+use memoryd::{PassageVector, Reference, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::fetch::{self, Download};
@@ -15,22 +16,27 @@ mod backend;
 /// Passages embedded and stored in one call.
 const BATCH: usize = 2048;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ValueEnum,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Model {
     /// Averages a vector for every word.
     Static,
     /// Six layers that see the whole text.
     Transformer,
+    /// Twelve such layers.
+    Bge,
 }
 
 impl Model {
-    pub const ALL: [Self; 2] = [Self::Static, Self::Transformer];
+    pub const ALL: [Self; 3] = [Self::Static, Self::Transformer, Self::Bge];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Static => "minishlab/potion-retrieval-32M",
             Self::Transformer => "Snowflake/snowflake-arctic-embed-xs",
+            Self::Bge => "BAAI/bge-small-en-v1.5",
         }
     }
 
@@ -38,6 +44,17 @@ impl Model {
         match self {
             Self::Static => &fetch::STATIC_MODEL,
             Self::Transformer => &fetch::TRANSFORMER_MODEL,
+            Self::Bge => &fetch::BGE_MODEL,
+        }
+    }
+
+    /// Name of the file with the vectors computed so far.
+    #[cfg(feature = "dense")]
+    fn vector_file(self) -> &'static str {
+        match self {
+            Self::Static => "static.bin",
+            Self::Transformer => "transformer.bin",
+            Self::Bge => "bge.bin",
         }
     }
 
@@ -46,7 +63,9 @@ impl Model {
     fn query_prefix(self) -> &'static str {
         match self {
             Self::Static => "",
-            Self::Transformer => "Represent this sentence for searching relevant passages: ",
+            Self::Transformer | Self::Bge => {
+                "Represent this sentence for searching relevant passages: "
+            }
         }
     }
 }
@@ -130,7 +149,13 @@ impl Embedder {
 
 impl Embedder {
     /// Gives every passage of a store that has none a vector of its text. Returns the milliseconds spent in the store.
-    pub fn embed_store(&self, store: &Store) -> Result<f64> {
+    ///
+    /// `author` can name who wrote a passage; the name is then put in front of the text that is embedded.
+    pub fn embed_store(
+        &self,
+        store: &Store,
+        author: impl Fn(&Reference) -> Option<String>,
+    ) -> Result<f64> {
         let mut storing = 0.0;
         loop {
             let start = Instant::now();
@@ -139,7 +164,13 @@ impl Embedder {
             if pending.is_empty() {
                 return Ok(storing);
             }
-            let texts: Vec<String> = pending.iter().map(|passage| passage.text.clone()).collect();
+            let texts: Vec<String> = pending
+                .iter()
+                .map(|passage| match author(&passage.reference) {
+                    Some(name) => format!("{name}: {}", passage.text),
+                    None => passage.text.clone(),
+                })
+                .collect();
             let vectors: Vec<PassageVector> = pending
                 .into_iter()
                 .zip(self.embed_passages(&texts)?)

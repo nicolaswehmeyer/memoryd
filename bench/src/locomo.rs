@@ -26,6 +26,9 @@ struct Sample {
 struct Qa {
     question: String,
     category: u8,
+    /// A text or a number; adversarial questions have none.
+    #[serde(default)]
+    answer: Value,
     #[serde(default)]
     evidence: Vec<String>,
 }
@@ -116,6 +119,7 @@ fn instance(mut sample: Sample, unresolved: &mut usize) -> Result<Instance> {
             id: format!("{}/{index}", sample.sample_id),
             kind: category(qa.category)?.to_owned(),
             text: qa.question,
+            answer: crate::data::plain(&qa.answer),
             time: last,
             answerable: qa.category != 5,
             gold_turns: gold.into_iter().collect(),
@@ -123,6 +127,7 @@ fn instance(mut sample: Sample, unresolved: &mut usize) -> Result<Instance> {
         });
     }
     Ok(Instance {
+        id: sample.sample_id,
         sessions,
         questions,
         named_speakers: true,

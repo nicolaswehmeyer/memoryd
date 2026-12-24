@@ -1,0 +1,15 @@
+{
+  "name": "memoryd-compare",
+  "private": true,
+  "type": "module",
+  "description": "Adapters for the systems that run on Node.js",
+  "dependencies": {
+    "@tobilu/qmd": "2.9.0",
+    "longmemory": "2.1.6"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "better-sqlite3@12.11.1": true,
+    "node-llama-cpp@3.22.3": true
+  }
+}

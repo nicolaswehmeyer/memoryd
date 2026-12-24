@@ -214,6 +214,7 @@ mod tests {
             id: String::new(),
             kind: String::new(),
             text: String::new(),
+            answer: String::new(),
             time: memoryd::Timestamp::now(),
             answerable: true,
             gold_turns: gold.to_vec(),

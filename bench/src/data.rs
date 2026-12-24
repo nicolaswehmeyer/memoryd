@@ -1,7 +1,9 @@
 //! What the benchmarks have in common: histories of conversations and questions about them.
 
+use clap::ValueEnum;
 use memoryd::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// Group of a question that the history does not answer.
@@ -14,8 +16,22 @@ pub struct Dataset {
     pub unresolved_evidence: usize,
 }
 
+impl Dataset {
+    /// Drops the questions of the other half, and the histories nothing is asked about.
+    pub fn keep(&mut self, half: Split) {
+        for instance in &mut self.instances {
+            instance
+                .questions
+                .retain(|question| Split::of(&question.id) == half);
+        }
+        self.instances
+            .retain(|instance| !instance.questions.is_empty());
+    }
+}
+
 /// One history, stored in a store of its own, and the questions about it.
 pub struct Instance {
+    pub id: String,
     pub sessions: Vec<Session>,
     pub questions: Vec<Question>,
     /// Whether the authors of the turns are names a question can mention.
@@ -44,6 +60,8 @@ pub struct Question {
     pub id: String,
     pub kind: String,
     pub text: String,
+    /// The answer the benchmark expects.
+    pub answer: String,
     /// When it is asked.
     pub time: Timestamp,
     pub answerable: bool,
@@ -53,8 +71,19 @@ pub struct Question {
     pub gold_sessions: Vec<usize>,
 }
 
+/// An answer as text. The datasets have numbers among them.
+pub fn plain(answer: &Value) -> String {
+    match answer {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// The half of the questions a question belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ValueEnum,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Split {
     Development,

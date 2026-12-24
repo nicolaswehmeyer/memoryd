@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use memoryd::Mode;
 
 use crate::arm::Arm;
+use crate::compare;
 use crate::data::Split;
 use crate::embed::Model;
 use crate::fixture::Comparison;
@@ -470,6 +471,134 @@ fn sweep(text: &mut String, sweep: &Sweep, result: &Settings) {
             text,
             format_args!(" {:.3} | {:.3} |\n", point.found(), point.balance()),
         );
+    }
+}
+
+/// Every system on every split and question type, and what it costs.
+pub fn comparison(comparison: &compare::Comparison) -> String {
+    const MAIN: &Columns = &[
+        ("sessions all@5", "session.all@5"),
+        ("turns share@10", "turn.share@10"),
+        ("turns nDCG@10", "turn.ndcg@10"),
+        ("evidence in 4000 characters", "filled.turn.share"),
+        ("evidence by default", "default.turn.share"),
+        ("characters by default", "default.chars"),
+    ];
+    let mut text = format!("\n### {}\n", title(&comparison.dataset));
+    for (split, name) in [
+        (Split::Test, "test half"),
+        (Split::Development, "development half"),
+    ] {
+        push(
+            &mut text,
+            format_args!("\n#### All answerable questions, {name}\n\n"),
+        );
+        text.push_str("| system | questions |");
+        for (title, _) in MAIN {
+            push(&mut text, format_args!(" {title} |"));
+        }
+        push(
+            &mut text,
+            format_args!("\n|---|{}\n", "---:|".repeat(MAIN.len() + 1)),
+        );
+        for (index, system) in comparison.systems.iter().enumerate() {
+            let group = system
+                .groups
+                .iter()
+                .find(|group| group.split == split && group.kind == ANSWERABLE);
+            let Some(group) = group else { continue };
+            push(
+                &mut text,
+                format_args!("| {} | {} |", system.label, group.questions),
+            );
+            for (_, metric) in MAIN {
+                let value = group.means.get(*metric).copied().unwrap_or(f64::NAN);
+                if metric.ends_with("chars") {
+                    push(&mut text, format_args!(" {value:.0} |"));
+                    continue;
+                }
+                push(&mut text, format_args!(" {value:.3}"));
+                if index > 0
+                    && let Some([mean, low, high]) = group.differences.get(*metric)
+                {
+                    push(
+                        &mut text,
+                        format_args!(" ({mean:+.3}, {low:+.3} to {high:+.3})"),
+                    );
+                }
+                text.push_str(" |");
+            }
+            text.push('\n');
+        }
+        for metric in ["filled.turn.share", "turn.share@10", "session.all@5"] {
+            by_kind(&mut text, comparison, split, metric, name);
+        }
+    }
+    text.push_str(
+        "\n#### Cost\n\n| system | version | ingest per history, ms | ingest in total, s | disk, MB | \
+         turns not stored | query p50, ms | query p95, ms |\n|---|---|---:|---:|---:|---:|---:|---:|\n",
+    );
+    for system in &comparison.systems {
+        push(
+            &mut text,
+            format_args!(
+                "| {} | {} | {:.0} | {:.0} | {:.0} | {} | {:.1} | {:.1} |\n",
+                system.label,
+                system.version,
+                system.ingest_ms_p50,
+                system.ingest_ms_total / 1000.0,
+                system.megabytes_total,
+                system.failed_turns,
+                system.query_ms_p50,
+                system.query_ms_p95
+            ),
+        );
+    }
+    text
+}
+
+fn by_kind(
+    text: &mut String,
+    comparison: &compare::Comparison,
+    split: Split,
+    metric: &str,
+    name: &str,
+) {
+    let Some(first) = comparison.systems.first() else {
+        return;
+    };
+    let kinds: Vec<(&str, usize)> = first
+        .groups
+        .iter()
+        .filter(|group| {
+            group.split == split && group.kind != ANSWERABLE && group.means.contains_key(metric)
+        })
+        .map(|group| (group.kind.as_str(), group.questions))
+        .collect();
+    push(
+        text,
+        format_args!("\n`{metric}` by question type, {name}\n\n| system |"),
+    );
+    for (kind, questions) in &kinds {
+        push(text, format_args!(" {kind} ({questions}) |"));
+    }
+    push(
+        text,
+        format_args!("\n|---|{}\n", "---:|".repeat(kinds.len())),
+    );
+    for system in &comparison.systems {
+        push(text, format_args!("| {} |", system.label));
+        for (kind, _) in &kinds {
+            let group = system
+                .groups
+                .iter()
+                .find(|group| group.split == split && group.kind == *kind);
+            match group.and_then(|group| group.means.get(metric)) {
+                Some(value) => push(text, format_args!(" {value:.3} |")),
+                None => text.push_str(" - |"),
+            }
+        }
+        text.push('\n');
     }
 }
 

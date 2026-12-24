@@ -74,6 +74,35 @@ pub const TRANSFORMER_MODEL: [Download; 5] = [
     },
 ];
 
+/// The model the neutral dense baseline uses.
+pub const BGE_MODEL: [Download; 5] = [
+    Download {
+        path: "bge-small/config.json",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/config.json",
+        sha256: "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750",
+    },
+    Download {
+        path: "bge-small/tokenizer.json",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/tokenizer.json",
+        sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+    },
+    Download {
+        path: "bge-small/special_tokens_map.json",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/special_tokens_map.json",
+        sha256: "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+    },
+    Download {
+        path: "bge-small/tokenizer_config.json",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/tokenizer_config.json",
+        sha256: "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
+    },
+    Download {
+        path: "bge-small/model.onnx",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/onnx/model.onnx",
+        sha256: "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
+    },
+];
+
 /// Downloads a file unless it is in the cache. It gets its name only after the checksum matched.
 pub fn fetch(cache: &Path, file: &Download) -> Result<()> {
     if cache.join(file.path).exists() {
