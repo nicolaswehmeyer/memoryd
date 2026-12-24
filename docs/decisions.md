@@ -1,10 +1,11 @@
 # Decisions
 
-Choices the design left open, and places where the library does something else than the design says. Each entry has the
-decision, the alternatives and the reason. The measurements are from the fixture in `tests/fixtures` or from generated
-text; the public benchmarks have not been run yet.
+Choices the design left open and the reasons for the unusual ones. Each entry has the decision, the alternatives and the
+reason. The measurements are from the corpora in `tests/fixtures` or from generated text on one Mac with 30 cores. The
+fixtures are small and written by the same hand as the library: they catch mistakes, they do not prove quality. That is
+what the public benchmarks are for.
 
-## Differences from the design
+## The library and its storage
 
 ### Opening an item is `open_item`
 
@@ -26,6 +27,36 @@ text; the public benchmarks have not been run yet.
 - **Decision:** `Store::import(path, reader, options)`.
 - **Reason:** the redaction also runs during an import, so the caller has to be able to choose it.
 
+### `backup` uses `VACUUM INTO`
+
+- **Decision:** `Store::backup(path)` runs `VACUUM INTO` on a reading connection, into a file with a temporary name that is
+  renamed when it is complete.
+- **Alternatives:** the online backup API of SQLite; copying the files.
+- **Reason:** `VACUUM INTO` reads one snapshot in WAL mode, so writers go on and the copy is the store at one moment. The
+  backup API starts over whenever another connection writes, and under steady writes from another process it may never
+  finish. The copy also has no free pages, so nothing of deleted text. After a crash in the middle the file SQLite wrote
+  can be incomplete, hence the temporary name.
+- **Consequence:** a backup is a long read: deletions report `purged: false` meanwhile. The path has to be valid Unicode.
+
+### A deletion does not wait for readers
+
+- **Decision:** emptying the write-ahead log is tried for 50 ms after a deletion. Each attempt has a busy timeout of zero,
+  and between two attempts the writing connection is free. `purge()` does the same for as long as the busy timeout.
+- **Alternatives:** one checkpoint with the full busy timeout; a passive checkpoint.
+- **Reason:** SQLite waits for readers inside the checkpoint while it holds the write lock. During a long export a deletion
+  took 15 seconds, and so did every other write. A passive checkpoint never empties the file.
+
+### Readers are closed before the writer
+
+- **Reason:** the last connection to close moves the log into the database file, and one that was opened for reading cannot.
+  In the other order a closed store left its last writes in `-wal`.
+
+### Files are private
+
+- **Decision:** the library creates the database file itself with mode 0600; SQLite gives its companions the same mode. The
+  creation is under a lock of the process, because closing a file drops the POSIX locks the process has on it.
+- **Windows:** the file gets the permissions of its folder, which for a folder in the user's profile means the user.
+
 ### The index holds stems, through a view
 
 - **Decision:** the content table of the FTS5 index is a view, `passage_index`, that analyses the text of `passages` with
@@ -35,6 +66,16 @@ text; the public benchmarks have not been run yet.
   text twice. Contentless tables that support deletion do not support `secure-delete`. With the view, `rebuild` and
   `integrity-check` work, and a test runs the latter after every kind of write.
 - **Consequence:** other tools can read every table of a store, but not that view or its index content.
+
+### The store knows which analysis wrote its index
+
+- **Decision:** `meta` holds a fingerprint of the text analysis: a version number, the versions of the Unicode tables of Rust
+  and of `unicode-normalization`, and a hash of the stems of some words in every language. Every write compares it and
+  builds the index again when it differs.
+- **Reason:** an entry can only be removed by repeating it exactly. Two builds with different tables on one file would
+  damage the index without a sign.
+- **Consequence:** two such builds that write to one store in turns build the index each time. That is slow for a large
+  store, but correct. A change to the analysis needs a new version number and no migration.
 
 ### The tokenizer has extra token characters
 
@@ -55,30 +96,113 @@ text; the public benchmarks have not been run yet.
 - **Decision:** a stem is a prefix only from four characters on (`Tuning::min_prefix_chars`).
 - **Reason:** `car` as a prefix also finds `carbon`. Inflected forms are found anyway, because the index has stems.
 
+### Longer words count half
+
+- **Decision:** a passage that has only a longer word with the stem at its start, and not the stem itself, gets half the
+  score and half the evidence (`Tuning::prefix_weight`). `Tuning::min_prefix_chars` can be `None`, which turns prefixes off.
+- **Reason:** "retries" also finds "retrieval". On LongMemEval and LoCoMo prefixes without a discount cost about 0.01 of
+  nDCG@10. The fixtures show no difference between any two weights below 1.
+
 ### BM25 is evaluated in Rust
 
 - **Decision:** each term is searched on its own. The weighted number of matches is worked out from the score of
   `bm25()`, the length from `passages_fts_docsize`, and the formula is evaluated with our own inverse document
   frequency, `k1` and `b`.
-- **Alternatives:** one query with `OR` and the score of FTS5 divided by a constant.
+- **Alternatives:** one query with `OR` and the score of FTS5.
 - **Reason:** the inverse document frequency of FTS5 is zero for a word that occurs in half of the passages, so a store
   with three notes would find nothing. Its `k1` and `b` are compiled in and could not be tuned. Going term by term gives
-  the document frequency at the same time. The constants stay at the values of FTS5, 1.2 and 0.75.
-- **Open:** a store that mixes short turns with long passages punishes the passages. On the fixture any `b` from 0.2 to
-  0.6 raised recall@5 from 0.900 to 0.925, two questions. That is too little to change a default; the benchmarks decide.
+  the document frequency and tells which terms a passage has, which the evidence needs.
+
+### Evidence is a share of the query and not a BM25 score
+
+- **Decision:** the gate looks at which terms of the query a passage contains, weighted by their inverse document frequency
+  and relative to the three heaviest terms of the query. The formula is in `design.md`.
+- **Alternatives:** the BM25 score divided by the weight of a word that occurs once, which the first version had; the same
+  without the normalisation by length; the share of all terms of the query.
+- **Reason:** the first version failed in ordinary stores. Among a thousand short chat turns a note of 800 characters with a
+  unique word scored 0.09 of the 0.5 it needed, because its length counted against it. A word in 0.5% of the passages
+  passed in a store of 10,000 passages and failed in one of 50,000, because the weight of the rarest word grows with the
+  store. Leaving out the length solves the first problem only. The share of all terms would reject a pasted page of
+  which a passage matches three rare words.
+- **Interim values**, chosen on the fixtures (recall@5 / first hit / share of unanswerable questions without a hit):
+
+  | Corpus and mode | First version | Now |
+  |---|---|---|
+  | main, ask | 0.900 / 0.750 / 0.333 | 0.900 / 0.750 / 0.400 |
+  | main, inject | 0.500 / 0.463 / 1.000 | 0.688 / 0.650 / 1.000 |
+  | long notes among short turns, ask | 0.409 / 0.318 / 0.750 | 1.000 / 0.864 / 0.500 |
+  | long notes among short turns, inject | 0.000 / 0.000 / 1.000 | 0.545 / 0.545 / 1.000 |
+
+  The second corpus has 8 unanswerable questions, so one of them is 0.125.
+- **The trade in the ask gate:** at 0.35 the main corpus leaves 93% of the unanswerable questions without a hit and finds
+  85% of the others instead of 90%. An agent that asked can judge a poor hit but not a missing one, so the default is
+  lenient. A caller who wants the other end sets `Query::min_evidence`.
+
+### Queries of nothing but common words
+
+- **Decision:** below the line of the evidence stands at least the weight of a term in a quarter of the passages. When even
+  a passage with every term could not pass the gate, the terms are not searched at all.
+- **Reason:** a word in 95% of the passages selects nothing, and reading 190,000 matches to find that out took most of the
+  time of such a query.
+
+### The work of a search is bounded
+
+- **Decision:** terms are scored from the rarest on until their matches add up to 200,000 (`Tuning::max_matches`). Each
+  further term only adds its weight to the passages that have one of these, as if mentioned once.
+- **Reason:** scoring a match costs several times as much as listing it. Evidence stays exact, only the order loses the
+  difference between one mention and several of a common word.
+- **Measured** with 200,000 passages: a question of five words that are each in 84% of them takes 152 ms instead of 274 ms.
 
 ### Document frequencies come from `count(*)`, not from `fts5vocab`
 
 - **Reason:** `fts5vocab` counts per token. Adding up the tokens under a prefix counts a passage twice when it has two of
-  them, and phrases are not covered.
+  them, and phrases are not covered. It also reads the same lists, because FTS5 does not store the frequency. A count stops
+  as soon as the term is known to be common.
 
-### Graph and dense hits have gates of their own
+### A filter is resolved once
 
-- **Decision:** the evidence gate alone would drop every hit that shares no word with the query, which is the point of
-  the other two channels. A dense hit passes with a cosine of 0.35 (ask) or 0.6 (inject). An entity named in the query
-  passes. A passage found through the graph passes when somebody asked; for injection it also needs the evidence of the
-  ask gate.
-- **Open:** the two cosine values are guesses. They depend on the embedding model and have to be set per model.
+- **Decision:** the sources a filter lets through are read into a set before the search, and for conversations that lie only
+  partly in a time window the passages of the turns inside it. Every match and every vector comes with its source.
+- **Alternatives:** load each candidate and look, which the first version did.
+- **Reason:** a filter for 0.1% of the sources rejected nearly every candidate at the price of a query each. With 200,000
+  passages a common term with such a filter took 303 ms and takes 100 ms; a dense search over 100,000 vectors took 160 ms
+  and takes 0.5 ms.
+
+### A vector alone is not enough by default
+
+- **Decision:** `Tuning::ask_similarity` and `inject_similarity` are `None`. Without a value there or in
+  `Query::min_similarity`, the dense channel changes the order of what words and the graph found and adds nothing.
+- **Alternatives:** a fixed cosine, which the first version had with 0.35 and 0.6; a threshold from the distribution of the
+  similarities in the store, such as the mean and three standard deviations.
+- **Reason:** with common models two unrelated texts have a cosine above 0.35, sometimes above 0.6, so a fixed value lets
+  everything through. A distribution tells which passage stands out, and some passage always does: the nearest neighbour of
+  a question about something the store has never heard of is as far from the mean as that of any other. It would also mean
+  nothing in a store of ten passages. A caller who knows the model can measure what unrelated texts have.
+
+### A name does not bring everything known about it
+
+- **Decision:** a fact counts in the graph channel when the query names more of it than one entity: the entity at its other
+  end, or a word of the relation or the object. Facts are ordered by how much of them the query names, then by strength. The
+  channel weighs 0.5 in the fusion, so a passage that only the graph finds comes behind those with the words of the query,
+  and one that both find rises. Entities come after the passages, unless the query is nothing but names; then every fact
+  counts and the entity comes first.
+- **Alternatives:** the strongest facts of every entity named, which the first version followed; entities in a list of their
+  own.
+- **Reason:** a question names a person because it is about something that person did. On LoCoMo, where every turn is a fact
+  of its speaker, the first version put arbitrary turns of the speaker in front and lost 0.17 of nDCG@10 against the same
+  search without the graph. A list of its own would make every caller deal with two results; whoever wants the facts
+  themselves has `link` and `neighbors`.
+- **Measured** on the main corpus with 17 facts for 17 questions, and one more fact for each of 42 turns that says who wrote
+  it: recall@5 of these questions rises from 0.529 to 1.000 with the channel. The 80 questions that need no fact keep 0.900
+  and 0.750; the first version went down to 0.887 and 0.725. A test compares both.
+
+### The author of a turn is searched
+
+- **Decision:** the index has a column `author`, with the weight 1. A term of the query that is part of the name of a turn's
+  author does not count in the evidence of that turn, and a turn that matches in nothing else is not a candidate.
+- **Alternatives:** the author in the column `heading`; the role as well.
+- **Reason:** "what did Tess say about retries" should prefer her turns, but her name alone must not return all of them. The
+  role is `user` or `assistant` nearly everywhere and says nothing.
 
 ### Small stores are scored as if they had 100 passages
 
@@ -98,18 +222,35 @@ text; the public benchmarks have not been run yet.
 
 - **Numbers are never reused.** `#<n>` is a number given once, not a position. Replacing a document keeps the numbers of
   unchanged passages. A new source starts above the highest number of any deleted source, so a deleted id that comes back
-  cannot revive an old reference, and the store does not have to remember which ids were deleted. The first passage is
-  `#0`.
+  cannot revive an old reference, and the store does not have to remember which ids were deleted. In a store without
+  deletions the first passage of a document is `#0`, after one it can be any number.
+- **Entities are different.** Their ids come from the caller. A merged id leads to the entity that was kept, and a deleted
+  one can be given again. Making them unique would take the choice of the id away from the caller.
 - **Ids are unique across documents and conversations**, because `delete_source` and `source` take only an id.
 
 ### Documents
 
 - **Passages cover the text without gaps.** Joining them gives the document back, so text is stored once. A heading is
   part of its passage and, as a path, also in the column `heading`.
-- **A rest under 200 characters** at the end of a section joins the passage before it. When it is all the section has, it
-  joins the next section, so that a heading is never alone.
+- **Boundaries come from the content.** Every possible boundary has a hash of the block behind it. From the lowest hash to
+  the highest, each becomes a split if the stretch it lies in is longer than 900 characters and at least 400 remain on both
+  sides. Headings come first and need only 200 on both sides; sentences and words are used only where a stretch is longer
+  than 1300 without them. Packing blocks from the start, as the first version did, moves every boundary after an
+  insertion: one paragraph at the top of a note without headings replaced all ten passages, with their vectors and facts.
+  Matching the new text against the stored passages would change even less, but then the passages of a text would depend
+  on its history, and two stores with the same text would differ.
+- **What an edit changes:** in 600 random edits of long texts 1.3 passages were new on average, and 4 at most. More
+  is possible, but the probability falls quickly, because each further change needs another boundary with a higher
+  hash next to the last one. The price is size: with paragraphs of 281 characters a passage has 602 on average instead of 843.
+- **A section under 200 characters** shares a passage with a neighbour, and a heading is never separated from what follows it
+  as long as there is another place to split. The heading of a passage is the one above most of it.
+- **Passage sizes belong to the store**, because they decide which references a text gets. `Options` sets them when the file
+  is created, `set_passage_sizes` changes them for what is stored afterwards.
 - **Replacing a document removes facts found in passages that are gone.** The alternative, to attach them to the whole
   document, would keep facts whose evidence no longer exists. `Stored::observations_removed` reports it.
+- **`put_documents`** stores many in one transaction. Batches of 1,000 took 0.91 s for 20,000 documents, single calls 2.74 s.
+- **A text has at most 16 MiB**, and so have titles, values and JSON. An import reads lines of up to 128 MiB, so whatever was
+  stored can be imported, and a file without line breaks does not fill the memory.
 
 ### Conversations
 
@@ -131,6 +272,7 @@ text; the public benchmarks have not been run yet.
 
 - **Entities named by an observation are created** with their id as name, and `Observed::entities_created` lists them.
   They disappear with the last observation about them; entities stored with `put_entity` stay.
+- **A weight is at most 1e12**, so that sums stay finite and can be written as JSON.
 - **The same observation counts once.** Same means subject, relation, object, time, weight and source.
 - **A state that comes back** gets a second edge, so its history shows both periods. Observations may arrive in any order.
 - **Names that are also stop words**, such as Will, are linked only when written exactly like the name.
@@ -144,8 +286,11 @@ text; the public benchmarks have not been run yet.
   adds a hit, except those requested with `Query::recent`.
 - **`per_source` counts passages.** Neighbouring passages of a document and pieces of one turn become one hit. Different
   turns are never merged, because they have different authors.
-- **Entity hits** show their strongest facts as text. With a filter, only facts whose observations pass it are shown.
-- **A cut hit is the last one.** If not even one sentence fits it is left out, unless it is the only hit.
+- **Entity hits** show the facts the query is about. With a filter, only facts whose observations pass it are shown.
+- **A merged hit that does not fit loses its weakest passages first.** Cutting the merged text from its end could remove the
+  passage that was found and keep its neighbour.
+- **A cut hit is the last one.** It is cut from its end, wherever the words of the query are. If not even one sentence fits
+  it is left out, unless it is the only hit.
 
 ### Storage
 
@@ -153,16 +298,35 @@ text; the public benchmarks have not been run yet.
 - **The index is updated by the code, not by triggers.** The title belongs to the entry of every passage, and an entry
   can only be removed while the rows it was made from are unchanged.
 - **All vectors are kept in memory** after the first search that uses them, in blocks of 4096. Later searches read only
-  what was added. Removing or replacing a vector loads them again. The scan uses scoped threads instead of a thread pool.
+  what was added. A replaced vector goes into its old place. A removed one stays until a quarter of them are gone, because
+  its passage is never returned; then the memory is compacted without reading the others again. The scan uses scoped threads
+  instead of a thread pool. Every search holds the score of every vector for a moment, 24 bytes each, because the limit for
+  each source can need any number of them.
+- **A vector of zeros** marks a passage a model has nothing to say about. It is stored, is no longer listed as pending and is
+  never found.
+- **The model is forgotten with the last vector**, so that another one can be used without `clear_vectors`.
 - **`application_id`** marks the file, so the database of another program is refused and not changed.
 - **Replacing a document** overwrites the old text in the database file, but the write-ahead log is only emptied by a
   deletion, by SQLite's own checkpoints or when the store is closed.
-- **A change to the text analysis needs a migration step** with the FTS5 command `rebuild`.
+- **The log is cut back to 16 MiB** after it was moved into the database, so that a large import does not leave a large file.
 - **Timestamps cannot be outside the years 0 to 9999**, which is what RFC 3339 can express.
 
 ### Redaction
 
-- The default replaces formats that are secrets wherever they occur. It does not look for words like `password:`, because
-  what follows is too often ordinary text.
-- Ids, collections, roles, authors and relation names are not redacted. They are keys, and changing them would break
-  references.
+- The default replaces formats that are secrets wherever they occur, and values of 16 characters or more with a digit after
+  names such as `api_key` or `client_secret`. It does not look for words like `password:`, because what follows is too
+  often ordinary text. The documentation of `Redaction::Default` lists everything that is covered.
+- Prefixes of keys count in the middle of a word too, as in `OPENAI_sk-…`. Where that could hit ordinary words, the match
+  needs a digit.
+- A private key block needs key material. The bare line `-----BEGIN … KEY-----` in a sentence stays, and so does the text
+  after it.
+- A hook that returns an error rejects the write.
+- Ids, collections, roles, authors, relation names and the keys of JSON objects are not redacted. They are keys, and changing
+  them would break references or merge two of them.
+
+### Compatibility
+
+- **Input types are not `#[non_exhaustive]`**, because that would forbid `..Query::new("text")`, which callers use. The rule
+  is documented instead: a literal has to end that way. Constructors and a method for each field make literals unnecessary.
+- **`Tuning` is `#[non_exhaustive]`** and experimental.
+- **The export has its own record types.** A test compares an export byte by byte with a file that never changes.
