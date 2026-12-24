@@ -1,10 +1,9 @@
 use std::path::Path;
-use std::time::Duration;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::{enable_wal, meta};
-use crate::{Error, Language, Result};
+use crate::{Error, Options, Result, text};
 
 /// Step `n` brings a file from version `n` to `n + 1`. Released steps never change; new ones are added at the end.
 const STEPS: &[&str] = &[include_str!("schema.sql")];
@@ -16,24 +15,21 @@ pub(crate) const SCHEMA_VERSION: u32 = STEPS.len() as u32;
 const APPLICATION_ID: i64 = 0x6d65_6d64;
 
 /// Creates or upgrades the schema. Does not touch a file that is not a store or comes from a newer version.
-pub(super) fn run(
-    connection: &mut Connection,
-    path: &Path,
-    busy_timeout: Duration,
-    languages: &[Language],
-) -> Result<()> {
+pub(super) fn run(connection: &mut Connection, path: &Path, options: &Options) -> Result<()> {
     // Looked at before anything is written, the switch to WAL mode included. In a transaction, because another process
     // may be creating the schema between the two things `version` reads.
     let version = version(&*connection.transaction()?, path)?;
     check_supported(version, STEPS)?;
-    enable_wal(connection, busy_timeout)?;
+    enable_wal(connection, options.busy_timeout)?;
     if version < SCHEMA_VERSION {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Read again under the write lock: another process may have done the work in the meantime.
         let version = self::version(&transaction, path)?;
         upgrade(&transaction, version, STEPS)?;
         if version == 0 {
-            meta::set_languages(&transaction, languages)?;
+            meta::set_languages(&transaction, &options.languages)?;
+            meta::set_passage_sizes(&transaction, &options.tuning.passages)?;
+            meta::set(&transaction, meta::ANALYSIS, text::fingerprint())?;
         }
         transaction.commit()?;
     }

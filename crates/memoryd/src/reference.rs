@@ -11,6 +11,9 @@ use crate::{Error, Result};
 /// once and never reused: when a document is replaced, unchanged passages keep theirs and new passages get new ones.
 /// A reference to something that is gone is [`Error::NotFound`], never a different item.
 ///
+/// This promise is about passages and turns. An entity has the id the caller chose: after a merge it leads to the entity
+/// that was kept, and after [`delete_entity`](crate::Store::delete_entity) the id can be given to another one.
+///
 /// ```
 /// use memoryd::Reference;
 ///
@@ -20,6 +23,7 @@ use crate::{Error, Result};
 /// # Ok::<(), memoryd::Error>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Reference {
     /// A passage of a document.
     Document {

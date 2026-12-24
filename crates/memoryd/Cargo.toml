@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 [dependencies]
 # Storage. `bundled` compiles SQLite with FTS5, so every platform has the same version; `functions` registers the text analysis.
@@ -24,8 +25,8 @@ jiff = { version = "1.1", default-features = false, features = ["std"] }
 regex = "1.13"
 # Every type in the API is plain data.
 serde = { version = "1.0", features = ["derive"] }
-# `meta` and `attrs`, and the JSON Lines export.
-serde_json = "1.0"
+# `meta` and `attrs`, and the JSON Lines export. Without `float_roundtrip` a weight can come back a little different.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 # The error enum.
 thiserror = "2.0"
 

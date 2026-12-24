@@ -3,7 +3,9 @@ mod common;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{day, document, paragraph, store, store_path, turn};
 use memoryd::{Document, Options, Query, Store};
@@ -161,4 +163,118 @@ fn a_reader_elsewhere_delays_the_purge() {
     assert!(!fixture.store.delete_source("a").unwrap().purged);
     other.execute_batch("COMMIT").unwrap();
     assert!(fixture.store.delete_source("b").unwrap().purged);
+}
+
+/// Takes the first bytes of an export and then waits until it is told to go on.
+struct Stalled {
+    started: mpsc::Sender<()>,
+    go_on: mpsc::Receiver<()>,
+    waiting: bool,
+}
+
+impl std::io::Write for Stalled {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.waiting {
+            self.waiting = false;
+            self.started.send(()).unwrap();
+            self.go_on.recv().unwrap();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An export that takes long is a reader that keeps the log in use. Neither a deletion nor another writer waits for it.
+#[test]
+fn a_long_read_holds_up_nobody() {
+    let fixture = store();
+    let documents: Vec<_> = (0..200)
+        .map(|n| document(&format!("d{n}"), "", &paragraph("sandbanks", 800)))
+        .collect();
+    fixture.store.put_documents(&documents).unwrap();
+    let (started, wait_for_start) = mpsc::channel();
+    let (go_on, wait_to_go_on) = mpsc::channel();
+    thread::scope(|scope| {
+        // Dropped when an assertion fails, which lets the export end.
+        let go_on = go_on;
+        let store = &fixture.store;
+        let export = scope.spawn(move || {
+            store.export(Stalled {
+                started,
+                go_on: wait_to_go_on,
+                waiting: true,
+            })
+        });
+        wait_for_start.recv().unwrap();
+
+        // Much less than the busy timeout of ten seconds, and much more than the calls need.
+        let limit = Duration::from_secs(3);
+        let start = Instant::now();
+        let deletion = scope.spawn(|| store.delete_source("d5").unwrap());
+        store
+            .put_document(&document("new", "", "Meanwhile."))
+            .unwrap();
+        assert!(!deletion.join().unwrap().purged);
+        assert!(start.elapsed() < limit, "{:?}", start.elapsed());
+
+        // Whoever insists on an empty log waits, but the others still do not.
+        let purge = scope.spawn(|| store.purge().unwrap());
+        thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        store
+            .put_document(&document("newer", "", "Meanwhile."))
+            .unwrap();
+        assert!(start.elapsed() < limit, "{:?}", start.elapsed());
+        go_on.send(()).unwrap();
+        assert!(purge.join().unwrap());
+        export.join().unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_backup_during_writes_is_a_store_as_it_was_at_one_moment() {
+    let fixture = store();
+    // Each write replaces both documents, so a mixture of two moments would show.
+    let version = |n: usize| {
+        let text = format!("version{n} {}", paragraph("sandbanks", 3000));
+        [document("a", "", &text), document("b", "", &text)]
+    };
+    fixture.store.put_documents(&version(0)).unwrap();
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let mut n = 0;
+            while !done.load(Ordering::Relaxed) {
+                n += 1;
+                fixture.store.put_documents(&version(n)).unwrap();
+                if n % 7 == 0 {
+                    fixture.store.delete_source("a").unwrap();
+                    fixture.store.put_documents(&version(n)).unwrap();
+                }
+            }
+            n
+        });
+        for n in 0..12 {
+            let path = fixture.path().with_file_name(format!("copy{n}.db"));
+            fixture.store.backup(&path).unwrap();
+            let copy = Store::open(&path, Options::default()).unwrap();
+            let b = copy.document("b").unwrap();
+            if let Ok(a) = copy.document("a") {
+                assert_eq!(a.text, b.text);
+            }
+            // The copy is a store like any other: its index works and takes changes.
+            assert!(
+                !copy
+                    .search(&Query::new("version sandbanks"))
+                    .unwrap()
+                    .is_empty()
+            );
+            copy.delete_source("b").unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        assert!(writer.join().unwrap() > 1);
+    });
 }

@@ -31,10 +31,29 @@ impl Entity {
             attrs: Value::Null,
         }
     }
+
+    /// Sets [`kind`](Self::kind).
+    pub fn kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
+    }
+
+    /// Sets [`aliases`](Self::aliases).
+    pub fn aliases<T: Into<String>>(mut self, aliases: impl IntoIterator<Item = T>) -> Self {
+        self.aliases = aliases.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sets [`attrs`](Self::attrs).
+    pub fn attrs(mut self, attrs: impl Into<Value>) -> Self {
+        self.attrs = attrs.into();
+        self
+    }
 }
 
 /// An entity as stored, together with the entities merged into it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EntityInfo {
     /// The id of the entity that was kept.
     pub id: String,
@@ -53,10 +72,11 @@ pub struct EntityInfo {
 /// What a fact is about besides its subject.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Object {
     /// Another entity, by id.
     Entity(String),
-    /// A literal.
+    /// A literal, not empty.
     Value(String),
 }
 
@@ -75,6 +95,7 @@ impl Object {
 /// Where a fact was found. The fact is removed together with it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Origin {
     /// A passage or a turn. Search follows it from the entity to the text.
     Item(Reference),
@@ -88,11 +109,9 @@ pub enum Origin {
 /// use memoryd::{Object, Observation, Origin, Reference};
 ///
 /// let reference: Reference = "turn:standup-12#4".parse()?;
-/// let observation = Observation {
-///     at: Some("2026-03-02T09:00:00Z".parse()?),
-///     source: Some(Origin::Item(reference)),
-///     ..Observation::new("person:mira", "works_on", Object::entity("project:heron"))
-/// };
+/// let observation = Observation::new("person:mira", "works_on", Object::entity("project:heron"))
+///     .at("2026-03-02T09:00:00Z".parse()?)
+///     .source(Origin::Item(reference));
 /// # assert_eq!(observation.weight, 1.0);
 /// # Ok::<(), memoryd::Error>(())
 /// ```
@@ -106,7 +125,7 @@ pub struct Observation {
     pub object: Object,
     /// When the fact was true. Without it, the time of the call.
     pub at: Option<Timestamp>,
-    /// How much the observation counts, more than zero.
+    /// How much the observation counts, more than zero and at most [`MAX_WEIGHT`](Self::MAX_WEIGHT).
     #[serde(default = "default_weight")]
     pub weight: f64,
     /// Where it was found.
@@ -118,6 +137,9 @@ fn default_weight() -> f64 {
 }
 
 impl Observation {
+    /// The largest weight. Sums of any number of observations stay finite and exact enough.
+    pub const MAX_WEIGHT: f64 = 1e12;
+
     /// An observation of weight 1, made now, without a source.
     pub fn new(subject: impl Into<String>, relation: impl Into<String>, object: Object) -> Self {
         Self {
@@ -129,10 +151,29 @@ impl Observation {
             source: None,
         }
     }
+
+    /// Sets [`at`](Self::at).
+    pub fn at(mut self, time: Timestamp) -> Self {
+        self.at = Some(time);
+        self
+    }
+
+    /// Sets [`weight`](Self::weight).
+    pub fn weight(mut self, weight: f64) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    /// Sets [`source`](Self::source).
+    pub fn source(mut self, origin: Origin) -> Self {
+        self.source = Some(origin);
+        self
+    }
 }
 
 /// What a call to [`observe`](crate::Store::observe) did.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Observed {
     /// Observations written.
     pub added: usize,
@@ -147,6 +188,7 @@ pub struct Observed {
 /// How observations of a relation relate to each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum RelationKind {
     /// Holds until something else is observed: where somebody lives, the status of a project. A newer observation with
     /// another object closes the older one.
@@ -162,11 +204,14 @@ pub struct RelationSpec {
     pub name: String,
     /// State or event.
     pub kind: RelationKind,
-    /// For events: the number of days after which an observation counts half. One year if `None`. States do not fade.
+    /// For events: the number of days after which an observation counts half, one year if `None`. States do not fade.
     pub half_life_days: Option<f64>,
 }
 
 impl RelationSpec {
+    /// The half-life in days of an event that is not declared or declared without one.
+    pub const DEFAULT_HALF_LIFE_DAYS: f64 = 365.0;
+
     /// A relation that holds until something else is observed.
     pub fn state(name: impl Into<String>) -> Self {
         Self {
@@ -189,6 +234,7 @@ impl RelationSpec {
 /// A fact as the graph knows it: all observations with the same subject, relation and object, or for a state those of
 /// one period.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Edge {
     /// Id of the subject.
     pub subject: String,
@@ -214,6 +260,7 @@ pub struct Edge {
 
 /// One state a relation went through, or for events one object it was observed with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HistoryEntry {
     /// The fact.
     pub edge: Edge,
@@ -223,7 +270,7 @@ pub struct HistoryEntry {
 
 /// Restricts [`neighbors`](crate::Store::neighbors).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct NeighborQuery {
     /// Only this relation.
     pub relation: Option<String>,
@@ -238,13 +285,37 @@ impl Default for NeighborQuery {
         Self {
             relation: None,
             at: None,
-            limit: 20,
+            limit: Self::DEFAULT_LIMIT,
         }
+    }
+}
+
+impl NeighborQuery {
+    /// The [`limit`](Self::limit) of [`NeighborQuery::default`].
+    pub const DEFAULT_LIMIT: usize = 20;
+
+    /// Sets [`relation`](Self::relation).
+    pub fn relation(mut self, relation: impl Into<String>) -> Self {
+        self.relation = Some(relation.into());
+        self
+    }
+
+    /// Sets [`at`](Self::at).
+    pub fn at(mut self, time: Timestamp) -> Self {
+        self.at = Some(time);
+        self
+    }
+
+    /// Sets [`limit`](Self::limit).
+    pub fn limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
     }
 }
 
 /// An entity named in a text. A name several entities share gives one mention for each.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Mention {
     /// Id of the entity.
     pub entity: String,

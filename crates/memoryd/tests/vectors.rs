@@ -1,7 +1,7 @@
 mod common;
 
 use common::{document, paragraph, store, turn};
-use memoryd::{Channels, Document, Error, PassageVector, Query};
+use memoryd::{Channels, Document, Error, Missing, PassageVector, Query};
 
 fn vector(reference: &str, part: u32, vector: &[f32]) -> PassageVector {
     PassageVector {
@@ -55,18 +55,18 @@ fn a_store_has_one_model() {
         put("m", &[vector("doc:a#0", 0, &[1.0])]),
         Err(Error::DimensionMismatch { .. })
     ));
-    for bad in [&[0.0, 0.0], &[f32::NAN, 1.0]] {
-        assert!(matches!(
-            put("m", &[vector("doc:a#0", 0, bad)]),
-            Err(Error::InvalidInput { .. })
-        ));
-    }
-    for missing in [
-        vector("doc:a#7", 0, &[1.0, 1.0]),
-        vector("doc:a#0", 3, &[1.0, 1.0]),
-    ] {
-        assert!(matches!(put("m", &[missing]), Err(Error::NotFound(_))));
-    }
+    assert!(matches!(
+        put("m", &[vector("doc:a#0", 0, &[f32::NAN, 1.0])]),
+        Err(Error::InvalidInput { field, .. }) if field == "vector.vector"
+    ));
+    assert!(matches!(
+        put("m", &[vector("doc:a#7", 0, &[1.0, 1.0])]),
+        Err(Error::NotFound(Missing::Item(_)))
+    ));
+    assert!(matches!(
+        put("m", &[vector("doc:a#0", 3, &[1.0, 1.0])]),
+        Err(Error::NotFound(Missing::Part { part: 3, .. }))
+    ));
     assert_eq!(fixture.store.clear_vectors().unwrap(), 1);
     put("n", &[vector("doc:a#0", 0, &[1.0, 1.0, 1.0])]).unwrap();
     assert_eq!(fixture.store.stats().unwrap().vector_dimension, Some(3));
@@ -108,4 +108,106 @@ fn search_follows_every_change() {
     other.delete_source("a").unwrap();
     assert_eq!(nearest([1.0, 0.0]), None);
     assert_eq!(nearest([0.0, -1.0]).as_deref(), Some("doc:b#0"));
+}
+
+#[test]
+fn a_store_that_lost_its_last_vector_takes_another_model() {
+    let fixture = store();
+    for id in ["a", "b"] {
+        fixture.store.put_document(&document(id, "", id)).unwrap();
+    }
+    let put = |model: &str, reference: &str, numbers: &[f32]| {
+        fixture
+            .store
+            .put_vectors(model, &[vector(reference, 0, numbers)])
+    };
+    put("m", "doc:a#0", &[1.0, 0.0]).unwrap();
+    let near = |numbers: Vec<f32>| {
+        let query = Query::new("").vector(numbers).min_similarity(0.9);
+        common::references(&fixture.store.search(&query).unwrap())
+    };
+    assert_eq!(near(vec![1.0, 0.0]), ["doc:a#0"]);
+    fixture.store.delete_source("a").unwrap();
+    let stats = fixture.store.stats().unwrap();
+    assert_eq!((stats.vector_model, stats.vector_dimension), (None, None));
+    put("n", "doc:b#0", &[0.0, 1.0, 0.0]).unwrap();
+    assert_eq!(near(vec![0.0, 1.0, 0.0]), ["doc:b#0"]);
+
+    // The only vector can be replaced without the model being forgotten.
+    put("n", "doc:b#0", &[1.0, 0.0, 0.0]).unwrap();
+    assert!(near(vec![0.0, 1.0, 0.0]).is_empty());
+    assert_eq!(near(vec![1.0, 0.0, 0.0]), ["doc:b#0"]);
+}
+
+#[test]
+fn a_vector_of_zeros_marks_a_passage_as_done() {
+    let fixture = store();
+    for id in ["a", "b"] {
+        fixture.store.put_document(&document(id, "", id)).unwrap();
+    }
+    let put = |entries: &[PassageVector]| fixture.store.put_vectors("m", entries).unwrap();
+    put(&[
+        vector("doc:a#0", 0, &[0.0, 0.0]),
+        vector("doc:b#0", 0, &[1.0, 0.0]),
+    ]);
+    assert!(fixture.store.pending_vectors(10).unwrap().is_empty());
+    let all = Query::new("").vector(vec![1.0, 0.0]).min_similarity(-1.0);
+    let found = || common::references(&fixture.store.search(&all).unwrap());
+    assert_eq!(found(), ["doc:b#0"]);
+    // In both directions, while the vectors are in memory.
+    put(&[
+        vector("doc:a#0", 0, &[1.0, 0.0]),
+        vector("doc:b#0", 0, &[0.0, 0.0]),
+    ]);
+    assert_eq!(found(), ["doc:a#0"]);
+    put(&[vector("doc:b#0", 0, &[0.0, 1.0])]);
+    assert_eq!(found(), ["doc:a#0", "doc:b#0"]);
+}
+
+#[test]
+fn passages_without_a_vector_are_listed_until_they_have_one() {
+    let fixture = store();
+    for id in ["a", "b", "c"] {
+        fixture.store.put_document(&document(id, "", id)).unwrap();
+    }
+    let pending = || -> Vec<String> {
+        let pending = fixture.store.pending_vectors(10).unwrap();
+        pending.iter().map(|p| p.reference.to_string()).collect()
+    };
+    fixture
+        .store
+        .put_vectors("m", &[vector("doc:b#0", 0, &[1.0])])
+        .unwrap();
+    assert_eq!(pending(), ["doc:a#0", "doc:c#0"]);
+    fixture.store.delete_source("a").unwrap();
+    fixture
+        .store
+        .put_document(&document("b", "", "new"))
+        .unwrap();
+    assert_eq!(pending(), ["doc:c#0", "doc:b#1"]);
+    fixture
+        .store
+        .put_vectors("m", &[vector("doc:c#0", 0, &[1.0])])
+        .unwrap();
+    fixture.store.clear_vectors().unwrap();
+    assert_eq!(pending(), ["doc:c#0", "doc:b#1"]);
+}
+
+#[test]
+fn a_query_vector_is_checked_with_or_without_stored_vectors() {
+    let fixture = store();
+    fixture.store.put_document(&document("a", "", "a")).unwrap();
+    for _ in 0..2 {
+        for bad in [vec![], vec![0.0, 0.0], vec![f32::NAN, 1.0]] {
+            let error = fixture
+                .store
+                .search(&Query::new("a").vector(bad))
+                .unwrap_err();
+            assert!(matches!(error, Error::InvalidInput { field, .. } if field == "query.vector"));
+        }
+        fixture
+            .store
+            .put_vectors("m", &[vector("doc:a#0", 0, &[1.0, 1.0])])
+            .unwrap();
+    }
 }

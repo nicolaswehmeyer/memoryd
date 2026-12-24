@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::sources::timestamp;
-use crate::{Filter, ItemKind, Reference, Result, SourceKind, Timestamp};
+use crate::sources::{Scope, timestamp};
+use crate::{ItemKind, Reference, Result, SourceKind, Timestamp};
 
 /// A passage with a score; the order puts higher scores first and older passages first among equals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Scored {
     pub(crate) passage: i64,
+    pub(crate) source: i64,
     pub(crate) score: f64,
 }
 
@@ -36,14 +37,14 @@ impl PartialOrd for Scored {
 pub(crate) fn take_best(
     scores: Vec<Scored>,
     limit: usize,
-    accept: &mut dyn FnMut(i64) -> Result<bool>,
+    accept: &mut dyn FnMut(&Scored) -> Result<bool>,
 ) -> Result<Vec<Scored>> {
     let mut heap = BinaryHeap::from(scores);
     let mut best = Vec::new();
     while best.len() < limit
         && let Some(scored) = heap.pop()
     {
-        if accept(scored.passage)? {
+        if accept(&scored)? {
             best.push(scored);
         }
     }
@@ -80,19 +81,19 @@ impl Candidate {
     }
 }
 
-/// Loads candidates once and applies the filter.
+/// Loads candidates once.
 pub(super) struct Candidates<'a> {
     connection: &'a Connection,
-    filter: &'a Filter,
+    scope: &'a Scope,
     /// `None` for a passage that does not exist in this snapshot or does not pass the filter.
     loaded: HashMap<i64, Option<Rc<Candidate>>>,
 }
 
 impl<'a> Candidates<'a> {
-    pub(super) fn new(connection: &'a Connection, filter: &'a Filter) -> Self {
+    pub(super) fn new(connection: &'a Connection, scope: &'a Scope) -> Self {
         Self {
             connection,
-            filter,
+            scope,
             loaded: HashMap::new(),
         }
     }
@@ -102,13 +103,7 @@ impl<'a> Candidates<'a> {
             return Ok(known.clone());
         }
         let candidate = load(self.connection, passage)?
-            .filter(|candidate| {
-                self.filter.allows_kind(candidate.item_kind())
-                    && self.filter.allows_time(candidate.time)
-                    && self
-                        .filter
-                        .allows_source(&candidate.source, candidate.collection.as_deref())
-            })
+            .filter(|candidate| self.scope.allows(candidate.source_id, passage))
             .map(Rc::new);
         self.loaded.insert(passage, candidate.clone());
         Ok(candidate)
@@ -119,16 +114,17 @@ impl<'a> Candidates<'a> {
         &mut self,
         limit: usize,
         per_source: usize,
-        ranking: impl FnOnce(usize, &mut dyn FnMut(i64) -> Result<bool>) -> Result<Vec<Scored>>,
+        ranking: impl FnOnce(usize, &mut dyn FnMut(&Scored) -> Result<bool>) -> Result<Vec<Scored>>,
     ) -> Result<Vec<Scored>> {
         let mut taken: HashMap<i64, usize> = HashMap::new();
-        ranking(limit, &mut |passage| {
-            let Some(candidate) = self.get(passage)? else {
+        ranking(limit, &mut |scored| {
+            let taken = taken.entry(scored.source).or_default();
+            // Loading costs a query, and a long source can have thousands of matches.
+            if *taken == per_source || self.get(scored.passage)?.is_none() {
                 return Ok(false);
-            };
-            let count = taken.entry(candidate.source_id).or_default();
-            *count += 1;
-            Ok(*count <= per_source)
+            }
+            *taken += 1;
+            Ok(true)
         })
     }
 }

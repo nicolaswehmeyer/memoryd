@@ -15,6 +15,11 @@ impl Fixture {
         store_path(self.directory.path())
     }
 
+    /// The store and the folder that is removed when it is dropped.
+    pub fn into_parts(self) -> (Store, tempfile::TempDir) {
+        (self.store, self.directory)
+    }
+
     /// Reads a number from the file behind the back of the library.
     pub fn count(&self, sql: &str) -> i64 {
         let connection = rusqlite::Connection::open(self.path()).unwrap();

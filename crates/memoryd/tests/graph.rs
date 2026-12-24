@@ -27,6 +27,7 @@ fn objects(edges: &[Edge]) -> Vec<&str> {
         .iter()
         .map(|edge| match &edge.object {
             Object::Entity(text) | Object::Value(text) => text.as_str(),
+            other => panic!("{other:?}"),
         })
         .collect()
 }
@@ -531,5 +532,102 @@ fn bad_facts_are_errors_and_nothing_is_stored() {
     assert!(matches!(
         fixture.store.neighbors("x", &NeighborQuery::default()),
         Err(Error::NotFound(_))
+    ));
+}
+
+#[test]
+fn weights_and_values_have_limits() {
+    let fixture = store();
+    let observe = |observation| fixture.store.observe(&[observation]);
+    let fact = |value: &str| Observation::new("a", "is", Object::value(value));
+    for weight in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+        assert!(matches!(
+            observe(fact("x").weight(weight)),
+            Err(Error::InvalidInput { field, .. }) if field == "observation.weight"
+        ));
+    }
+    for value in ["", "  "] {
+        assert!(matches!(
+            observe(fact(value)),
+            Err(Error::InvalidInput { field, .. }) if field == "observation.object"
+        ));
+    }
+    for day in 1..=5 {
+        observe(
+            fact("x")
+                .weight(Observation::MAX_WEIGHT)
+                .at(common::day(day)),
+        )
+        .unwrap();
+    }
+    let edges = fixture
+        .store
+        .neighbors("a", &NeighborQuery::default())
+        .unwrap();
+    let json = serde_json::to_string(&edges).unwrap();
+    assert_eq!(serde_json::from_str::<Vec<Edge>>(&json).unwrap(), edges);
+}
+
+#[test]
+fn entities_are_listed_page_by_page() {
+    let fixture = store();
+    for id in ["d", "b", "a", "c"] {
+        fixture.store.put_entity(&Entity::new(id, id)).unwrap();
+    }
+    fixture.store.merge("a", "c").unwrap();
+    let page = |after: Option<&str>, limit| -> Vec<String> {
+        let entities = fixture.store.entities(after, limit).unwrap();
+        entities.into_iter().map(|entity| entity.id).collect()
+    };
+    assert_eq!(page(None, 2), ["a", "b"]);
+    assert_eq!(page(Some("b"), 2), ["d"]);
+    assert_eq!(fixture.store.entities(None, 1).unwrap()[0].merged, ["c"]);
+}
+
+#[test]
+fn entities_are_found_by_any_word_of_their_names() {
+    let fixture = store();
+    let put = |entity: Entity| fixture.store.put_entity(&entity).unwrap();
+    put(Entity::new("1", "Port Ellery Harbour"));
+    put(Entity::new("2", "Ellery Marsh").aliases(["The Port Ellery Boss"]));
+    put(Entity::new("3", "Portia"));
+    let find = |query: &str| -> Vec<String> {
+        let entities = fixture.store.find_entities(query, 10).unwrap();
+        entities.into_iter().map(|entity| entity.id).collect()
+    };
+    assert_eq!(find("harb"), ["1"]);
+    assert_eq!(find("port ell"), ["1", "2"]);
+    assert_eq!(find("port"), ["3", "1", "2"]);
+    assert_eq!(find("ellery port"), Vec::<String>::new());
+    // A new version of an entity takes its old words with it.
+    put(Entity::new("1", "Quillhaven"));
+    assert_eq!(find("harb"), Vec::<String>::new());
+    fixture.store.delete_entity("2").unwrap();
+    assert_eq!(find("boss"), Vec::<String>::new());
+}
+
+/// No call creates a circle, but a file can come from anywhere.
+#[test]
+fn a_file_with_a_circle_of_merges_is_an_error() {
+    let fixture = store();
+    for id in ["a", "b"] {
+        fixture.store.put_entity(&Entity::new(id, id)).unwrap();
+        fixture
+            .store
+            .observe(&[Observation::new(id, "is", Object::value("x"))])
+            .unwrap();
+    }
+    rusqlite::Connection::open(fixture.path())
+        .unwrap()
+        .execute_batch(
+            "UPDATE entities SET merged_into = (SELECT id FROM entities e WHERE e.key <> entities.key)",
+        )
+        .unwrap();
+    assert!(matches!(fixture.store.entity("a"), Err(Error::Storage(_))));
+    let declared = fixture.store.declare_relation(&RelationSpec::state("is"));
+    assert!(matches!(declared, Err(Error::Storage(_))));
+    assert!(matches!(
+        fixture.store.link("a and b"),
+        Err(Error::Storage(_))
     ));
 }

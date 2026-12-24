@@ -1,21 +1,38 @@
 use std::fmt;
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::time::Duration;
 
+use crate::db::file::{Partial, with_suffix};
 use crate::db::{self, Database, index, meta};
+use crate::sources::{CheckedDocument, CheckedTurns};
 use crate::vectors::{self, VectorCache};
 use crate::{
     Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error, Filter, HistoryEntry, Hit,
-    Item, Language, Mention, NeighborQuery, Observation, Observed, Options, PassageVector,
-    PendingVector, Query, Reference, RelationSpec, Result, SourceInfo, Stats, Stored, Turn, graph,
-    item, search, sources, transfer,
+    Item, Language, Mention, NeighborQuery, Observation, Observed, Options, PassageSizes,
+    PassageVector, PendingVector, Query, Reference, RelationSpec, Result, SourceInfo, Stats,
+    Stored, StoredTurn, Turn, graph, item, search, sources, transfer,
 };
+
+/// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
+/// takes.
+const DELETION_PATIENCE: Duration = Duration::from_millis(50);
 
 /// A memory in one file.
 ///
 /// Can be shared between threads: reads run side by side and see the last completed write, writes wait for each other.
 /// Several processes may open the same file, as long as they run on the same machine. Every write is one transaction;
 /// when it fails, nothing of it is stored.
+///
+/// While a store is open, its last writes are in a second file next to it with the suffix `-wal`, so a copy of the
+/// database file alone can miss them. [`backup`](Self::backup) makes a complete copy at any time. After the last
+/// [`close`](Self::close) or drop the store is a single file that can be copied and moved.
+///
+/// Within one process, use the file of an open store only through this library. A second copy of SQLite, such as the one
+/// built into a language runtime, or code that reads the file itself, cancels the file locks when it closes the file and can
+/// [corrupt it](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application).
+///
+/// On Unix a new store can only be read and written by its owner. On Windows it gets the permissions of its folder.
 ///
 /// ```
 /// use memoryd::{Document, Options, Query, Store, Turn};
@@ -57,10 +74,28 @@ impl Store {
     pub fn open(path: impl AsRef<Path>, options: Options) -> Result<Self> {
         options.validate()?;
         Ok(Self {
-            database: Database::open(path.as_ref(), options.busy_timeout, &options.languages)?,
+            database: Database::open(path.as_ref(), &options)?,
             options,
             vectors: VectorCache::default(),
         })
+    }
+
+    /// Closes the store and reports what goes wrong. Dropping it does the same silently.
+    ///
+    /// When no other process has the store open, everything is in the single database file afterwards.
+    pub fn close(self) -> Result<()> {
+        self.database.close()
+    }
+
+    /// Writes a copy of the store as it is now to a new file, which [`open`](Self::open) opens like any other. Reads and
+    /// writes go on meanwhile; what is written after the start is not in the copy.
+    ///
+    /// The file appears under its name when it is complete. Fails with [`Error::Io`] if there is a file already. While
+    /// the backup runs, the write-ahead log cannot be emptied, so [`Deleted::purged`] is false for deletions.
+    pub fn backup(&self, path: impl AsRef<Path>) -> Result<()> {
+        let copy = Partial::create(path.as_ref())?;
+        self.database.copy_to(copy.path())?;
+        copy.finish()
     }
 
     /// Writes everything as JSON Lines, from one consistent snapshot. [`import`](Self::import) reads it back.
@@ -72,14 +107,29 @@ impl Store {
     /// Creates a store from an export. References, times, languages and vectors stay the same.
     ///
     /// Fails with [`Error::NotEmpty`] if there is something in the store already, and with [`Error::Import`] if the
-    /// export is damaged or incomplete; the store is then empty. The redaction of `options` applies.
+    /// export is damaged or incomplete. Nothing is imported then, and no file is left if there was none. The redaction of
+    /// `options` applies.
     pub fn import(
         path: impl AsRef<Path>,
         mut reader: impl BufRead,
         options: Options,
     ) -> Result<Self> {
-        let store = Self::open(path, options)?;
-        store.database.write(|transaction| {
+        let path = path.as_ref();
+        if path.try_exists()? {
+            let store = Self::open(path, options)?;
+            store.fill(&mut reader)?;
+            return Ok(store);
+        }
+        let file = Partial::create(path)?;
+        let store = Self::open(file.path(), options.clone())?;
+        store.fill(&mut reader)?;
+        store.close()?;
+        file.finish()?;
+        Self::open(path, options)
+    }
+
+    fn fill(&self, reader: &mut dyn BufRead) -> Result<()> {
+        self.database.write(|transaction| {
             let used: bool = transaction.query_row(
                 "SELECT EXISTS (SELECT 1 FROM sources) OR EXISTS (SELECT 1 FROM entities) \
                  OR EXISTS (SELECT 1 FROM relations)",
@@ -87,17 +137,16 @@ impl Store {
                 |row| row.get(0),
             )?;
             if used {
-                return Err(Error::NotEmpty(store.database.path().to_owned()));
+                return Err(Error::NotEmpty(self.database.path().to_owned()));
             }
-            transfer::import(transaction, &store.options.redaction, &mut reader)
-        })?;
-        Ok(store)
+            transfer::import(transaction, &self.options.redaction, reader)
+        })
     }
 
     /// Counts and sizes.
     pub fn stats(&self) -> Result<Stats> {
-        let file_bytes =
-            file_size(self.database.path()) + file_size(&log_path(self.database.path()));
+        let path = self.database.path();
+        let file_bytes = file_size(path) + file_size(&with_suffix(path, "-wal"));
         self.database.read(|connection| {
             let count = |sql: &str| -> Result<u64> {
                 let count: i64 = connection.query_row(sql, [], |row| row.get(0))?;
@@ -107,7 +156,7 @@ impl Store {
                 documents: count("SELECT count(*) FROM sources WHERE kind = 'document'")?,
                 conversations: count("SELECT count(*) FROM sources WHERE kind = 'conversation'")?,
                 turns: count("SELECT count(*) FROM turns")?,
-                passages: count("SELECT count(*) FROM passages")?,
+                passages: index::totals(connection)?.passages,
                 entities: count("SELECT count(*) FROM entities")?,
                 observations: count("SELECT count(*) FROM observations")?,
                 edges: count("SELECT count(*) FROM edges")?,
@@ -115,6 +164,7 @@ impl Store {
                 vector_model: meta::get(connection, meta::VECTOR_MODEL)?,
                 vector_dimension: vectors::dimension(connection)?,
                 languages: meta::languages(connection)?,
+                passage_sizes: meta::passage_sizes(connection)?,
                 schema_version: db::SCHEMA_VERSION,
                 file_bytes,
             })
@@ -132,6 +182,23 @@ impl Store {
             Ok(())
         })
     }
+
+    /// Changes the sizes text is split into from now on. Stored passages stay as they are; storing a document again
+    /// splits it anew.
+    pub fn set_passage_sizes(&self, sizes: &PassageSizes) -> Result<()> {
+        sizes.validate()?;
+        self.database
+            .write(|transaction| meta::set_passage_sizes(transaction, sizes))
+    }
+
+    /// Empties the write-ahead log, so that text deleted before is in none of the store's files. Needed only after a
+    /// deletion with [`Deleted::purged`] false.
+    ///
+    /// Waits up to [`Options::busy_timeout`] for readers, without holding up other writers, and returns false when one
+    /// was still reading at the end.
+    pub fn purge(&self) -> Result<bool> {
+        self.database.purge_patiently()
+    }
 }
 
 /// Documents and conversations.
@@ -144,8 +211,37 @@ impl Store {
     /// The replaced text can stay in the write-ahead log for a while. To be sure that it is gone from the disk, use
     /// [`delete_source`](Self::delete_source) first.
     pub fn put_document(&self, document: &Document) -> Result<Stored> {
-        self.database
-            .write(|transaction| sources::put_document(transaction, &self.options, document))
+        let mut stored = self.put_documents(std::slice::from_ref(document))?;
+        // One document gives one result.
+        stored
+            .pop()
+            .ok_or_else(|| Error::invalid("document.id", "nothing was stored"))
+    }
+
+    /// Stores several documents like [`put_document`](Self::put_document), all or none. Faster than one call for each,
+    /// because it is one transaction. Other writers wait until it is done.
+    pub fn put_documents(&self, documents: &[Document]) -> Result<Vec<Stored>> {
+        // Everything that needs no transaction comes first, so that other writers do not wait for it.
+        let checked = documents
+            .iter()
+            .map(|document| CheckedDocument::new(&self.options.redaction, document))
+            .collect::<Result<Vec<_>>>()?;
+        let sizes = self.database.read(meta::passage_sizes)?;
+        let split = |sizes: &PassageSizes| -> Vec<_> {
+            let documents = checked.iter();
+            documents.map(|document| document.passages(sizes)).collect()
+        };
+        let mut passages = split(&sizes);
+        self.database.write(|transaction| {
+            let current = meta::passage_sizes(transaction)?;
+            if current != sizes {
+                passages = split(&current);
+            }
+            let documents = checked.iter().zip(&passages);
+            documents
+                .map(|(document, passages)| sources::put_document(transaction, document, passages))
+                .collect()
+        })
     }
 
     /// Adds turns to the end of a conversation, creating it if needed.
@@ -153,19 +249,15 @@ impl Store {
     /// A turn with a time that is already stored with the same role, author and text is recognised and not added
     /// again, so a growing log can be passed as a whole each time. Turns without a time are always added.
     ///
+    /// The author is searched along with the text, but his name alone does not make a turn a hit.
+    ///
     /// ```
     /// # use memoryd::{Conversation, Options, Store, Turn};
     /// # let directory = tempfile::tempdir().unwrap();
     /// # let store = Store::open(directory.path().join("memory.db"), Options::default())?;
-    /// let conversation = Conversation {
-    ///     title: Some("Planning".into()),
-    ///     collection: Some("heron".into()),
-    ///     ..Conversation::from("session-7")
-    /// };
-    /// let turn = Turn {
-    ///     time: Some("2026-03-02T09:00:00Z".parse()?),
-    ///     ..Turn::new("user", "Move the release to Thursday.")
-    /// };
+    /// let conversation = Conversation::new("session-7").title("Planning").collection("heron");
+    /// let turn = Turn::new("user", "Move the release to Thursday.")
+    ///     .time("2026-03-02T09:00:00Z".parse()?);
     /// assert_eq!(store.put_turns(conversation, std::slice::from_ref(&turn))?.added, 1);
     /// assert_eq!(store.put_turns("session-7", &[turn])?.unchanged, 1);
     /// # Ok::<(), memoryd::Error>(())
@@ -176,8 +268,15 @@ impl Store {
         turns: &[Turn],
     ) -> Result<Stored> {
         let conversation = conversation.into();
+        let checked = CheckedTurns::new(&self.options.redaction, &conversation, turns)?;
+        let sizes = self.database.read(meta::passage_sizes)?;
+        let mut passages = checked.passages(&sizes);
         self.database.write(|transaction| {
-            sources::put_turns(transaction, &self.options, &conversation, turns)
+            let current = meta::passage_sizes(transaction)?;
+            if current != sizes {
+                passages = checked.passages(&current);
+            }
+            sources::put_turns(transaction, &checked, &passages)
         })
     }
 
@@ -187,7 +286,20 @@ impl Store {
         let deleted = self
             .database
             .write(|transaction| sources::delete(transaction, id))?;
-        self.purge(deleted)
+        self.purge_after(deleted)
+    }
+
+    /// A whole document as it is stored, with [`Document::time`] set to its last change. Storing it again changes
+    /// nothing.
+    pub fn document(&self, id: &str) -> Result<Document> {
+        self.database
+            .read(|connection| item::document(connection, id))
+    }
+
+    /// Every turn of a conversation in order.
+    pub fn turns(&self, conversation: &str) -> Result<Vec<StoredTurn>> {
+        self.database
+            .read(|connection| item::turns(connection, conversation))
     }
 
     /// The document or conversation with this id.
@@ -204,11 +316,8 @@ impl Store {
     }
 
     /// What was deleted is overwritten in the database file by the write itself; the log has to be emptied separately.
-    fn purge(&self, deleted: Deleted) -> Result<Deleted> {
-        let purged = match self.database.purge_log() {
-            Err(Error::Busy) => false,
-            result => result?,
-        };
+    fn purge_after(&self, deleted: Deleted) -> Result<Deleted> {
+        let purged = self.database.purge_log(DELETION_PATIENCE)?;
         Ok(Deleted { purged, ..deleted })
     }
 }
@@ -238,6 +347,9 @@ impl Store {
     /// The first call decides model and dimension; [`clear_vectors`](Self::clear_vectors) allows others again. All
     /// vectors are kept in memory from the first search with a vector on, 4 bytes per dimension and passage.
     ///
+    /// A search finds a passage by its vector alone only when it says how similar is similar enough, see
+    /// [`Query::min_similarity`].
+    ///
     /// ```
     /// # use memoryd::{Document, Options, PassageVector, Query, Store};
     /// # let directory = tempfile::tempdir().unwrap();
@@ -251,16 +363,15 @@ impl Store {
     ///     }
     ///     let vectors: Vec<_> = pending
     ///         .into_iter()
-    ///         .map(|passage| PassageVector {
-    ///             vector: embed(&passage.text),
-    ///             reference: passage.reference,
-    ///             part: passage.part,
+    ///         .map(|passage| {
+    ///             let vector = embed(&passage.text);
+    ///             PassageVector::new(passage.reference, vector).part(passage.part)
     ///         })
     ///         .collect();
     ///     store.put_vectors("my-model", &vectors)?;
     /// }
     /// let query = "a bird in spring";
-    /// let hits = store.search(&Query::new(query).vector(embed(query)))?;
+    /// let hits = store.search(&Query::new(query).vector(embed(query)).min_similarity(0.8))?;
     /// # assert_eq!(hits.len(), 1);
     /// # Ok::<(), memoryd::Error>(())
     /// ```
@@ -299,10 +410,8 @@ impl Store {
     /// # let store = Store::open(directory.path().join("memory.db"), Options::default())?;
     /// store.declare_relation(&RelationSpec::state("lives_in"))?;
     /// for (city, time) in [("Port Ellery", "2024-05-01T00:00:00Z"), ("Quillhaven", "2026-02-01T00:00:00Z")] {
-    ///     store.observe(&[Observation {
-    ///         at: Some(time.parse()?),
-    ///         ..Observation::new("person:mira", "lives_in", Object::value(city))
-    ///     }])?;
+    ///     let observation = Observation::new("person:mira", "lives_in", Object::value(city));
+    ///     store.observe(&[observation.at(time.parse()?)])?;
     /// }
     /// let history = store.history("person:mira", "lives_in")?;
     /// assert_eq!(history[0].edge.valid_to, Some(history[1].edge.valid_from));
@@ -329,6 +438,13 @@ impl Store {
     pub fn entity(&self, id: &str) -> Result<EntityInfo> {
         self.database
             .read(|connection| graph::entity(connection, id))
+    }
+
+    /// Entities in the order of their ids, starting behind the id `after`. For the next page pass the last id of this
+    /// one. Merged entities are part of the one they were merged into.
+    pub fn entities(&self, after: Option<&str>, limit: usize) -> Result<Vec<EntityInfo>> {
+        self.database
+            .read(|connection| graph::list(connection, after, limit))
     }
 
     /// Entities with a name or alias that has a word starting with the query; exact names first.
@@ -374,17 +490,11 @@ impl Store {
         let deleted = self
             .database
             .write(|transaction| graph::delete_entity(transaction, id))?;
-        self.purge(deleted)
+        self.purge_after(deleted)
     }
 }
 
 fn file_size(path: &Path) -> u64 {
     // A missing log is an empty log.
     std::fs::metadata(path).map_or(0, |metadata| metadata.len())
-}
-
-fn log_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push("-wal");
-    name.into()
 }

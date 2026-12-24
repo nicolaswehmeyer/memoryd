@@ -1,15 +1,21 @@
-//! Search quality on the synthetic corpus in `tests/fixtures`. Run with `--nocapture` to see the numbers.
+//! Search quality on the synthetic corpora in `tests/fixtures`. Run with `--nocapture` to see the numbers.
+//!
+//! - The main corpus has notes and conversations of similar length.
+//! - `mixed` has notes of about a thousand characters among short chat turns, as real stores do.
+//! - `graph` adds facts to the main corpus, with questions whose words are in a fact and not in the text.
 
 mod common;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use common::{Fixture, store};
-use memoryd::{Conversation, Document, Item, Mode, Query, Turn};
+use memoryd::{
+    Channels, Conversation, Document, Entity, Item, Mode, Object, Observation, Origin, Query, Turn,
+};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 #[derive(Deserialize)]
 struct Question {
@@ -22,76 +28,113 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
 }
 
-/// The files below a folder with their ids, `<collection>/<name>`, in a fixed order.
-fn files(folder: &str) -> Vec<(String, String, String)> {
-    let mut files = Vec::new();
-    for collection in ["home", "work"] {
-        let mut paths: Vec<_> = fs::read_dir(fixtures().join(folder).join(collection))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        paths.sort();
-        for path in paths {
-            let name = path.file_stem().unwrap().to_str().unwrap();
-            files.push((
-                format!("{collection}/{name}"),
-                collection.to_owned(),
-                fs::read_to_string(&path).unwrap(),
-            ));
-        }
-    }
-    files
-}
-
-fn corpus() -> Fixture {
-    let fixture = store();
-    for (id, collection, text) in files("notes") {
-        let title = text.lines().next().and_then(|line| line.strip_prefix("# "));
-        let document = Document {
-            title: title.map(str::to_owned),
-            collection: Some(collection),
-            ..Document::new(id, text.clone())
-        };
-        fixture.store.put_document(&document).unwrap();
-    }
-    for (id, collection, text) in files("conversations") {
-        let turns: Vec<Turn> = text
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        let conversation = Conversation {
-            collection: Some(collection),
-            ..Conversation::from(id)
-        };
-        fixture.store.put_turns(conversation, &turns).unwrap();
-    }
-    fixture
-}
-
-fn questions() -> Vec<Question> {
-    fs::read_to_string(fixtures().join("questions.jsonl"))
+fn lines<T: DeserializeOwned>(path: impl AsRef<Path>) -> Vec<T> {
+    fs::read_to_string(fixtures().join(path))
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
 
+/// The files of a folder in a fixed order, with their ids: the name, behind the collection if there is one.
+fn files(folder: &str, collection: Option<&str>) -> Vec<(String, PathBuf)> {
+    let folder = fixtures().join(folder).join(collection.unwrap_or_default());
+    let mut paths: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    let id = |path: &PathBuf| {
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        collection.map_or(name.to_owned(), |label| format!("{label}/{name}"))
+    };
+    paths.into_iter().map(|path| (id(&path), path)).collect()
+}
+
+fn add(fixture: &Fixture, root: &str, collection: Option<&str>) {
+    let collection_of = || collection.map(str::to_owned);
+    for (id, path) in files(&format!("{root}notes"), collection) {
+        let text = fs::read_to_string(path).unwrap();
+        let title = text.lines().next().and_then(|line| line.strip_prefix("# "));
+        let document = Document {
+            title: title.map(str::to_owned),
+            collection: collection_of(),
+            ..Document::new(id, text.clone())
+        };
+        fixture.store.put_document(&document).unwrap();
+    }
+    for (id, path) in files(&format!("{root}conversations"), collection) {
+        let conversation = Conversation {
+            collection: collection_of(),
+            ..Conversation::from(id)
+        };
+        let turns: Vec<Turn> = lines(path);
+        fixture.store.put_turns(conversation, &turns).unwrap();
+    }
+}
+
+fn main_corpus() -> Fixture {
+    let fixture = store();
+    for collection in ["home", "work"] {
+        add(&fixture, "", Some(collection));
+    }
+    fixture
+}
+
+fn mixed_corpus() -> Fixture {
+    let fixture = store();
+    add(&fixture, "mixed/", None);
+    fixture
+}
+
+/// The main corpus with facts: the ones the questions are about, and one for every turn that only says who wrote it, as
+/// an importer would add them.
+fn graph_corpus() -> Fixture {
+    let fixture = main_corpus();
+    for entity in lines::<Entity>("graph/entities.jsonl") {
+        fixture.store.put_entity(&entity).unwrap();
+    }
+    let mut facts: Vec<Observation> = lines("graph/facts.jsonl");
+    for (id, path) in files("conversations", Some("work")) {
+        for (n, turn) in lines::<Turn>(path).into_iter().enumerate() {
+            let Some(author) = turn.author else { continue };
+            facts.push(Observation {
+                at: turn.time,
+                source: Some(Origin::Item(format!("turn:{id}#{n}").parse().unwrap())),
+                ..Observation::new(
+                    format!("person:{}", author.to_lowercase()),
+                    "wrote_in",
+                    Object::value(id.clone()),
+                )
+            });
+        }
+    }
+    fixture.store.observe(&facts).unwrap();
+    fixture
+}
+
 #[test]
 fn every_gold_reference_exists() {
-    let fixture = corpus();
-    for question in questions() {
-        for reference in question.gold {
-            let reference = reference.parse().unwrap();
-            assert!(matches!(
-                fixture.store.open_item(&reference),
-                Ok(Item::Document(_) | Item::Turn(_))
-            ));
+    for (fixture, questions) in [
+        (main_corpus(), "questions.jsonl"),
+        (main_corpus(), "graph/questions.jsonl"),
+        (mixed_corpus(), "mixed/questions.jsonl"),
+    ] {
+        for question in lines::<Question>(questions) {
+            for reference in question.gold {
+                let item = fixture.store.open_item(&reference.parse().unwrap());
+                assert!(
+                    matches!(item, Ok(Item::Document(_) | Item::Turn(_))),
+                    "{reference}"
+                );
+            }
         }
     }
 }
 
+#[derive(Debug)]
 struct Measured {
-    /// Share of answerable questions with a gold reference among the first five hits.
+    /// Share of answerable questions with a gold reference among the first five passages.
     recall: f64,
     /// Share of answerable questions with a gold reference in first place.
     first: f64,
@@ -99,27 +142,36 @@ struct Measured {
     abstention: f64,
 }
 
-fn measure(fixture: &Fixture, questions: &[Question], mode: Mode) -> Measured {
-    let (mut found, mut first, mut answerable, mut silent) = (0, 0, 0, 0);
-    for question in questions {
-        let query = Query::new(question.question.as_str())
-            .mode(mode)
-            .limit(5)
-            .budget(10_000);
-        let hits = fixture.store.search(&query).unwrap();
-        if question.gold.is_empty() {
-            silent += usize::from(hits.is_empty());
-            if !hits.is_empty() {
-                println!(
-                    "{mode:?} answers {:?} with {} ({:.2})",
-                    question.question,
-                    hits[0].reference,
-                    hits[0].scores.evidence.unwrap_or(0.0)
-                );
-            }
-            continue;
+fn measure(fixture: &Fixture, questions: &str, mode: Mode, channels: Channels) -> Measured {
+    let (mut found, mut first, mut silent) = (0, 0, 0);
+    let questions: Vec<Question> = lines(questions);
+    let (unanswerable, answerable): (Vec<_>, Vec<_>) = questions
+        .iter()
+        .partition(|question| question.gold.is_empty());
+    let search = |question: &Question| {
+        let query = Query {
+            channels,
+            ..Query::new(question.question.as_str())
+                .mode(mode)
+                .limit(5)
+                .budget(10_000)
+        };
+        fixture.store.search(&query).unwrap()
+    };
+    for question in &unanswerable {
+        let hits = search(question);
+        silent += usize::from(hits.is_empty());
+        if let Some(hit) = hits.first() {
+            println!(
+                "{mode:?} answers {:?} with {} ({:.2})",
+                question.question,
+                hit.reference,
+                hit.scores.evidence.unwrap_or(0.0)
+            );
         }
-        answerable += 1;
+    }
+    for question in &answerable {
+        let hits = search(question);
         let gold: BTreeSet<_> = question.gold.iter().map(String::as_str).collect();
         let place = hits.iter().position(|hit| {
             std::iter::once(&hit.reference)
@@ -137,35 +189,69 @@ fn measure(fixture: &Fixture, questions: &[Question], mode: Mode) -> Measured {
         }
     }
     let share = |count: usize, of: usize| count as f64 / of as f64;
-    Measured {
-        recall: share(found, answerable),
-        first: share(first, answerable),
-        abstention: share(silent, questions.len() - answerable),
-    }
+    let measured = Measured {
+        recall: share(found, answerable.len()),
+        first: share(first, answerable.len()),
+        abstention: share(silent, unanswerable.len()),
+    };
+    println!("{mode:?} {measured:.3?}");
+    measured
 }
+
+// The floors below are a little under what was measured when the defaults were set; the numbers are in
+// `docs/decisions.md`.
 
 #[test]
 fn quality_does_not_fall() {
-    let start = Instant::now();
-    let fixture = corpus();
-    let ingest = start.elapsed();
-    let questions = questions();
-    let start = Instant::now();
-    let ask = measure(&fixture, &questions, Mode::Ask);
-    let per_query = start.elapsed() / questions.len() as u32;
-    let inject = measure(&fixture, &questions, Mode::Inject);
-    println!("ingest {ingest:?}, query {per_query:?} on average");
-    for (mode, measured) in [("ask", &ask), ("inject", &inject)] {
-        println!(
-            "{mode}: recall@5 {:.3}, first {:.3}, abstention {:.3}",
-            measured.recall, measured.first, measured.abstention
-        );
-    }
-    // A little below what was measured when the defaults were set: 0.900, 0.750 and 0.333 for asking, 0.500 and 1.000
-    // for injecting. One question more or less is 0.0125 of recall and 0.033 of abstention.
+    let fixture = main_corpus();
+    let measure = |mode| measure(&fixture, "questions.jsonl", mode, Channels::default());
+    let ask = measure(Mode::Ask);
     assert!(ask.recall >= 0.87);
     assert!(ask.first >= 0.71);
-    assert!(ask.abstention >= 0.29);
-    assert!(inject.recall >= 0.46);
+    assert!(ask.abstention >= 0.36);
+    let inject = measure(Mode::Inject);
+    assert!(inject.recall >= 0.65);
     assert!(inject.abstention >= 0.96);
+}
+
+#[test]
+fn long_notes_are_found_among_short_turns() {
+    let fixture = mixed_corpus();
+    let measure = |mode| measure(&fixture, "mixed/questions.jsonl", mode, Channels::default());
+    let ask = measure(Mode::Ask);
+    assert!(ask.recall >= 0.95);
+    assert!(ask.first >= 0.8);
+    assert!(ask.abstention >= 0.37);
+    let inject = measure(Mode::Inject);
+    assert!(inject.recall >= 0.5);
+    assert!(inject.abstention >= 0.9);
+}
+
+#[test]
+fn facts_help_the_questions_that_need_them_and_harm_no_other() {
+    let without = Channels {
+        graph: false,
+        ..Channels::default()
+    };
+    let fixture = graph_corpus();
+    let measure = |questions, channels| measure(&fixture, questions, Mode::Ask, channels);
+
+    let needs_facts = "graph/questions.jsonl";
+    let (before, after) = (
+        measure(needs_facts, without),
+        measure(needs_facts, Channels::default()),
+    );
+    assert!(after.recall >= 0.9);
+    assert!(after.recall > before.recall);
+    assert!(after.first > before.first);
+    assert!(after.abstention >= before.abstention);
+
+    let needs_none = "questions.jsonl";
+    let (before, after) = (
+        measure(needs_none, without),
+        measure(needs_none, Channels::default()),
+    );
+    assert!(after.recall >= before.recall);
+    assert!(after.first >= before.first);
+    assert!(after.abstention >= before.abstention);
 }

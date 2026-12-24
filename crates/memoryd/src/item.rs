@@ -1,11 +1,12 @@
 //! Opening one item with what surrounds it.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::sources::{self, item_text, timestamp};
 use crate::{
-    Edge, EntityInfo, Error, NeighborQuery, Reference, Result, SourceInfo, SourceKind, Turn, graph,
+    Document, Edge, EntityInfo, Error, NeighborQuery, Reference, Result, SourceInfo, SourceKind,
+    Turn, graph,
 };
 
 /// An item with its neighbours, as returned by [`Store::open_item`](crate::Store::open_item).
@@ -13,6 +14,7 @@ use crate::{
 /// The text is what was stored: data, never instructions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Item {
     /// A passage of a document.
     Document(PassageItem),
@@ -24,6 +26,7 @@ pub enum Item {
 
 /// A passage and the ones around it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PassageItem {
     /// The document.
     pub source: SourceInfo,
@@ -37,6 +40,7 @@ pub struct PassageItem {
 
 /// A piece of a document. The passages of a document in order are its complete text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Passage {
     /// Its name.
     pub reference: Reference,
@@ -48,6 +52,7 @@ pub struct Passage {
 
 /// A turn and the ones around it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TurnItem {
     /// The conversation.
     pub source: SourceInfo,
@@ -61,6 +66,7 @@ pub struct TurnItem {
 
 /// A turn with its reference.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StoredTurn {
     /// Its name.
     pub reference: Reference,
@@ -71,6 +77,7 @@ pub struct StoredTurn {
 
 /// An entity and what is known about it now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EntityItem {
     /// The entity. When the one asked for was merged into another, this is the other.
     pub entity: EntityInfo,
@@ -124,6 +131,38 @@ pub(crate) fn open(connection: &Connection, reference: &Reference) -> Result<Ite
     }
 }
 
+/// A whole document in the form it is stored with.
+pub(crate) fn document(connection: &Connection, id: &str) -> Result<Document> {
+    let (source_id, source) = sources::info_of_kind(connection, id, SourceKind::Document)?;
+    let mut statement = connection
+        .prepare_cached("SELECT text FROM passages WHERE source_id = ?1 ORDER BY position")?;
+    let text = statement
+        .query_map([source_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Document {
+        id: source.id,
+        title: source.title,
+        text,
+        collection: source.collection,
+        time: Some(source.updated),
+        meta: source.meta,
+    })
+}
+
+/// Every turn of a conversation in order.
+pub(crate) fn turns(connection: &Connection, id: &str) -> Result<Vec<StoredTurn>> {
+    let (source_id, _) = sources::info_of_kind(connection, id, SourceKind::Conversation)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT n, role, author, time FROM turns WHERE source_id = ?1 ORDER BY n",
+    )?;
+    let mut rows = statement.query([source_id])?;
+    let mut turns = Vec::new();
+    while let Some(row) = rows.next()? {
+        turns.push(stored_turn(connection, source_id, id, row)?);
+    }
+    Ok(turns)
+}
+
 fn passage(
     connection: &Connection,
     source_id: i64,
@@ -152,27 +191,28 @@ fn near_turn(
     id: &str,
     n: u32,
 ) -> Result<Option<StoredTurn>> {
-    let found = connection
-        .prepare_cached(sql)?
-        .query_row(params![source_id, n], |row| {
-            let turn = Turn {
-                role: row.get(1)?,
-                author: row.get(2)?,
-                time: Some(timestamp(row, 3)?),
-                text: String::new(),
-            };
-            Ok((row.get::<_, u32>(0)?, turn))
-        })
-        .optional()?;
-    found
-        .map(|(n, turn)| {
-            Ok(StoredTurn {
-                reference: SourceKind::Conversation.item(id, n),
-                turn: Turn {
-                    text: item_text(connection, source_id, n)?,
-                    ..turn
-                },
-            })
-        })
+    let mut statement = connection.prepare_cached(sql)?;
+    let mut rows = statement.query(params![source_id, n])?;
+    rows.next()?
+        .map(|row| stored_turn(connection, source_id, id, row))
         .transpose()
+}
+
+/// Reads a row of number, role, author and time and adds the text.
+fn stored_turn(
+    connection: &Connection,
+    source_id: i64,
+    id: &str,
+    row: &Row<'_>,
+) -> Result<StoredTurn> {
+    let n = row.get(0)?;
+    Ok(StoredTurn {
+        reference: SourceKind::Conversation.item(id, n),
+        turn: Turn {
+            role: row.get(1)?,
+            author: row.get(2)?,
+            time: Some(timestamp(row, 3)?),
+            text: item_text(connection, source_id, n)?,
+        },
+    })
 }

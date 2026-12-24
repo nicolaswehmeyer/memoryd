@@ -3,15 +3,14 @@
 //! An event edge gathers every observation of one object. A state edge gathers a run of consecutive observations of the
 //! same object, so a state that comes back after another one gets a second edge.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::types::{RelationKind, RelationSpec};
 use crate::sources::timestamp;
-use crate::{Result, Timestamp};
+use crate::{Error, Result, Timestamp};
 
-pub(super) const DEFAULT_HALF_LIFE_DAYS: f64 = 365.0;
 const MILLIS_PER_DAY: f64 = 86_400_000.0;
 
 /// The subject and relation whose state edges depend on each other.
@@ -90,7 +89,8 @@ pub(super) fn spec(connection: &Connection, relation: &str) -> Result<RelationSp
         .prepare_cached("SELECT kind, half_life_days, name FROM relations WHERE name = ?1")?
         .query_row([relation], read_spec)
         .optional()?;
-    Ok(declared.unwrap_or_else(|| RelationSpec::event(relation, DEFAULT_HALF_LIFE_DAYS)))
+    Ok(declared
+        .unwrap_or_else(|| RelationSpec::event(relation, RelationSpec::DEFAULT_HALF_LIFE_DAYS)))
 }
 
 pub(crate) fn declared_specs(connection: &Connection) -> Result<Vec<RelationSpec>> {
@@ -371,8 +371,11 @@ pub(super) fn root(connection: &Connection, entity: i64) -> Result<i64> {
     let mut statement =
         connection.prepare_cached("SELECT merged_into FROM entities WHERE id = ?1")?;
     let mut current = entity;
-    // `merge` never creates a cycle, so this ends.
+    let mut seen = HashSet::new();
     while let Some(next) = statement.query_row([current], |row| row.get::<_, Option<i64>>(0))? {
+        if !seen.insert(current) {
+            return Err(merge_cycle());
+        }
         current = next;
     }
     Ok(current)
@@ -383,13 +386,24 @@ pub(super) fn members(connection: &Connection, entity: i64) -> Result<Vec<i64>> 
     let mut statement =
         connection.prepare_cached("SELECT id FROM entities WHERE merged_into = ?1 ORDER BY id")?;
     let mut members = vec![entity];
+    let mut seen = HashSet::from([entity]);
     let mut next = 0;
     while let Some(entity) = members.get(next).copied() {
-        let direct = statement.query_map([entity], |row| row.get(0))?;
-        members.extend(direct.collect::<rusqlite::Result<Vec<i64>>>()?);
+        for direct in statement.query_map([entity], |row| row.get(0))? {
+            let direct = direct?;
+            if !seen.insert(direct) {
+                return Err(merge_cycle());
+            }
+            members.push(direct);
+        }
         next += 1;
     }
     Ok(members)
+}
+
+/// `merge` never creates one, but the file may come from somewhere else.
+fn merge_cycle() -> Error {
+    Error::corrupt("entities are merged in a circle")
 }
 
 #[cfg(test)]

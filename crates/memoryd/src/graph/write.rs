@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::edges::{self, Group, ObjectKey, members, root};
 use super::types::{Entity, Object, Observation, Observed, Origin, RelationKind, RelationSpec};
-use crate::model::check_key;
+use crate::model::{check_key, check_text};
 use crate::redact::{Redaction, RedactionPass};
 use crate::sources::{self, meta_text};
 use crate::text::normalize_name;
@@ -28,17 +28,19 @@ pub(crate) fn put_entity(
     entity: &Entity,
     declared: bool,
 ) -> Result<()> {
-    check_key("id", &entity.id)?;
+    check_key("entity.id", &entity.id)?;
     if let Some(kind) = &entity.kind {
-        check_key("kind", kind)?;
+        check_key("entity.kind", kind)?;
     }
     let mut redaction = RedactionPass::new(redaction);
-    let mut names = vec![redaction.text(&entity.name)];
-    names.extend(entity.aliases.iter().map(|alias| redaction.text(alias)));
-    for name in &names {
-        check_key("name", name)?;
+    let mut names = vec![redaction.text(&entity.name)?];
+    check_key("entity.name", &names[0])?;
+    for alias in &entity.aliases {
+        let alias = redaction.text(alias)?;
+        check_key("entity.aliases", &alias)?;
+        names.push(alias);
     }
-    let attrs = meta_text(&redaction.json(&entity.attrs));
+    let attrs = meta_text("entity.attrs", &redaction.json(&entity.attrs)?)?;
     connection
         .prepare_cached(
             "INSERT INTO entities (key, kind, attrs, declared) VALUES (?1, ?2, ?3, ?4) \
@@ -49,6 +51,9 @@ pub(crate) fn put_entity(
     connection
         .prepare_cached("DELETE FROM names WHERE entity_id = ?1")?
         .execute([id])?;
+    connection
+        .prepare_cached("DELETE FROM name_words WHERE entity_id = ?1")?
+        .execute([id])?;
     for (position, name) in (0..).zip(&names) {
         insert_name(connection, id, position, name)?;
     }
@@ -56,11 +61,17 @@ pub(crate) fn put_entity(
 }
 
 fn insert_name(connection: &Connection, entity: i64, position: i64, name: &str) -> Result<()> {
+    let normalized = normalize_name(name);
     connection
         .prepare_cached(
             "INSERT INTO names (entity_id, position, name, normalized) VALUES (?1, ?2, ?3, ?4)",
         )?
-        .execute(params![entity, position, name, normalize_name(name)])?;
+        .execute(params![entity, position, name, normalized])?;
+    let mut statement = connection
+        .prepare_cached("INSERT OR IGNORE INTO name_words (entity_id, word) VALUES (?1, ?2)")?;
+    for word in normalized.split_whitespace() {
+        statement.execute(params![entity, word])?;
+    }
     Ok(())
 }
 
@@ -91,13 +102,19 @@ pub(crate) fn observe(
     let mut out_of_order: BTreeSet<Group> = BTreeSet::new();
 
     for observation in observations {
-        check_key("subject", &observation.subject)?;
-        check_key("relation", &observation.relation)?;
-        if !(observation.weight > 0.0 && observation.weight.is_finite()) {
-            return Err(Error::invalid("weight", "must be a positive number"));
+        check_key("observation.subject", &observation.subject)?;
+        check_key("observation.relation", &observation.relation)?;
+        if !(observation.weight > 0.0 && observation.weight <= Observation::MAX_WEIGHT) {
+            return Err(Error::invalid(
+                "observation.weight",
+                format!(
+                    "must be more than 0 and at most {:e}",
+                    Observation::MAX_WEIGHT
+                ),
+            ));
         }
         if let Object::Entity(id) = &observation.object {
-            check_key("object", id)?;
+            check_key("observation.object", id)?;
         }
         let (source, n) = resolve_origin(connection, observation.source.as_ref())?;
         let subject = find_or_create(
@@ -114,10 +131,17 @@ pub(crate) fn observe(
                 )?),
                 value: None,
             },
-            Object::Value(text) => ObjectKey {
-                entity: None,
-                value: Some(redaction.text(text).into_owned()),
-            },
+            Object::Value(text) => {
+                let text = redaction.text(text)?;
+                if text.trim().is_empty() {
+                    return Err(Error::invalid("observation.object", "must not be empty"));
+                }
+                check_text("observation.object", &text)?;
+                ObjectKey {
+                    entity: None,
+                    value: Some(text.into_owned()),
+                }
+            }
         };
         let at = observation.at.unwrap_or(now);
         let fact = params![
@@ -193,8 +217,7 @@ fn resolve_origin(
     match origin {
         None => Ok((None, None)),
         Some(Origin::Source(id)) => {
-            let source =
-                sources::find(connection, id)?.ok_or_else(|| Error::NotFound(id.clone()))?;
+            let source = sources::find(connection, id)?.ok_or_else(|| Error::missing_source(id))?;
             Ok((Some(source.id), None))
         }
         Some(Origin::Item(reference)) => {
@@ -205,19 +228,22 @@ fn resolve_origin(
 }
 
 pub(crate) fn declare_relation(connection: &Connection, spec: &RelationSpec) -> Result<()> {
-    check_key("name", &spec.name)?;
+    check_key("relation.name", &spec.name)?;
     let half_life = match (spec.kind, spec.half_life_days) {
         (RelationKind::State, None) => None,
         (RelationKind::State, Some(_)) => {
-            return Err(Error::invalid("half_life_days", "a state does not fade"));
+            return Err(Error::invalid(
+                "relation.half_life_days",
+                "a state does not fade",
+            ));
         }
         (RelationKind::Event, Some(days)) if !(days > 0.0 && days.is_finite()) => {
             return Err(Error::invalid(
-                "half_life_days",
+                "relation.half_life_days",
                 "must be a positive number",
             ));
         }
-        (RelationKind::Event, days) => Some(days.unwrap_or(edges::DEFAULT_HALF_LIFE_DAYS)),
+        (RelationKind::Event, days) => Some(days.unwrap_or(RelationSpec::DEFAULT_HALF_LIFE_DAYS)),
     };
     let spec = RelationSpec {
         half_life_days: half_life,
@@ -254,13 +280,13 @@ pub(crate) fn merge(connection: &Connection, keep: &str, duplicate: &str) -> Res
     let merged = require(connection, duplicate)?;
     if root(connection, merged)? != merged {
         return Err(Error::invalid(
-            "duplicate",
+            "merge.duplicate",
             format!("{duplicate:?} is already merged into another entity"),
         ));
     }
     if kept == merged {
         return Err(Error::invalid(
-            "duplicate",
+            "merge.duplicate",
             format!("{keep:?} and {duplicate:?} are the same entity"),
         ));
     }
@@ -275,7 +301,7 @@ pub(crate) fn restore_merge(connection: &Connection, duplicate: &str, into: &str
     let target = require(connection, into)?;
     if root(connection, merged)? != merged || root(connection, target)? == merged {
         return Err(Error::invalid(
-            "merge",
+            "merge.duplicate",
             format!("{duplicate:?} cannot be merged into {into:?}"),
         ));
     }
@@ -294,7 +320,7 @@ pub(crate) fn unmerge(connection: &Connection, duplicate: &str) -> Result<()> {
     let kept = root(connection, merged)?;
     if kept == merged {
         return Err(Error::invalid(
-            "duplicate",
+            "merge.duplicate",
             format!("{duplicate:?} is not merged into another entity"),
         ));
     }

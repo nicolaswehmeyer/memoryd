@@ -8,6 +8,8 @@ use crate::text::Language;
 use crate::{Error, Result};
 
 /// How a store is opened.
+///
+/// Has no `serde` support, because a redaction hook is code.
 #[derive(Clone, Debug)]
 pub struct Options {
     /// Languages whose stemming and stop words apply. Used when the file is created; an existing store keeps its own,
@@ -15,9 +17,9 @@ pub struct Options {
     pub languages: Vec<Language>,
     /// What happens to secrets in text before it is stored.
     pub redaction: Redaction,
-    /// How long a call waits for another process or thread that is writing.
+    /// How long a call waits for another process that is writing.
     pub busy_timeout: Duration,
-    /// Sizes, weights and thresholds.
+    /// Sizes, weights and thresholds. Experimental, see [`Tuning`].
     pub tuning: Tuning,
 }
 
@@ -26,19 +28,46 @@ impl Default for Options {
         Self {
             languages: vec![Language::English],
             redaction: Redaction::Default,
-            busy_timeout: Duration::from_secs(10),
+            busy_timeout: Self::DEFAULT_BUSY_TIMEOUT,
             tuning: Tuning::default(),
         }
     }
 }
 
 impl Options {
+    /// The [`busy_timeout`](Self::busy_timeout) of [`Options::default`].
+    pub const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+
     /// Default options with a custom redaction hook.
     pub fn with_redactor(redactor: impl crate::Redactor + 'static) -> Self {
         Self {
             redaction: Redaction::Custom(Arc::new(redactor)),
             ..Self::default()
         }
+    }
+
+    /// Sets [`languages`](Self::languages).
+    pub fn languages(mut self, languages: impl Into<Vec<Language>>) -> Self {
+        self.languages = languages.into();
+        self
+    }
+
+    /// Sets [`redaction`](Self::redaction).
+    pub fn redaction(mut self, redaction: Redaction) -> Self {
+        self.redaction = redaction;
+        self
+    }
+
+    /// Sets [`busy_timeout`](Self::busy_timeout).
+    pub fn busy_timeout(mut self, timeout: Duration) -> Self {
+        self.busy_timeout = timeout;
+        self
+    }
+
+    /// Sets [`tuning`](Self::tuning).
+    pub fn tuning(mut self, tuning: Tuning) -> Self {
+        self.tuning = tuning;
+        self
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -48,12 +77,18 @@ impl Options {
 
 /// Every constant that shapes splitting and ranking.
 ///
-/// The defaults are starting values and are meant to be tuned on public benchmarks. Nothing here is stored in the file.
-/// The passage sizes only affect text written afterwards.
+/// **Experimental.** Fields, their meaning and their defaults may change in any release; the promise of semantic
+/// versioning does not cover them. Start from [`Tuning::default`] and assign single fields.
+///
+/// The defaults are interim values from a small synthetic corpus and are meant to be tuned on public benchmarks. Apart
+/// from the passage sizes nothing here is stored in the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Tuning {
-    /// Passage sizes.
+    /// Passage sizes. They decide which references a text gets, so they belong to the store: used when the file is
+    /// created, while an existing store keeps its own, see
+    /// [`Store::set_passage_sizes`](crate::Store::set_passage_sizes).
     pub passages: PassageSizes,
     /// Weight of a match by the column it is in.
     pub columns: ColumnWeights,
@@ -65,22 +100,37 @@ pub struct Tuning {
     pub common_term_share: f64,
     /// At most this many query terms are scored; the rarest are kept.
     pub max_query_terms: usize,
+    /// Bounds the work of one search in a large store. Terms are scored from the rarest on until their matches add up to
+    /// this many. The others only add to passages that have one of these, as if mentioned once. The rarest term is always
+    /// scored.
+    pub max_matches: usize,
     /// A stem with at least this many characters also matches longer words that start with it. Shorter stems must match
-    /// a whole word, because `car` as a prefix would also find `carbon`.
-    pub min_prefix_chars: usize,
+    /// a whole word, because `car` as a prefix would also find `carbon`. `None` turns prefixes off.
+    pub min_prefix_chars: Option<usize>,
+    /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
+    /// Applies to its rank and to its evidence.
+    pub prefix_weight: f64,
     /// A store with fewer passages is scored as if it had this many. Without it the weight of a word that occurs in two
     /// of three passages would be close to zero, and a new store would find nothing.
     pub min_collection: u64,
-    /// Lexical evidence a hit needs in [`Mode::Ask`](crate::Mode::Ask), in units of the inverse document frequency of
-    /// a word that occurs in exactly one passage.
+    /// The evidence a query can ask for: as much as this many of its rarest terms. A question of a few words has to be
+    /// matched in its larger part, a pasted page only in a few rare words.
+    pub evidence_terms: usize,
+    /// Evidence from 0 to 1 a hit needs in [`Mode::Ask`](crate::Mode::Ask): the weight of the query terms the passage
+    /// contains, relative to the weight of the [`evidence_terms`](Self::evidence_terms) rarest terms of the query.
+    /// A query of one term gives 1, whatever the size of the store and the length of the passage.
     pub ask_gate: f64,
     /// The same threshold for [`Mode::Inject`](crate::Mode::Inject).
     pub inject_gate: f64,
-    /// Cosine similarity a hit without enough lexical evidence needs in [`Mode::Ask`](crate::Mode::Ask). Similarities
-    /// are not comparable between embedding models, so set this for yours.
-    pub ask_similarity: f64,
+    /// How many different terms of the query a passage must contain in [`Mode::Inject`](crate::Mode::Inject). A single
+    /// word in common is no reason to add text nobody asked for.
+    pub inject_min_terms: usize,
+    /// Cosine similarity from which a vector alone is enough in [`Mode::Ask`](crate::Mode::Ask). `None`: never, a
+    /// similar vector then only changes the order of what words or the graph found. Unrelated texts have a similarity
+    /// of 0.1 with one embedding model and 0.7 with another, so there is no default that would hold.
+    pub ask_similarity: Option<f64>,
     /// The same threshold for [`Mode::Inject`](crate::Mode::Inject).
-    pub inject_similarity: f64,
+    pub inject_similarity: Option<f64>,
     /// How many candidates each channel hands to the fusion.
     pub candidates: usize,
     /// How many candidates of one channel may come from the same source, so that a long source cannot crowd out the
@@ -100,12 +150,16 @@ impl Default for Tuning {
             length_penalty: 0.75,
             common_term_share: 0.25,
             max_query_terms: 12,
-            min_prefix_chars: 4,
+            max_matches: 200_000,
+            min_prefix_chars: Some(4),
+            prefix_weight: 0.5,
             min_collection: 100,
-            ask_gate: 0.5,
-            inject_gate: 1.95,
-            ask_similarity: 0.35,
-            inject_similarity: 0.6,
+            evidence_terms: 3,
+            ask_gate: 0.25,
+            inject_gate: 0.6,
+            inject_min_terms: 2,
+            ask_similarity: None,
+            inject_similarity: None,
             candidates: 100,
             candidates_per_source: 10,
             graph_edges: 8,
@@ -115,26 +169,16 @@ impl Default for Tuning {
 
 impl Tuning {
     fn validate(&self) -> Result<()> {
-        let PassageSizes {
-            tail,
-            target_min,
-            target_max,
-            max,
-        } = self.passages;
-        if tail > target_min || target_min > target_max || target_max > max || target_max == 0 {
-            return Err(Error::invalid(
-                "tuning.passages",
-                "needs tail <= target_min <= target_max <= max and target_max > 0",
-            ));
-        }
+        self.passages.validate()?;
         let ColumnWeights {
             title,
             heading,
             body,
             exact,
+            author,
         } = self.columns;
         // FTS5 divides by a sum that includes the weighted frequency; a zero weight would score a match as nothing.
-        if [title, heading, body, exact]
+        if [title, heading, body, exact, author]
             .iter()
             .any(|weight| !weight.is_finite() || *weight <= 0.0)
         {
@@ -151,29 +195,44 @@ impl Tuning {
                 "saturation must not be negative and length_penalty must be between 0 and 1",
             ));
         }
-        let thresholds = [
-            self.common_term_share,
-            self.ask_gate,
-            self.inject_gate,
-            self.ask_similarity,
-            self.inject_similarity,
-        ];
-        if thresholds.iter().any(|value| value.is_nan()) {
-            return Err(Error::invalid("tuning", "thresholds must be numbers"));
+        if !(0.0..=1.0).contains(&self.prefix_weight) {
+            return Err(Error::invalid(
+                "tuning.prefix_weight",
+                "must be between 0 and 1",
+            ));
+        }
+        if self.common_term_share.is_nan() {
+            return Err(Error::invalid(
+                "tuning.common_term_share",
+                "must be a number",
+            ));
+        }
+        for (field, gate) in [
+            ("tuning.ask_gate", Some(self.ask_gate)),
+            ("tuning.inject_gate", Some(self.inject_gate)),
+            ("tuning.ask_similarity", self.ask_similarity),
+            ("tuning.inject_similarity", self.inject_similarity),
+        ] {
+            if gate.is_some_and(f64::is_nan) {
+                return Err(Error::invalid(field, "must be a number"));
+            }
         }
         Ok(())
     }
 }
 
-/// Sizes of the passages text is split into, in Unicode scalar values.
+/// Sizes of the passages text is split into, in Unicode scalar values. Needs
+/// `tail <= target_min <= target_max <= max` and `target_max > 0`.
+///
+/// Experimental like [`Tuning`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PassageSizes {
-    /// A passage at the end of a section that is shorter than this joins the previous one.
+    /// A section shorter than this shares a passage with a neighbour, and no split leaves less than this on a side.
     pub tail: usize,
-    /// A passage shorter than this takes the next block even beyond `target_max`, up to `max`.
+    /// A split between two blocks leaves at least this much on both sides, unless `max` leaves no choice.
     pub target_min: usize,
-    /// A passage of at least `target_min` does not grow beyond this.
+    /// A longer stretch is split between blocks where that is possible.
     pub target_max: usize,
     /// No passage is longer. Longer paragraphs are split at sentences.
     pub max: usize,
@@ -190,9 +249,29 @@ impl Default for PassageSizes {
     }
 }
 
+impl PassageSizes {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let Self {
+            tail,
+            target_min,
+            target_max,
+            max,
+        } = *self;
+        if tail > target_min || target_min > target_max || target_max > max || target_max == 0 {
+            return Err(Error::invalid(
+                "tuning.passages",
+                "needs tail <= target_min <= target_max <= max and target_max > 0",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Weight of a match by the column of the text index it is in.
+///
+/// Experimental like [`Tuning`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ColumnWeights {
     /// The title of the source.
     pub title: f64,
@@ -202,6 +281,8 @@ pub struct ColumnWeights {
     pub body: f64,
     /// Identifiers as typed: paths, symbols, version numbers, error codes.
     pub exact: f64,
+    /// The author of the turn. Only the order depends on it: the name of its author is no evidence for a turn.
+    pub author: f64,
 }
 
 impl Default for ColumnWeights {
@@ -211,6 +292,7 @@ impl Default for ColumnWeights {
             heading: 3.0,
             body: 1.0,
             exact: 2.0,
+            author: 1.0,
         }
     }
 }

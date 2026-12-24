@@ -61,8 +61,8 @@ fn full_store() -> Fixture {
         ..Entity::new("mira", "Mira")
     })
     .unwrap();
-    let source = Some(Origin::Item("turn:chat#4".parse().unwrap()));
-    assert!(s.open_item(&"turn:chat#4".parse().unwrap()).is_ok());
+    let last = s.turns("chat").unwrap().pop().unwrap().reference;
+    let source = Some(Origin::Item(last));
     let fact = |subject: &str, relation: &str, object: Object, at: u32| Observation {
         at: Some(day(at)),
         weight: 0.1 * f64::from(at),
@@ -117,9 +117,9 @@ fn an_import_gives_an_equal_store() {
         String::from_utf8(bytes).unwrap()
     );
 
-    let size_apart = |stats: Stats| Stats {
-        file_bytes: 0,
-        ..stats
+    let size_apart = |mut stats: Stats| {
+        stats.file_bytes = 0;
+        stats
     };
     assert_eq!(
         size_apart(copy.stats().unwrap()),
@@ -188,8 +188,125 @@ fn a_damaged_export_leaves_an_empty_store() {
         let path = store_path(directory.path());
         let error = Store::import(&path, damaged.as_bytes(), Options::default()).unwrap_err();
         assert!(matches!(error, Error::Import { .. }), "{name}: {error}");
+        // Nothing is left behind, not even an empty store.
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+        // An empty store that was there before stays empty.
         let store = Store::open(&path, Options::default()).unwrap();
+        assert!(Store::import(&path, damaged.as_bytes(), Options::default()).is_err());
         assert_eq!(store.stats().unwrap().passages, 0, "{name}");
         assert_eq!(store.stats().unwrap().entities, 0, "{name}");
     }
+}
+
+/// A store with one record of every kind and every variant of its fields.
+fn small_store() -> Fixture {
+    let fixture = store();
+    let s = &fixture.store;
+    let note = document("note", "Note", "The heron nests in March.")
+        .collection("birds")
+        .meta(json!({"tags": ["a", 1]}));
+    let reference = s.put_document(&note).unwrap().references.remove(0);
+    let turns = [
+        turn("user", day(2), "Where does it nest?").author("Mira"),
+        turn("assistant", day(3), "By the weir."),
+    ];
+    s.put_turns("chat", &turns).unwrap();
+    s.declare_relation(&RelationSpec::state("nests_in"))
+        .unwrap();
+    s.declare_relation(&RelationSpec::event("seen", 12.5))
+        .unwrap();
+    let mira = Entity::new("mira", "Mira")
+        .kind("person")
+        .aliases(["Miri"])
+        .attrs(json!({"a": 1.5}));
+    s.put_entity(&mira).unwrap();
+    s.observe(&[
+        Observation::new("heron", "nests_in", Object::value("the weir"))
+            .at(day(3))
+            .weight(0.5)
+            .source(Origin::Item(reference.clone())),
+        Observation::new("mira", "seen", Object::entity("heron"))
+            .at(day(4))
+            .source(Origin::Source("chat".into())),
+        Observation::new("miri", "seen", Object::entity("heron")).at(day(5)),
+    ])
+    .unwrap();
+    s.merge("mira", "miri").unwrap();
+    s.put_vectors("toy", &[PassageVector::new(reference, vec![0.6, 0.8])])
+        .unwrap();
+    fixture
+}
+
+/// The file must never change: exports of released versions have this format. A new format gets a new version number, a
+/// second file, and an import that still reads this one.
+#[test]
+fn version_1_of_the_format_is_written_and_read_as_ever() {
+    let golden = include_str!("../../../tests/fixtures/export/version-1.jsonl");
+    let written = String::from_utf8(export(&small_store().store)).unwrap();
+    assert_eq!(written, golden);
+    let (_directory, store) = import(golden.as_bytes());
+    let store = store.unwrap();
+    assert_eq!(String::from_utf8(export(&store)).unwrap(), golden);
+    // The author is part of the index, also after an import.
+    let hits = store.search(&Query::new("Mira nest")).unwrap();
+    assert_eq!(hits[0].reference.to_string(), "turn:chat#0");
+}
+
+#[test]
+fn numbers_come_back_exactly() {
+    let fixture = store();
+    let mut state = 1_u64;
+    let facts: Vec<_> = (0..2000)
+        .map(|n| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let weight = (state >> 11) as f64 / 1e13;
+            Observation::new("a", "is", Object::value(format!("v{n}")))
+                .at(day(1))
+                .weight(weight + 0.1)
+        })
+        .collect();
+    fixture.store.observe(&facts).unwrap();
+    let bytes = export(&fixture.store);
+    let (_directory, copy) = import(&bytes);
+    assert!(export(&copy.unwrap()) == bytes);
+}
+
+#[test]
+fn an_export_is_written_in_large_pieces() {
+    #[derive(Default)]
+    struct Count {
+        calls: usize,
+        bytes: usize,
+    }
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.bytes += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let fixture = store();
+    let documents: Vec<_> = (0..300)
+        .map(|n| document(&format!("d{n}"), "", &paragraph("wrens", 800)))
+        .collect();
+    fixture.store.put_documents(&documents).unwrap();
+    let mut count = Count::default();
+    fixture.store.export(&mut count).unwrap();
+    assert!(count.bytes > 200_000);
+    assert!(count.calls <= count.bytes / 32_000, "{} calls", count.calls);
+}
+
+/// Without a limit a file without line breaks would be read into memory as a whole.
+#[test]
+fn an_endless_line_is_refused() {
+    let endless = std::io::BufReader::new(std::io::repeat(b'x'));
+    let directory = tempfile::tempdir().unwrap();
+    let path = store_path(directory.path());
+    let error = Store::import(path, endless, Options::default()).unwrap_err();
+    assert!(matches!(error, Error::Import { line: 1, .. }), "{error}");
 }

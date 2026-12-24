@@ -1,5 +1,7 @@
+use std::ops::Range;
+
 use super::fold::fold;
-use super::token::{TokenKind, identifiers, tokens};
+use super::token::{TokenKind, identifiers as identifiers_of, tokens};
 use super::{Language, is_stop_word, pairs, stems};
 
 /// Distinct terms looked at before the rarest are chosen. Bounds the work for a pasted page.
@@ -12,30 +14,87 @@ const MAX_CJK_PHRASE_CHARS: usize = 4;
 /// One thing a query looks for.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Term {
-    /// FTS5 expressions, each a single phrase, any of which is a match. More than one when the stems of a word differ
-    /// between the languages of the store.
-    pub(crate) variants: Vec<String>,
+    /// Any of these is a match. More than one when the stems of a word differ between the languages of the store.
+    pub(crate) variants: Vec<Variant>,
+}
+
+/// A word, or a phrase of words separated by spaces, as the index has it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Variant {
+    words: String,
+    reach: Reach,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// Exactly these words.
+    Whole,
+    /// Also longer words that start with this stem, which counts less.
+    Stem,
+    /// A single character of a script without spaces. The index has it as the start of a pair.
+    Character,
+}
+
+impl Variant {
+    /// The FTS5 expression for everything this variant finds.
+    pub(crate) fn expression(&self) -> String {
+        match self.reach {
+            Reach::Whole => quote(&self.words),
+            Reach::Stem | Reach::Character => format!("{} *", quote(&self.words)),
+        }
+    }
+
+    /// The FTS5 expression for the matches that count in full, when that is not all of them.
+    pub(crate) fn exact_expression(&self) -> Option<String> {
+        (self.reach == Reach::Stem).then(|| quote(&self.words))
+    }
+
+    /// Whether it finds an indexed word.
+    pub(crate) fn finds(&self, word: &str) -> bool {
+        match self.reach {
+            Reach::Whole => word == self.words,
+            Reach::Stem | Reach::Character => word.starts_with(&self.words),
+        }
+    }
 }
 
 /// The distinct terms of a query in the order they appear. Stop words are left out unless there is nothing else.
 pub(crate) fn query_terms(
     text: &str,
     languages: &[Language],
-    min_prefix_chars: usize,
+    min_prefix_chars: Option<usize>,
 ) -> Vec<Term> {
+    let whole = |words: &str| Variant {
+        words: words.to_owned(),
+        reach: Reach::Whole,
+    };
     let mut terms = Vec::new();
     let mut stop_words = Vec::new();
 
-    let identifiers: Vec<_> = identifiers(text).collect();
-    for (_, identifier) in &identifiers {
-        add(&mut terms, vec![quote(&fold(identifier), false)]);
+    let mut identifiers: Vec<_> = Vec::new();
+    for (start, identifier) in identifiers_of(text) {
+        add(&mut terms, vec![whole(&fold(identifier))]);
+        identifiers.push(start..start + identifier.len());
     }
+    // Both lists are in the order of the text, so one pass over the identifiers is enough.
+    let mut identifiers = identifiers.into_iter().peekable();
     for token in tokens(text) {
+        if terms.len() == MAX_ANALYSED_TERMS {
+            break;
+        }
+        while identifiers
+            .next_if(|identifier| identifier.end <= token.start)
+            .is_some()
+        {}
         match token.kind {
             TokenKind::Plain => {
                 let mut variants = Vec::new();
                 stems(&token.text, languages, |stem| {
-                    variants.push(quote(stem, stem.chars().count() >= min_prefix_chars));
+                    let is_long = min_prefix_chars.is_some_and(|min| stem.chars().count() >= min);
+                    variants.push(Variant {
+                        words: stem.to_owned(),
+                        reach: if is_long { Reach::Stem } else { Reach::Whole },
+                    });
                 });
                 if is_stop_word(&token.text, languages) {
                     add(&mut stop_words, variants);
@@ -46,22 +105,28 @@ pub(crate) fn query_terms(
             TokenKind::Code => {
                 // The `v1` of `v1.4.2` or the day of a date says nothing once the whole is a term.
                 let is_fragment = token.text.chars().filter(|c| c.is_numeric()).count() < 3
-                    && identifiers.iter().any(|(start, identifier)| {
-                        (*start..start + identifier.len()).contains(&token.start)
-                    });
+                    && identifiers
+                        .peek()
+                        .is_some_and(|identifier| identifier.contains(&token.start));
                 if !is_fragment {
-                    add(&mut terms, vec![quote(&token.text, false)]);
+                    add(&mut terms, vec![whole(&token.text)]);
                 }
             }
             TokenKind::Cjk => {
                 let pairs: Vec<_> = pairs(&token.text).collect();
                 if pairs.is_empty() {
-                    add(&mut terms, vec![quote(&token.text, true)]);
+                    add(
+                        &mut terms,
+                        vec![Variant {
+                            words: token.text.into_owned(),
+                            reach: Reach::Character,
+                        }],
+                    );
                 } else if pairs.len() < MAX_CJK_PHRASE_CHARS {
-                    add(&mut terms, vec![quote(&pairs.join(" "), false)]);
+                    add(&mut terms, vec![whole(&pairs.join(" "))]);
                 } else {
                     for pair in pairs {
-                        add(&mut terms, vec![quote(pair, false)]);
+                        add(&mut terms, vec![whole(pair)]);
                     }
                 }
             }
@@ -70,7 +135,7 @@ pub(crate) fn query_terms(
     if terms.is_empty() { stop_words } else { terms }
 }
 
-fn add(terms: &mut Vec<Term>, variants: Vec<String>) {
+fn add(terms: &mut Vec<Term>, variants: Vec<Variant>) {
     let term = Term { variants };
     if terms.len() < MAX_ANALYSED_TERMS && !terms.contains(&term) {
         terms.push(term);
@@ -78,13 +143,31 @@ fn add(terms: &mut Vec<Term>, variants: Vec<String>) {
 }
 
 /// An FTS5 string. Quoting it is what keeps user text from being read as query syntax.
-fn quote(words: &str, prefix: bool) -> String {
-    let escaped = words.replace('"', "\"\"");
-    if prefix {
-        format!("\"{escaped}\" *")
-    } else {
-        format!("\"{escaped}\"")
-    }
+fn quote(words: &str) -> String {
+    format!("\"{}\"", words.replace('"', "\"\""))
+}
+
+/// The words of a query that say something besides the names in it: neither stop words nor inside one of `names`, which
+/// are byte ranges. Each comes with its stems.
+pub(crate) fn content_words(
+    text: &str,
+    languages: &[Language],
+    names: &[Range<usize>],
+) -> Vec<Vec<String>> {
+    tokens(text)
+        .filter(|token| !names.iter().any(|name| name.contains(&token.start)))
+        .filter(|token| !is_stop_word(&token.text, languages))
+        .take(MAX_ANALYSED_TERMS)
+        .map(|token| match token.kind {
+            TokenKind::Plain => {
+                let mut found = Vec::new();
+                stems(&token.text, languages, |stem| found.push(stem.to_owned()));
+                found
+            }
+            TokenKind::Code => vec![token.text.into_owned()],
+            TokenKind::Cjk => pairs(&token.text).map(str::to_owned).collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -92,9 +175,12 @@ mod tests {
     use super::*;
 
     fn terms(text: &str) -> Vec<String> {
-        query_terms(text, &[Language::English], 4)
-            .into_iter()
-            .map(|term| term.variants.join(" | "))
+        query_terms(text, &[Language::English], Some(4))
+            .iter()
+            .map(|term| {
+                let variants: Vec<_> = term.variants.iter().map(Variant::expression).collect();
+                variants.join(" | ")
+            })
             .collect()
     }
 
@@ -113,6 +199,24 @@ mod tests {
     #[test]
     fn short_stems_match_whole_words_only() {
         assert_eq!(terms("cars"), [r#""car""#]);
+    }
+
+    #[test]
+    fn prefixes_can_be_turned_off() {
+        let terms = query_terms("retries of a character 京", &[Language::English], None);
+        let found: Vec<_> = terms
+            .iter()
+            .flat_map(|term| term.variants.iter().map(Variant::expression))
+            .collect();
+        assert_eq!(found, [r#""retri""#, r#""charact""#, r#""京" *"#]);
+    }
+
+    #[test]
+    fn content_is_what_is_left_without_names_and_stop_words() {
+        let names: Vec<_> = std::iter::once(8..12).collect();
+        let words = |text: &str| content_words(text, &[Language::English], &names);
+        assert_eq!(words("What is Mira up to?"), Vec::<Vec<String>>::new());
+        assert_eq!(words("What is Mira reviewing?"), [["review"]]);
     }
 
     #[test]

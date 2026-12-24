@@ -1,24 +1,40 @@
-//! The lexical channel: BM25 with an evidence scale that means the same in every store.
+//! The lexical channel: BM25 for the order, and evidence that means the same in every store for the gate.
 //!
-//! FTS5 computes BM25, but with fixed parameters and with an inverse document frequency that depends on the size of the
-//! store and drops to nothing for a word that occurs in half of the passages. So every term is searched on its own, the
-//! weighted number of its matches is worked out from the score FTS5 gives, and the formula is evaluated here:
+//! # Order
+//!
+//! FTS5 computes BM25, but with fixed parameters and with an inverse document frequency that drops to nothing for a
+//! word that occurs in half of the passages. So every term is searched on its own, the weighted number of its matches is
+//! worked out from the score FTS5 gives, and the formula is evaluated here:
 //!
 //! ```text
-//! evidence(passage) = sum over terms: idf(df) * frequency(term, passage) / idf(1)
-//! idf(df)           = ln(1 + (N - df + 0.5) / (df + 0.5)),  N = max(passages, min_collection)
-//! frequency         = f * (k1 + 1) / (f + k1 * (1 - b + b * length / average length))
+//! score(passage) = sum over terms: idf(df) * frequency(term, passage)
+//! idf(df)        = ln(1 + (N - df + 0.5) / (df + 0.5)),  N = max(passages, min_collection)
+//! frequency      = f * (k1 + 1) / (f + k1 * (1 - b + b * length / average length))
 //! ```
 //!
-//! `f` counts the matches weighted by column, `k1` is [`Tuning::saturation`] and `b` is [`Tuning::length_penalty`]. A
-//! word that occurs in no other passage, and once in the body of a passage of average length, gives an evidence of 1.
+//! `f` counts the matches weighted by column, `k1` is [`Tuning::saturation`] and `b` is [`Tuning::length_penalty`].
+//!
+//! # Evidence
+//!
+//! The score says which passage is better, not whether it is good. It depends on the length of the passage compared
+//! with the others in the store, and on the size of the store. Evidence therefore leaves out how often and in how long a
+//! text a term occurs, and compares what the passage contains with what the query asks for:
+//!
+//! ```text
+//! evidence(passage) = sum over the terms it contains: idf / sum over the heaviest terms of the query: idf
+//! ```
+//!
+//! A term of the query that occurs nowhere counts below the line, as heavy as one that occurs once: a question that is
+//! mostly about things the store has never heard of is not answered by the one word it knows.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
 
 use rusqlite::{Connection, params};
 
+use super::candidates::Scored;
 use crate::db::index;
-use crate::text::{Term, query_terms};
+use crate::sources::Scope;
+use crate::text::{Term, index_words, query_terms};
 use crate::{Language, Result, Tuning};
 
 /// The parameters that are compiled into the `bm25()` of FTS5.
@@ -27,30 +43,175 @@ const FTS5_B: f64 = 0.75;
 /// The lowest inverse document frequency it uses.
 const FTS5_MIN_IDF: f64 = 1e-6;
 
-/// Evidence by passage for every passage that contains a term of the query.
-pub(super) fn evidence(
-    connection: &Connection,
-    text: &str,
-    languages: &[Language],
-    tuning: &Tuning,
-) -> Result<HashMap<i64, f64>> {
-    let totals = index::totals(connection)?;
-    let scoring = Scoring {
-        passages: totals.passages as f64,
-        average_length: totals.tokens as f64 / totals.passages.max(1) as f64,
-        collection: totals.passages.max(tuning.min_collection) as f64,
-        tuning,
-    };
-    let terms = query_terms(text, languages, tuning.min_prefix_chars);
-    let mut evidence = HashMap::new();
-    for term in scoring.select(connection, terms)? {
-        let frequencies = scoring.frequencies(connection, &term)?;
-        let share = scoring.idf(frequencies.len() as f64) / scoring.idf(1.0);
-        for (passage, frequency) in frequencies {
-            *evidence.entry(passage).or_insert(0.0) += share * frequency;
+/// A set of terms of the query, one bit for each. A query has fewer terms than this has bits.
+type TermSet = u64;
+
+/// A passage that contains a term of the query.
+struct Match {
+    passage: i64,
+    source: i64,
+    score: f64,
+    /// Terms found as they are, and terms of which only a longer word was found.
+    exact: TermSet,
+    longer: TermSet,
+}
+
+/// How much of the query a passage contains.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Evidence {
+    /// From 0 to 1.
+    pub(super) share: f64,
+    pub(super) terms: u32,
+}
+
+/// Every passage inside the scope that contains a term of the query, by passage.
+#[derive(Default)]
+pub(super) struct Matches {
+    list: Vec<Match>,
+    terms: Vec<Term>,
+    /// Inverse document frequency of each term.
+    weights: Vec<f64>,
+    /// Weight that makes an evidence of 1.
+    asked: f64,
+    prefix_weight: f64,
+}
+
+impl Matches {
+    /// Finds nothing when no passage can reach an evidence of `needed`, because then the words of the query say nothing.
+    pub(super) fn find(
+        connection: &Connection,
+        text: &str,
+        languages: &[Language],
+        scope: &Scope,
+        needed: f64,
+        tuning: &Tuning,
+    ) -> Result<Self> {
+        let totals = index::totals(connection)?;
+        let scoring = Scoring {
+            passages: totals.passages as f64,
+            average_length: totals.tokens as f64 / totals.passages.max(1) as f64,
+            collection: totals.passages.max(tuning.min_collection) as f64,
+            tuning,
+        };
+        let terms = query_terms(text, languages, tuning.min_prefix_chars);
+        let selected = scoring.select(connection, terms)?;
+        if scoring.best_evidence(&selected) < needed {
+            return Ok(Self::default());
         }
+        let mut matches = Self {
+            prefix_weight: tuning.prefix_weight,
+            ..Self::default()
+        };
+        for (index, (_, term)) in selected.terms.into_iter().enumerate() {
+            let found = scoring.frequencies(connection, &term, index < selected.scored)?;
+            let weight = scoring.idf(found.len() as f64);
+            matches.add(found, weight, scope);
+            matches.terms.push(term);
+            matches.weights.push(weight);
+        }
+        matches.asked = scoring.asked(&matches.weights, selected.unknown);
+        Ok(matches)
     }
-    Ok(evidence)
+
+    /// Merges the matches of the next term, which are in the order of the passages like the list.
+    fn add(&mut self, found: Vec<Frequency>, weight: f64, scope: &Scope) {
+        let term: TermSet = 1 << self.terms.len();
+        let mut merged = Vec::with_capacity(self.list.len() + found.len());
+        let mut known = std::mem::take(&mut self.list).into_iter().peekable();
+        for found in found {
+            while let Some(earlier) = known.next_if(|earlier| earlier.passage < found.passage) {
+                merged.push(earlier);
+            }
+            let mut entry = match (
+                known.next_if(|earlier| earlier.passage == found.passage),
+                found.source,
+            ) {
+                (Some(earlier), _) => earlier,
+                (None, Some(source)) if scope.allows(source, found.passage) => Match {
+                    passage: found.passage,
+                    source,
+                    score: 0.0,
+                    exact: 0,
+                    longer: 0,
+                },
+                _ => continue,
+            };
+            entry.score += weight * found.frequency;
+            if found.exact {
+                entry.exact |= term;
+            } else {
+                entry.longer |= term;
+            }
+            merged.push(entry);
+        }
+        merged.extend(known);
+        self.list = merged;
+    }
+
+    pub(super) fn scored(&self) -> Vec<Scored> {
+        self.list
+            .iter()
+            .map(|found| Scored {
+                passage: found.passage,
+                source: found.source,
+                score: found.score,
+            })
+            .collect()
+    }
+
+    fn get(&self, passage: i64) -> Option<&Match> {
+        let index = self
+            .list
+            .binary_search_by_key(&passage, |found| found.passage)
+            .ok()?;
+        self.list.get(index)
+    }
+
+    /// Zero for a passage without a term of the query.
+    pub(super) fn score(&self, passage: i64) -> f64 {
+        self.get(passage).map_or(0.0, |found| found.score)
+    }
+
+    /// Terms that name the author of a turn are left out: that somebody wrote something is no evidence that it is about
+    /// what was asked. `None` when nothing else is found.
+    pub(super) fn evidence(
+        &self,
+        passage: i64,
+        author: Option<&str>,
+        languages: &[Language],
+    ) -> Option<Evidence> {
+        let found = self.get(passage)?;
+        let names = author.map_or(0, |author| self.terms_in(&index_words(author, languages)));
+        let (exact, longer) = (found.exact & !names, found.longer & !names);
+        let terms = (exact | longer).count_ones();
+        if terms == 0 {
+            return None;
+        }
+        let weight = self.weight(exact) + self.prefix_weight * self.weight(longer);
+        Some(Evidence {
+            share: (weight / self.asked).min(1.0),
+            terms,
+        })
+    }
+
+    fn weight(&self, terms: TermSet) -> f64 {
+        let weights = self.weights.iter().enumerate();
+        weights
+            .filter(|(index, _)| terms & (1 << index) != 0)
+            .map(|(_, weight)| weight)
+            .sum()
+    }
+
+    fn terms_in(&self, words: &str) -> TermSet {
+        let mut found = 0;
+        for (index, term) in self.terms.iter().enumerate() {
+            let is_named = |word| term.variants.iter().any(|variant| variant.finds(word));
+            if words.split(' ').any(is_named) {
+                found |= 1 << index;
+            }
+        }
+        found
+    }
 }
 
 struct Scoring<'a> {
@@ -61,67 +222,192 @@ struct Scoring<'a> {
     tuning: &'a Tuning,
 }
 
+struct Selected {
+    /// With the sum of the matches of their variants, from the rarest on.
+    terms: Vec<(i64, Term)>,
+    /// How many of them, from the first on, are scored in full.
+    scored: usize,
+    /// Number of terms that occur nowhere in the store.
+    unknown: usize,
+}
+
+/// How strongly a passage contains a term.
+struct Frequency {
+    passage: i64,
+    /// `None` when the term only counts for passages that have a rarer one.
+    source: Option<i64>,
+    /// Between 0 and `k1 + 1`.
+    frequency: f64,
+    /// Whether it has the term itself and not only a longer word.
+    exact: bool,
+}
+
 impl Scoring<'_> {
+    /// Number of matches from which on a term is common.
+    fn common(&self) -> f64 {
+        (self.tuning.common_term_share * self.collection).clamp(0.0, self.collection)
+    }
+
     /// The rarest terms, without those that are too common to say anything.
-    fn select(&self, connection: &Connection, terms: Vec<Term>) -> Result<Vec<Term>> {
-        let mut count = connection
-            .prepare_cached("SELECT count(*) FROM passages_fts WHERE passages_fts MATCH ?1")?;
+    fn select(&self, connection: &Connection, terms: Vec<Term>) -> Result<Selected> {
+        let common = self.common();
+        // Counting a common term to the end would cost more than searching the rare ones.
+        let enough = common as i64 + 1;
+        let mut unknown = 0;
         let mut counted = Vec::with_capacity(terms.len());
         for term in terms {
-            let mut matches = 0;
-            for variant in &term.variants {
-                matches += count.query_row([variant], |row| row.get::<_, i64>(0))?;
+            match count(connection, &term, enough)? {
+                0 => unknown += 1,
+                matches => counted.push((matches, term)),
             }
-            if matches > 0 {
-                counted.push((matches, term));
+        }
+        let is_rare = |matches: i64| matches as f64 <= common;
+        if counted.iter().any(|(matches, _)| is_rare(*matches)) {
+            counted.retain(|(matches, _)| is_rare(*matches));
+        } else {
+            counted.truncate(self.tuning.max_query_terms);
+            for (matches, term) in &mut counted {
+                *matches = count(connection, term, i64::MAX)?;
             }
         }
         // Stable, so terms that are equally rare stay in the order of the query.
         counted.sort_by_key(|(matches, _)| *matches);
-        let limit = self.tuning.common_term_share * self.collection;
-        let is_rare = |matches: i64| matches as f64 <= limit;
-        if counted
-            .first()
-            .is_some_and(|(matches, _)| is_rare(*matches))
-        {
-            counted.retain(|(matches, _)| is_rare(*matches));
-        }
         counted.truncate(self.tuning.max_query_terms);
-        Ok(counted.into_iter().map(|(_, term)| term).collect())
+
+        let budget = i64::try_from(self.tuning.max_matches).unwrap_or(i64::MAX);
+        let mut spent: i64 = 0;
+        let affordable = counted.iter().take_while(|(matches, _)| {
+            spent = spent.saturating_add(*matches);
+            spent <= budget
+        });
+        Ok(Selected {
+            scored: affordable.count().max(1),
+            terms: counted,
+            unknown,
+        })
     }
 
-    /// How strongly each passage contains the term, between 0 and `k1 + 1`.
-    fn frequencies(&self, connection: &Connection, term: &Term) -> Result<HashMap<i64, f64>> {
-        let weights = &self.tuning.columns;
-        let mut statement = connection.prepare_cached(
-            "SELECT f.rowid, -bm25(passages_fts, ?2, ?3, ?4, ?5), d.sz \
-             FROM passages_fts f JOIN passages_fts_docsize d ON d.id = f.rowid \
-             WHERE passages_fts MATCH ?1",
-        )?;
-        let mut best: HashMap<i64, f64> = HashMap::new();
+    /// The evidence of a passage with every term, or a little more: variants can share matches, and a term has at least
+    /// as many as the average of its variants.
+    fn best_evidence(&self, selected: &Selected) -> f64 {
+        let weights: Vec<f64> = selected
+            .terms
+            .iter()
+            .map(|(matches, term)| self.idf(*matches as f64 / term.variants.len() as f64))
+            .collect();
+        weights.iter().sum::<f64>() / self.asked(&weights, selected.unknown)
+    }
+
+    /// The weight a passage has to match for an evidence of 1.
+    fn asked(&self, weights: &[f64], unknown: usize) -> f64 {
+        let mut weights: Vec<f64> = weights.to_vec();
+        weights.extend(std::iter::repeat_n(self.idf(1.0), unknown));
+        weights.sort_by(|a, b| b.total_cmp(a));
+        let asked: f64 = weights.iter().take(self.tuning.evidence_terms.max(1)).sum();
+        // A query with nothing but words that are everywhere asks for less than one that says something. With this
+        // floor such words give the evidence they are worth, down to none for a word in every passage.
+        asked.max(self.idf(self.common()))
+    }
+
+    /// The matches of a term in the order of the passages. Without `scored` every match counts like a single mention,
+    /// which takes a fraction of the time.
+    fn frequencies(
+        &self,
+        connection: &Connection,
+        term: &Term,
+        scored: bool,
+    ) -> Result<Vec<Frequency>> {
+        let mut all = Vec::new();
         for variant in &term.variants {
-            let mut rows = statement.query(params![
-                variant,
-                weights.title,
-                weights.heading,
-                weights.body,
-                weights.exact
-            ])?;
-            let mut matches = Vec::new();
-            while let Some(row) = rows.next()? {
-                let sizes = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
-                let length = index::token_count(sizes) as f64 / self.average_length;
-                matches.push((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?, length));
+            let expression = variant.expression();
+            let mut found = if scored {
+                self.matches_of(connection, &expression)?
+            } else {
+                let mention = |passage| Frequency {
+                    passage,
+                    source: None,
+                    frequency: 1.0,
+                    exact: true,
+                };
+                let passages = passages_with(connection, &expression)?;
+                passages.into_iter().map(mention).collect()
+            };
+            if let Some(expression) = variant.exact_expression() {
+                self.discount_longer_words(connection, &expression, &mut found)?;
             }
-            let idf = self.fts5_idf(matches.len() as f64);
-            for (passage, score, length) in matches {
-                let frequency = self.frequency(score / idf, length);
-                best.entry(passage)
-                    .and_modify(|best| *best = best.max(frequency))
-                    .or_insert(frequency);
+            all.append(&mut found);
+        }
+        if term.variants.len() > 1 {
+            all.sort_by_key(|found| (found.passage, Reverse(found.exact)));
+            all.dedup_by(|later, best| {
+                let is_same = later.passage == best.passage;
+                if is_same {
+                    best.frequency = best.frequency.max(later.frequency);
+                }
+                is_same
+            });
+        }
+        Ok(all)
+    }
+
+    fn matches_of(&self, connection: &Connection, expression: &str) -> Result<Vec<Frequency>> {
+        let weights = &self.tuning.columns;
+        // The order of the joins is fixed because only the text index can start the search.
+        let mut statement = connection.prepare_cached(
+            "SELECT f.rowid, p.source_id, -bm25(passages_fts, ?2, ?3, ?4, ?5, ?6), d.sz \
+             FROM passages_fts f CROSS JOIN passages_fts_docsize d ON d.id = f.rowid \
+             CROSS JOIN passages p ON p.id = f.rowid \
+             WHERE passages_fts MATCH ?1 ORDER BY f.rowid",
+        )?;
+        let mut rows = statement.query(params![
+            expression,
+            weights.title,
+            weights.heading,
+            weights.body,
+            weights.exact,
+            weights.author
+        ])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let sizes = row.get_ref(3)?.as_blob().map_err(rusqlite::Error::from)?;
+            let length = index::token_count(sizes) as f64 / self.average_length;
+            let score: f64 = row.get(2)?;
+            found.push((row.get(0)?, row.get(1)?, score, length));
+        }
+        let idf = self.fts5_idf(found.len() as f64);
+        Ok(found
+            .into_iter()
+            .map(|(passage, source, score, length)| Frequency {
+                passage,
+                source,
+                frequency: self.frequency(score / idf, length),
+                exact: true,
+            })
+            .collect())
+    }
+
+    /// Lowers the matches that `expression`, the stem on its own, does not have.
+    fn discount_longer_words(
+        &self,
+        connection: &Connection,
+        expression: &str,
+        found: &mut [Frequency],
+    ) -> Result<()> {
+        // Usually every match is the stem itself, and counting is much faster than reading.
+        if count_expression(connection, expression, i64::MAX)? == found.len() as i64 {
+            return Ok(());
+        }
+        let mut exact = passages_with(connection, expression)?
+            .into_iter()
+            .peekable();
+        for found in found {
+            while exact.next_if(|passage| *passage < found.passage).is_some() {}
+            if exact.peek() != Some(&found.passage) {
+                found.exact = false;
+                found.frequency *= self.tuning.prefix_weight;
             }
         }
-        Ok(best)
+        Ok(())
     }
 
     /// Replaces the parameters of FTS5 in the part of a score that comes from the passage.
@@ -145,15 +431,41 @@ impl Scoring<'_> {
     }
 }
 
+fn passages_with(connection: &Connection, expression: &str) -> Result<Vec<i64>> {
+    let passages = connection
+        .prepare_cached(
+            "SELECT rowid FROM passages_fts WHERE passages_fts MATCH ?1 ORDER BY rowid",
+        )?
+        .query_map([expression], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(passages)
+}
+
+/// Number of passages with a term, but no more than `enough` for each variant.
+fn count(connection: &Connection, term: &Term, enough: i64) -> Result<i64> {
+    let variants = term.variants.iter();
+    variants
+        .map(|variant| count_expression(connection, &variant.expression(), enough))
+        .sum()
+}
+
+fn count_expression(connection: &Connection, expression: &str, enough: i64) -> Result<i64> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT count(*) FROM (SELECT 1 FROM passages_fts WHERE passages_fts MATCH ?1 LIMIT ?2)",
+        )?
+        .query_row(params![expression, enough], |row| row.get(0))?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn scoring(tuning: &Tuning) -> Scoring<'_> {
+    fn scoring(tuning: &Tuning, passages: f64) -> Scoring<'_> {
         Scoring {
-            passages: 1000.0,
+            passages,
             average_length: 100.0,
-            collection: 1000.0,
+            collection: passages,
             tuning,
         }
     }
@@ -173,7 +485,7 @@ mod tests {
             for (matches, length) in [(1.0, 1.0), (7.0, 0.1), (40.0, 5.0)] {
                 let given = bm25(matches, length, FTS5_K1, FTS5_B);
                 let expected = bm25(matches, length, k1, b);
-                let found = scoring(&tuning).frequency(given, length);
+                let found = scoring(&tuning, 1000.0).frequency(given, length);
                 assert!((found - expected).abs() < 1e-9, "{found} {expected}");
             }
         }
@@ -182,9 +494,23 @@ mod tests {
     #[test]
     fn a_rare_word_counts_more_than_a_common_one() {
         let tuning = Tuning::default();
-        let scoring = scoring(&tuning);
+        let scoring = scoring(&tuning, 1000.0);
         assert!(scoring.idf(1.0) > scoring.idf(10.0));
         assert!(scoring.idf(10.0) > scoring.idf(900.0));
         assert!(scoring.idf(1000.0) > 0.0);
+    }
+
+    #[test]
+    fn one_term_is_asked_for_in_full_up_to_the_common_ones() {
+        let tuning = Tuning::default();
+        for passages in [100.0, 10_000.0, 1_000_000.0] {
+            let scoring = scoring(&tuning, passages);
+            for share in [0.0001, 0.01, 0.25] {
+                let weight = scoring.idf((share * passages).max(1.0));
+                assert_eq!(weight / scoring.asked(&[weight], 0), 1.0);
+            }
+            let everywhere = scoring.idf(passages);
+            assert!(everywhere / scoring.asked(&[everywhere], 0) < 0.01);
+        }
     }
 }

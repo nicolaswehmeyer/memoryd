@@ -18,6 +18,8 @@ CREATE TABLE sources (
     next_n     INTEGER NOT NULL
 );
 CREATE INDEX sources_by_time ON sources (updated);
+-- Has everything a filter looks at, so that resolving one does not read the rows.
+CREATE INDEX sources_by_label ON sources (collection, kind, created, updated);
 
 CREATE TABLE turns (
     source_id INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
@@ -51,13 +53,15 @@ SELECT p.id                                          AS id,
        memoryd_words(coalesce(s.title, ''), l.value) AS title,
        memoryd_words(p.heading, l.value)             AS heading,
        memoryd_words(p.text, l.value)                AS body,
-       memoryd_identifiers(coalesce(s.title, ''), p.heading, p.text) AS exact
+       memoryd_identifiers(coalesce(s.title, ''), p.heading, p.text) AS exact,
+       memoryd_words(coalesce(t.author, ''), l.value) AS author
 FROM passages p
 JOIN sources s ON s.id = p.source_id
+LEFT JOIN turns t ON s.kind = 'conversation' AND t.source_id = p.source_id AND t.n = p.n
 JOIN meta l ON l.key = 'languages';
 
 CREATE VIRTUAL TABLE passages_fts USING fts5 (
-    title, heading, body, exact,
+    title, heading, body, exact, author,
     content = 'passage_index',
     content_rowid = 'id',
     tokenize = "unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'"
@@ -69,6 +73,11 @@ CREATE TABLE vectors (
     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
     passage_id INTEGER NOT NULL UNIQUE REFERENCES passages (id) ON DELETE CASCADE,
     embedding  BLOB    NOT NULL
+);
+
+-- Passages the caller has given no vector yet, so that finding them does not read all others.
+CREATE TABLE passages_without_vector (
+    passage_id INTEGER PRIMARY KEY REFERENCES passages (id) ON DELETE CASCADE
 );
 
 CREATE TABLE entities (
@@ -91,6 +100,14 @@ CREATE TABLE names (
     PRIMARY KEY (entity_id, position)
 ) WITHOUT ROWID;
 CREATE INDEX names_by_normalized ON names (normalized);
+
+-- The distinct words of the names, to find an entity by any of them.
+CREATE TABLE name_words (
+    entity_id INTEGER NOT NULL REFERENCES entities (id) ON DELETE CASCADE,
+    word      TEXT    NOT NULL,
+    PRIMARY KEY (entity_id, word)
+) WITHOUT ROWID;
+CREATE INDEX name_words_by_word ON name_words (word);
 
 CREATE TABLE relations (
     name           TEXT PRIMARY KEY,

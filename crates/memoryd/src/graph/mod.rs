@@ -14,7 +14,7 @@ pub use types::{
 pub(crate) use edges::declared_specs;
 pub(crate) use link::{links, mentions};
 pub(crate) use read::{
-    entity, entity_info, evidence, find_entities, history, neighbors, observation, strongest,
+    entity, entity_info, evidence, find_entities, history, list, neighbors, observation, strongest,
 };
 pub(crate) use write::{
     RemovedFacts, declare_relation, delete_entity, merge, observe, put_entity, remove_observations,
