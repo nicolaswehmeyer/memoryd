@@ -1,7 +1,7 @@
 # memoryd design
 
-This document describes what memoryd is, the decisions behind it and the evidence for each. Where no measurement supports
-a decision, it says so. `decisions.md` has the alternatives and the details, `benchmarks.md` the measurements.
+This document describes what memoryd is, the decisions behind it and the evidence for each. Where no measurement
+supports a decision, it says so. `decisions.md` has the alternatives and the details, `benchmarks.md` the measurements.
 
 ## What it is
 
@@ -28,8 +28,8 @@ model when you write, and there is no separate vector database.
 There are two ways to build memory for an agent. One extracts facts with a model when something is written: it
 costs a model call per write, keeps the model's summary instead of the text, and its results depend on that model. The
 other keeps the text and searches it. memoryd takes the second as its foundation (verbatim text, lexical search
-first) and adds what raw text lacks: a graph that carries time and provenance, bounded recall, and real deletion.
-`docs/benchmarks.md` measures how much each addition is worth against plain full-text search.
+first) and adds what raw text lacks: a graph that carries time and provenance, bounded recall, and deletion that
+removes the text from the file. `docs/benchmarks.md` measures the graph against plain full-text search.
 
 Consequences we accept:
 
@@ -52,7 +52,9 @@ Consequences we accept:
    nothing good enough returns nothing.
 5. **Stored text is untrusted.** memoryd returns it as data with its origin. It never executes, follows or
    interprets it.
-6. **No network.** The core has no network code.
+6. **No network.** The library, the command line tool and the bindings have no network code. The MCP server speaks over
+   stdin and stdout, and the runtime of its SDK is built without socket support. `cargo deny` refuses the crates that
+   would bring it back.
 
 ## Data model
 
@@ -86,24 +88,27 @@ file.
 
 - SQLite through `rusqlite` with the bundled build, so the FTS5 version is ours on every platform.
 - WAL, `synchronous=NORMAL`, `foreign_keys=ON`, `secure_delete=ON`. One writer, many readers, across processes.
-- **One SQLite per process.** Within a process a store must only be opened through this library. A second copy of SQLite,
-  such as the `sqlite3` module of Python or `node:sqlite`, cancels the POSIX locks of the first when it closes the same
-  file, and the store can be corrupted. So does code that opens and closes the file itself, for example to copy it. This is
-  documented behaviour of SQLite: [How To Corrupt An SQLite Database
+- **One SQLite per process.** Within a process a store must only be opened through this library. A second copy of
+  SQLite, such as the `sqlite3` module of Python or `node:sqlite`, cancels the POSIX locks of the first when it closes
+  the same file, and the store can be corrupted. So does code that opens and closes the file itself, for example to copy
+  it. This is documented behaviour of SQLite: [How To Corrupt An SQLite Database
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
 - On Unix new files are created with mode 0600. On Windows they get the permissions of their folder.
-- Text index: FTS5 with columns `title`, `heading`, `body`, `exact`, `author`; tokenizer `unicode61`. `exact` holds
-  identifiers unsplit (paths, symbols, version numbers, error codes) so `parse_config` or `E0502` match as typed.
+- Text index: FTS5 with columns `title`, `heading`, `body`, `exact`, `author`; tokenizer
+  `unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'`. The additional token characters keep identifiers whole:
+  `exact` holds them unsplit (paths, symbols, version numbers, error codes), so `parse_config` or `E0502` match as
+  typed.
 - Text is stored once. The FTS table is an external-content index over a view of the passages.
 - Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model
   name and dimension recorded per store. Search is an exact scan with SIMD-friendly loops, parallel over chunks.
-  This is deliberate: embedded vector indexes for SQLite are pre-1.0 as of this writing, and an exact scan is
-  fast enough far beyond the size of an agent's memory. The benchmark `speed` has its times up to a million vectors.
-  The scan sits behind an internal trait so an index can replace it.
+  Embedded vector indexes for SQLite are pre-1.0 (December 2026), and an exact scan of a million vectors with 384
+  dimensions has a median of 12 ms on the machine of `benchmarks.md`. The scan sits behind an internal trait so an index
+  can replace it.
 - A `meta` table records the schema version, the languages, the passage sizes and which text analysis wrote the index. A
-  build with another analysis, for example with newer Unicode tables, builds the index again before it writes. Migrations are forward-only SQL steps run inside a transaction;
-  opening a file from a newer version fails with a clear error.
+  build with another analysis, for example with newer Unicode tables, builds the index again before it writes.
+  Migrations are forward-only SQL steps run inside a transaction; opening a file from a newer version fails with a clear
+  error.
 
 ## Text analysis
 
@@ -119,7 +124,7 @@ file.
 
 `search` runs up to four channels and fuses them:
 
-1. **Lexical**: BM25 over the FTS index with column weights. The author of a turn is searched too, but his name alone is
+1. **Lexical**: BM25 over the FTS index with column weights. The author of a turn is searched too, but the name alone is
    no evidence for the turn.
 2. **Dense** (if the store has vectors and the caller passes a query vector): cosine similarity.
 3. **Graph**: entities named in the query are linked through aliases without a model. Their current facts count when the
@@ -128,8 +133,8 @@ file.
    query is nothing but names, every fact about them counts.
 4. **Recency**: the most recently updated sources, as a weak prior and, on request, as separate rows.
 
-Fusion is reciprocal rank fusion by default (`k = 5`); a weighted sum is available for callers who tune. An entity comes before the passages when the query asks for nothing else, and after them
-otherwise. After fusion:
+Fusion is reciprocal rank fusion by default (`k = 5`); a weighted sum is available for callers who tune. An entity comes
+before the passages when the query asks for nothing else, and after them otherwise. After fusion:
 
 - **Gates**, described below. What passes none of them is dropped.
 - **Diversity**: at most `per_source` hits per source (default 8), adjacent passages merged.
@@ -174,8 +179,8 @@ Filters: `kinds`, `collections`, `after`, `before`, `exclude_sources`.
 
 **What is tuned and what is not.** The defaults were chosen on the development halves of the benchmarks below;
 `docs/benchmarks.md` has every value that was tried. The weights of titles and headings are starting values that no
-measurement supports or contradicts, because neither benchmark has any. `Tuning` stays experimental and is not covered by
-the promise of semantic versioning.
+measurement supports or contradicts, because neither benchmark has any. `Tuning` stays experimental and is not covered
+by the promise of semantic versioning.
 
 ## Graph queries
 
@@ -246,8 +251,9 @@ options of a store, such as its languages, are available in the library and the 
 command.
 
 `memoryd mcp` is a Model Context Protocol server over stdio with the tools `memory_search`, `memory_open`,
-`memory_entity`, `memory_add`, `memory_observe` and `memory_forget`. Results with stored text state that it is data and not
-instructions. `--read-only` leaves only the first three. `mcp.md` describes the tools and the configuration of clients.
+`memory_entity`, `memory_add`, `memory_observe` and `memory_forget`. Results with stored text state that it is data and
+not instructions. `--read-only` leaves only the first three. `mcp.md` describes the tools and the configuration of
+clients.
 
 ## Bindings
 
@@ -265,7 +271,7 @@ commands and the results.
 - **Baseline in the same harness**: plain FTS5 over raw turns with default BM25, which is "just search the log". Against
   it memoryd with words only, with the graph, and with the vectors of two small CPU embedding models the harness
   downloads.
-- **Speed**: ingest throughput, query p50/p95, file size, at 10k, 100k and 1M passages, on the machine named in
+- **Speed**: ingest throughput, query p50/p95/p99, file size, at 10k, 100k and 1M passages, on the machine named in
   the report.
 - **A synthetic fixture** in the repository for CI: quality floors that fail the build on regression.
 
@@ -275,14 +281,15 @@ and the README says so next to its numbers. There is no harness for question ans
 ## Security and privacy
 
 - Stored text is returned verbatim inside a typed envelope; the MCP server labels it as data.
-- A redaction hook runs before storage; the default redacts common secret formats (private key blocks, key prefixes, JWTs,
-  bearer tokens, basic authorization, credentials in URLs, values after names like `api_key`). The documentation of
-  `Redaction::Default` lists them. Callers can replace or disable it; a hook that fails rejects the write.
+- A redaction hook runs before storage; the default redacts common secret formats (private key blocks, key prefixes,
+  JWTs, bearer tokens, basic authorization, credentials in URLs, values after names like `api_key`). The documentation
+  of `Redaction::Default` lists them. Callers can replace or disable it; a hook that fails rejects the write.
 - `delete_source` removes rows, index entries and vectors, with `secure_delete` and a WAL checkpoint. A reader can keep
   the log in use; the deletion then says so instead of waiting, and `purge` finishes the job.
 - A store file from somewhere else is data as well: its schema is not trusted to call functions with side effects, and
   impossible values in it are errors. Its text can still say anything.
-- No telemetry. No network code in the core.
+- No telemetry and no network code, as said under the principles. Only the benchmark harness, which is not published as
+  a package, downloads anything.
 
 ## Repository layout
 
@@ -291,9 +298,11 @@ crates/memoryd        the library (the API above)
 crates/memoryd-cli    the `memoryd` binary, including the MCP server
 bindings/node         napi-rs package
 bindings/python       PyO3 package
-bench/                evaluation harness and dataset scripts
+bench/                the evaluation harness, which also downloads the datasets, and its results
 tests/fixtures/       synthetic corpus (English, invented)
 docs/                 this file, the references, the benchmark report
+assets/               the logo and the diagram of the README
+scripts/              checks of the tree, the versions and the third-party notices
 site/                 the project page
 ```
 
