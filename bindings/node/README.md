@@ -1,0 +1,91 @@
+# memoryd for Node.js
+
+Long-term memory for AI agents in one SQLite file. A store keeps documents, conversations and a temporal knowledge graph
+and searches them together. Text is stored verbatim, nothing calls a model, and a search returns nothing when nothing is
+good enough.
+
+This package is a typed mirror of the Rust library `memoryd`. It needs Node.js 22 or later and has no dependencies.
+
+## Install from source
+
+You need a Rust toolchain (1.89 or later) and a C compiler. In this folder:
+
+```sh
+npm ci
+npm run build
+npm test
+```
+
+`npm install /path/to/memoryd/bindings/node` then adds the package to another project.
+
+## Quickstart
+
+```js
+import { Store } from 'memoryd'
+
+const store = await Store.open('memory.db')
+
+await store.putDocument({
+  id: 'notes/retries.md',
+  title: 'Retry policy',
+  text: '# Retries\n\nPayments are retried three times with a growing delay.',
+})
+const at = new Date('2026-03-02T09:00:00Z')
+const { references } = await store.putTurns('standup-12', [
+  { role: 'user', text: 'Mira lives in Quillhaven now.', time: at },
+])
+
+// Facts are stated by the caller and point back to where they were found.
+await store.declareRelation({ name: 'lives_in', kind: 'state' })
+await store.observe([
+  {
+    subject: 'Mira',
+    relation: 'lives_in',
+    object: { kind: 'value', value: 'Quillhaven' },
+    at,
+    source: { kind: 'item', reference: references[0] },
+  },
+])
+
+for (const hit of await store.search({ text: 'How often do we retry payments?', budget: 1200 })) {
+  console.log(hit.reference, '|', hit.title, '|', hit.text.split('\n').at(-1))
+}
+for (const hit of await store.search({ text: 'Where does Mira live?' })) {
+  console.log(hit.reference, '|', hit.text)
+}
+
+// Deleting a source also deletes the facts found in it.
+console.log(await store.deleteSource('standup-12'))
+console.log(await store.search({ text: 'Where does Mira live?' }))
+
+await store.close()
+```
+
+It prints:
+
+```text
+doc:notes/retries.md#0 | Retry policy | Payments are retried three times with a growing delay.
+turn:standup-12#0 | Mira lives in Quillhaven now.
+entity:Mira | Mira lives_in Quillhaven (2026-03-02)
+{
+  passages: 1,
+  turns: 1,
+  vectors: 0,
+  observations: 1,
+  entities: 1,
+  purged: true
+}
+[]
+```
+
+Every method returns a promise and works outside the event loop. The same method with the suffix `Sync` blocks until it
+is done, for scripts and start-up code.
+
+Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label it
+as such.
+
+The complete reference is in [docs/node.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/node.md).
+
+## License
+
+MIT or Apache-2.0, at your option.

@@ -1,0 +1,68 @@
+{
+  "name": "memoryd",
+  "version": "0.1.0",
+  "description": "Long-term memory for AI agents in one SQLite file: documents, conversations and a temporal knowledge graph",
+  "keywords": [
+    "memory",
+    "agents",
+    "sqlite",
+    "search",
+    "knowledge-graph",
+    "native"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nicolaswehmeyer/memoryd.git",
+    "directory": "bindings/node"
+  },
+  "homepage": "https://github.com/nicolaswehmeyer/memoryd#readme",
+  "bugs": "https://github.com/nicolaswehmeyer/memoryd/issues",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "binding.js",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "napi build --platform --release --js binding.js --dts index.d.ts",
+    "build:debug": "napi build --platform --js binding.js --dts index.d.ts",
+    "test": "node --test \"test/*.test.{js,mjs}\"",
+    "typecheck": "tsc --project test",
+    "create-npm-dirs": "napi create-npm-dirs",
+    "artifacts": "napi artifacts"
+  },
+  "napi": {
+    "binaryName": "memoryd",
+    "constEnum": false,
+    "dtsHeaderFile": "header.d.ts",
+    "targets": [
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ]
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.13.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^7.1.2"
+  }
+}

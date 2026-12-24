@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/memoryd", "crates/memoryd-cli"]
+# They need Node.js and Python to build, and have lock files of their own.
+exclude = ["bindings/node", "bindings/python"]
 
 [workspace.package]
 version = "0.1.0"

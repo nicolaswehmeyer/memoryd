@@ -1,0 +1,270 @@
+use memoryd::{Error, Result};
+use napi_derive::napi;
+use serde_json::Value;
+
+use super::options::PassageSizes;
+use super::{name, names, strings};
+use crate::value::{Date, Json};
+
+/// A note, a wiki page, any Markdown or plain text.
+#[napi(object)]
+pub struct Document {
+    /// Chosen by the caller and unique among documents and conversations. Storing the same id again replaces the
+    /// document.
+    pub id: String,
+    /// Shown with every hit and searched with a high weight.
+    pub title: Option<String>,
+    /// Kept as given, apart from redaction. At most 16 MiB of UTF-8.
+    pub text: String,
+    /// A label to filter by, for example a project.
+    pub collection: Option<String>,
+    /// When the content was last changed. Without it, the time of the call; storing an identical document again then
+    /// leaves its time alone.
+    #[napi(ts_type = "Date")]
+    pub time: Option<Date>,
+    /// Any JSON data to keep with the source. Not searched.
+    #[napi(ts_type = "unknown")]
+    pub meta: Option<Json>,
+}
+
+impl TryFrom<Document> for memoryd::Document {
+    type Error = Error;
+
+    fn try_from(document: Document) -> Result<Self> {
+        Ok(Self {
+            title: document.title,
+            collection: document.collection,
+            time: document.time.map(TryInto::try_into).transpose()?,
+            meta: document.meta.map_or(Value::Null, |meta| meta.0),
+            ..Self::new(document.id, document.text)
+        })
+    }
+}
+
+impl From<memoryd::Document> for Document {
+    fn from(document: memoryd::Document) -> Self {
+        Self {
+            id: document.id,
+            title: document.title,
+            text: document.text,
+            collection: document.collection,
+            time: document.time.map(Into::into),
+            meta: Some(Json(document.meta)),
+        }
+    }
+}
+
+/// The conversation turns are added to. Fields that are left out do not change what is stored.
+#[napi(object, object_to_js = false)]
+pub struct Conversation {
+    /// Chosen by the caller and unique among documents and conversations.
+    pub id: String,
+    /// Shown with every hit and searched with a high weight.
+    pub title: Option<String>,
+    /// A label to filter by, for example a project.
+    pub collection: Option<String>,
+    /// Any JSON data to keep with the source. Not searched.
+    #[napi(ts_type = "unknown")]
+    pub meta: Option<Json>,
+}
+
+impl From<Conversation> for memoryd::Conversation {
+    fn from(conversation: Conversation) -> Self {
+        Self {
+            title: conversation.title,
+            collection: conversation.collection,
+            meta: conversation.meta.map(|meta| meta.0),
+            ..Self::new(conversation.id)
+        }
+    }
+}
+
+/// One message of a conversation.
+#[napi(object, object_to_js = false)]
+pub struct Turn {
+    /// `user`, `assistant`, `tool`, `system` or any other name.
+    pub role: String,
+    /// Who wrote it, where the role does not say.
+    pub author: Option<String>,
+    /// When it was written. Without it, the time of the call.
+    #[napi(ts_type = "Date")]
+    pub time: Option<Date>,
+    /// Kept as given, apart from redaction. At most 16 MiB of UTF-8.
+    pub text: String,
+}
+
+impl TryFrom<Turn> for memoryd::Turn {
+    type Error = Error;
+
+    fn try_from(turn: Turn) -> Result<Self> {
+        Ok(Self {
+            author: turn.author,
+            time: turn.time.map(TryInto::try_into).transpose()?,
+            ..Self::new(turn.role, turn.text)
+        })
+    }
+}
+
+/// What a call to `putDocument` or `putTurns` did. Items are passages of a document or turns of a conversation.
+#[napi(object, object_from_js = false)]
+pub struct Stored {
+    /// The source id.
+    pub source: String,
+    /// True when the source did not exist before.
+    pub created: bool,
+    /// The items of this call in order: every passage of the document, or every turn passed in.
+    pub references: Vec<String>,
+    /// Items written.
+    pub added: f64,
+    /// Items that were already stored exactly like this. Says nothing about the source itself, see `metadataChanged`.
+    pub unchanged: f64,
+    /// Passages of the previous version of a document that are gone.
+    pub removed: f64,
+    /// Observations that were derived from removed passages and are gone with them.
+    pub observations_removed: f64,
+    /// True when the source existed and its title, collection or `meta` is another one now, or a document got another
+    /// time from the caller.
+    pub metadata_changed: bool,
+    /// Texts the redaction changed.
+    pub redacted: f64,
+}
+
+impl From<memoryd::Stored> for Stored {
+    fn from(stored: memoryd::Stored) -> Self {
+        Self {
+            source: stored.source,
+            created: stored.created,
+            references: strings(stored.references),
+            added: stored.added as f64,
+            unchanged: stored.unchanged as f64,
+            removed: stored.removed as f64,
+            observations_removed: stored.observations_removed as f64,
+            metadata_changed: stored.metadata_changed,
+            redacted: stored.redacted as f64,
+        }
+    }
+}
+
+/// What a deletion removed.
+#[napi(object, object_from_js = false)]
+pub struct Deleted {
+    /// Passages of documents and pieces of turns.
+    pub passages: f64,
+    /// Turns of conversations.
+    pub turns: f64,
+    /// Vectors.
+    pub vectors: f64,
+    /// Observations.
+    pub observations: f64,
+    /// Entities, including those that only existed because of a removed observation.
+    pub entities: f64,
+    /// True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when a
+    /// reader prevented it. Call `purge` later then; the next deletion and the last close do it as well.
+    pub purged: bool,
+}
+
+impl From<memoryd::Deleted> for Deleted {
+    fn from(deleted: memoryd::Deleted) -> Self {
+        Self {
+            passages: deleted.passages as f64,
+            turns: deleted.turns as f64,
+            vectors: deleted.vectors as f64,
+            observations: deleted.observations as f64,
+            entities: deleted.entities as f64,
+            purged: deleted.purged,
+        }
+    }
+}
+
+/// A source without its text.
+#[napi(object, object_from_js = false)]
+pub struct SourceInfo {
+    /// The source id.
+    pub id: String,
+    /// Document or conversation.
+    #[napi(ts_type = "SourceKind")]
+    pub kind: String,
+    /// The title, if one was given.
+    pub title: Option<String>,
+    /// The collection, if one was given.
+    pub collection: Option<String>,
+    /// Time of the first version or the earliest turn.
+    #[napi(ts_type = "Date")]
+    pub created: Date,
+    /// Time of the current version or the latest turn.
+    #[napi(ts_type = "Date")]
+    pub updated: Date,
+    /// What the caller stored with it; `null` if nothing.
+    #[napi(ts_type = "unknown")]
+    pub meta: Value,
+}
+
+impl From<memoryd::SourceInfo> for SourceInfo {
+    fn from(source: memoryd::SourceInfo) -> Self {
+        Self {
+            id: source.id,
+            kind: name(&source.kind),
+            title: source.title,
+            collection: source.collection,
+            created: source.created.into(),
+            updated: source.updated.into(),
+            meta: source.meta,
+        }
+    }
+}
+
+/// Sizes of a store.
+#[napi(object, object_from_js = false)]
+pub struct Stats {
+    /// Documents.
+    pub documents: f64,
+    /// Conversations.
+    pub conversations: f64,
+    /// Turns of all conversations.
+    pub turns: f64,
+    /// Searchable passages of documents and turns.
+    pub passages: f64,
+    /// Entities, merged ones included.
+    pub entities: f64,
+    /// Observations.
+    pub observations: f64,
+    /// Edges derived from the observations.
+    pub edges: f64,
+    /// Passages with a vector.
+    pub vectors: f64,
+    /// The model the vectors come from.
+    pub vector_model: Option<String>,
+    /// The dimension of the vectors.
+    pub vector_dimension: Option<f64>,
+    /// Languages of the text index.
+    #[napi(ts_type = "Array<Language>")]
+    pub languages: Vec<String>,
+    /// Sizes text is split into.
+    #[napi(ts_type = "Required<PassageSizes>")]
+    pub passage_sizes: PassageSizes,
+    /// Schema version of the file.
+    pub schema_version: u32,
+    /// Size of the database file and its write-ahead log.
+    pub file_bytes: f64,
+}
+
+impl From<memoryd::Stats> for Stats {
+    fn from(stats: memoryd::Stats) -> Self {
+        Self {
+            documents: stats.documents as f64,
+            conversations: stats.conversations as f64,
+            turns: stats.turns as f64,
+            passages: stats.passages as f64,
+            entities: stats.entities as f64,
+            observations: stats.observations as f64,
+            edges: stats.edges as f64,
+            vectors: stats.vectors as f64,
+            vector_model: stats.vector_model,
+            vector_dimension: stats.vector_dimension.map(|dimension| dimension as f64),
+            languages: names(&stats.languages),
+            passage_sizes: stats.passage_sizes.into(),
+            schema_version: stats.schema_version,
+            file_bytes: stats.file_bytes as f64,
+        }
+    }
+}
