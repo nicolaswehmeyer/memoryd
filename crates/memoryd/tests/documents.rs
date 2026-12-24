@@ -2,8 +2,9 @@ mod common;
 
 use common::{day, document, paragraph, store, store_with};
 use memoryd::{
-    Document, Error, Filter, Item, ItemKind, Object, Observation, Options, Origin, PassageVector,
-    Reference, SourceKind, Store, Timestamp,
+    Conversation, Document, Error, Filter, Item, ItemKind, Missing, Object, Observation, Options,
+    Origin, PassageSizes, PassageVector, Query, Reference, SourceKind, StorageErrorKind, Store,
+    Timestamp, Tuning, Turn,
 };
 use serde_json::json;
 
@@ -328,7 +329,7 @@ fn bad_input_is_an_error_and_writes_nothing() {
             .store
             .put_document(&Document::new(id, "text"))
             .unwrap_err();
-        assert!(matches!(error, Error::InvalidInput { field: "id", .. }));
+        assert!(matches!(error, Error::InvalidInput { field, .. } if field == "document.id"));
     }
     fixture.store.put_turns("chat", &[]).unwrap();
     assert!(matches!(
@@ -409,4 +410,313 @@ fn times_default_to_now() {
         .unwrap();
     let updated = fixture.store.source("a").unwrap().updated;
     assert!(before <= updated && updated <= Timestamp::now());
+}
+
+/// The case a store meets every day: somebody adds a paragraph at the top of a long note without headings.
+#[test]
+fn a_paragraph_at_the_top_leaves_the_other_passages_alone() {
+    let fixture = store();
+    let body: String = (0..30)
+        .map(|n| paragraph(&format!("topic {n}"), 250 + 13 * n))
+        .collect();
+    let first = fixture
+        .store
+        .put_document(&Document::new("note", body.clone()))
+        .unwrap();
+    let total = first.references.len();
+    assert!(total >= 10);
+    let vectors: Vec<_> = first
+        .references
+        .iter()
+        .map(|reference| PassageVector::new(reference.clone(), vec![1.0, 2.0]))
+        .collect();
+    fixture.store.put_vectors("m", &vectors).unwrap();
+    let facts: Vec<_> = first
+        .references
+        .iter()
+        .map(|reference| {
+            Observation::new("note", "says", Object::value(reference.to_string()))
+                .source(Origin::Item(reference.clone()))
+        })
+        .collect();
+    fixture.store.observe(&facts).unwrap();
+
+    let text = format!("{}{body}", paragraph("something new", 300));
+    let second = fixture
+        .store
+        .put_document(&Document::new("note", text.clone()))
+        .unwrap();
+    assert!(second.removed <= 2, "{second:?}");
+    assert!(second.observations_removed <= 2);
+    let stats = fixture.store.stats().unwrap();
+    assert!(stats.vectors as usize >= total - 2);
+    assert_eq!(text_of(&fixture.store, &second.references), text);
+}
+
+#[test]
+fn a_document_can_be_read_back_and_stored_again() {
+    let fixture = store();
+    let document = long_document().collection("birds").meta(json!({"a": 1}));
+    fixture.store.put_document(&document).unwrap();
+    let back = fixture.store.document("nature").unwrap();
+    assert_eq!(back, document);
+    let again = fixture.store.put_document(&back).unwrap();
+    assert_eq!((again.added, again.metadata_changed), (0, false));
+
+    assert!(matches!(
+        fixture.store.document("none"),
+        Err(Error::NotFound(Missing::Source(id))) if id == "none"
+    ));
+    fixture
+        .store
+        .put_turns("chat", &[Turn::new("user", "hi")])
+        .unwrap();
+    assert!(matches!(
+        fixture.store.document("chat"),
+        Err(Error::SourceKindMismatch { .. })
+    ));
+    assert_eq!(fixture.store.turns("chat").unwrap()[0].turn.text, "hi");
+}
+
+#[test]
+fn a_change_of_labels_is_reported() {
+    let fixture = store();
+    let document = Document::new("a", "text");
+    assert!(
+        !fixture
+            .store
+            .put_document(&document)
+            .unwrap()
+            .metadata_changed
+    );
+    let changes = [
+        document.clone().collection("x"),
+        document.clone().title("T"),
+        document.clone().meta(json!({"k": 1})),
+        document.clone().time(day(3)),
+    ];
+    for changed in changes {
+        let stored = fixture.store.put_document(&changed).unwrap();
+        assert!(stored.metadata_changed, "{changed:?}");
+        assert_eq!((stored.added, stored.removed), (0, 0));
+        assert!(
+            !fixture
+                .store
+                .put_document(&changed)
+                .unwrap()
+                .metadata_changed
+        );
+    }
+    let turns = [Turn::new("user", "hi").time(day(1))];
+    let put = |conversation: Conversation| {
+        fixture
+            .store
+            .put_turns(conversation, &turns)
+            .unwrap()
+            .metadata_changed
+    };
+    assert!(!put(Conversation::new("chat").title("T")));
+    assert!(!put(Conversation::new("chat")));
+    assert!(!put(Conversation::new("chat").title("T")));
+    assert!(put(Conversation::new("chat").title("U")));
+    assert!(put(Conversation::new("chat").collection("x")));
+}
+
+#[test]
+fn several_documents_are_stored_together_or_not_at_all() {
+    let fixture = store();
+    let good = [Document::new("a", "One."), Document::new("b", "Two.")];
+    let stored = fixture.store.put_documents(&good).unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[1].source, "b");
+    fixture.store.put_turns("chat", &[]).unwrap();
+    let bad = [Document::new("c", "Three."), Document::new("chat", "Four.")];
+    assert!(fixture.store.put_documents(&bad).is_err());
+    assert_eq!(fixture.store.stats().unwrap().documents, 2);
+    assert!(fixture.store.put_documents(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn passage_sizes_belong_to_the_store() {
+    let small = PassageSizes {
+        tail: 50,
+        target_min: 100,
+        target_max: 200,
+        max: 300,
+    };
+    let mut tuning = Tuning::default();
+    tuning.passages = small;
+    let fixture = store_with(Options::default().tuning(tuning));
+    let other = Store::open(fixture.path(), Options::default()).unwrap();
+    assert_eq!(other.stats().unwrap().passage_sizes, small);
+    let first = fixture.store.put_document(&long_document()).unwrap();
+    let second = other.put_document(&long_document()).unwrap();
+    assert_eq!(first.references, second.references);
+    other.set_passage_sizes(&PassageSizes::default()).unwrap();
+    assert!(fixture.store.put_document(&long_document()).unwrap().added > 0);
+    let wrong = PassageSizes { max: 1, ..small };
+    assert!(other.set_passage_sizes(&wrong).is_err());
+}
+
+#[test]
+fn a_text_of_any_size_an_export_could_not_carry_is_refused() {
+    let fixture = store();
+    let text = "x ".repeat(8 * 1024 * 1024 + 1);
+    let error = fixture
+        .store
+        .put_document(&Document::new("a", text))
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidInput { field, .. } if field == "document.text"));
+}
+
+#[test]
+fn a_failing_redactor_rejects_the_write() {
+    let fixture = store_with(Options::with_redactor(|text: &str| {
+        if text.contains("forbidden") {
+            Err("not this one")
+        } else {
+            Ok(text.to_owned())
+        }
+    }));
+    let documents = [Document::new("a", "fine"), Document::new("b", "forbidden")];
+    let error = fixture.store.put_documents(&documents).unwrap_err();
+    assert!(matches!(error, Error::Redaction(_)));
+    assert_eq!(error.to_string(), "the redaction hook failed: not this one");
+    let object = Object::value("forbidden");
+    assert!(
+        fixture
+            .store
+            .observe(&[Observation::new("a", "is", object)])
+            .is_err()
+    );
+    let stats = fixture.store.stats().unwrap();
+    assert_eq!((stats.documents, stats.entities), (0, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_owner_can_read_a_store() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = store();
+    fixture.store.put_document(&long_document()).unwrap();
+    let copy = fixture.path().with_file_name("copy.db");
+    fixture.store.backup(&copy).unwrap();
+    let mut files = 0;
+    for entry in std::fs::read_dir(fixture.path().parent().unwrap()).unwrap() {
+        let entry = entry.unwrap();
+        let mode = entry.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{:?}", entry.path());
+        files += 1;
+    }
+    // The database, its two companions and the copy.
+    assert_eq!(files, 4);
+}
+
+fn file_names(fixture: &common::Fixture) -> Vec<String> {
+    let folder = std::fs::read_dir(fixture.path().parent().unwrap()).unwrap();
+    let mut names: Vec<_> = folder
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_closed_store_is_one_complete_file() {
+    for explicitly in [true, false] {
+        let fixture = store();
+        let other = Store::open(fixture.path(), Options::default()).unwrap();
+        for store in [&fixture.store, &other] {
+            store.put_document(&long_document()).unwrap();
+            // Opens a connection that can only read.
+            assert!(!store.search(&Query::new("herons")).unwrap().is_empty());
+        }
+        let path = fixture.path();
+        let copy = path.with_file_name("copy.db");
+        let (store, directory) = fixture.into_parts();
+        if explicitly {
+            other.close().unwrap();
+            store.close().unwrap();
+        } else {
+            drop(other);
+            drop(store);
+        }
+        let names: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["memory.db"]);
+        std::fs::copy(&path, &copy).unwrap();
+        let copy = Store::open(&copy, Options::default()).unwrap();
+        assert_eq!(copy.stats().unwrap().documents, 1);
+    }
+}
+
+#[test]
+fn a_backup_does_not_replace_a_file_and_leaves_none_behind() {
+    let fixture = store();
+    let taken = fixture.path().with_file_name("taken.db");
+    std::fs::write(&taken, "mine").unwrap();
+    let error = fixture.store.backup(&taken).unwrap_err();
+    assert!(
+        matches!(&error, Error::Io(cause) if cause.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert!(error.to_string().contains("taken.db"), "{error}");
+    assert_eq!(std::fs::read(&taken).unwrap(), b"mine");
+    assert!(
+        fixture
+            .store
+            .backup(fixture.path().join("no/folder.db"))
+            .is_err()
+    );
+    let names = file_names(&fixture);
+    assert!(
+        names.iter().all(|name| !name.contains("partial")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn errors_say_what_to_do() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("missing/memory.db");
+    let Err(Error::Storage(error)) = Store::open(&path, Options::default()) else {
+        panic!("opened a store in a folder that does not exist");
+    };
+    assert_eq!(error.kind(), StorageErrorKind::CannotOpen);
+    assert_eq!(error.path(), Some(path.as_path()));
+    assert!(
+        error
+            .to_string()
+            .contains("missing/memory.db cannot be opened"),
+        "{error}"
+    );
+
+    let error = "yesterday".parse::<Timestamp>().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid timestamp: \"yesterday\" is not a time with an offset like 2026-03-02T09:00:00Z"
+    );
+    let error = Error::from(std::io::Error::other("the cable is loose"));
+    assert_eq!(error.to_string(), "i/o error: the cable is loose");
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+#[test]
+fn a_damaged_file_is_reported_as_such() {
+    let fixture = store();
+    fixture.store.put_document(&long_document()).unwrap();
+    let path = fixture.path();
+    let (store, _directory) = fixture.into_parts();
+    store.close().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    for byte in &mut bytes[4096..] {
+        *byte = 0x5a;
+    }
+    std::fs::write(&path, bytes).unwrap();
+    let result = Store::open(&path, Options::default()).and_then(|store| store.stats());
+    let Err(Error::Storage(error)) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(error.kind(), StorageErrorKind::Corrupt, "{error}");
 }

@@ -32,12 +32,16 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
             passage.heading,
             passage.text
         ])?;
+    let id = connection.last_insert_rowid();
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (rowid, title, heading, body, exact) \
-             SELECT id, title, heading, body, exact FROM passage_index WHERE id = ?1",
+            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author) \
+             SELECT id, title, heading, body, exact, author FROM passage_index WHERE id = ?1",
         )?
-        .execute([connection.last_insert_rowid()])?;
+        .execute([id])?;
+    connection
+        .prepare_cached("INSERT INTO passages_without_vector (passage_id) VALUES (?1)")?
+        .execute([id])?;
     Ok(())
 }
 
@@ -45,8 +49,8 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
 pub(crate) fn delete(connection: &Connection, id: i64) -> Result<bool> {
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact) \
-             SELECT 'delete', id, title, heading, body, exact FROM passage_index WHERE id = ?1",
+            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author) \
+             SELECT 'delete', id, title, heading, body, exact, author FROM passage_index WHERE id = ?1",
         )?
         .execute([id])?;
     let vectors = connection
@@ -55,6 +59,9 @@ pub(crate) fn delete(connection: &Connection, id: i64) -> Result<bool> {
     if vectors > 0 {
         meta::add(connection, meta::VECTOR_REMOVALS, 1)?;
     }
+    connection
+        .prepare_cached("DELETE FROM passages_without_vector WHERE passage_id = ?1")?
+        .execute([id])?;
     connection
         .prepare_cached("DELETE FROM passages WHERE id = ?1")?
         .execute([id])?;
@@ -69,8 +76,8 @@ pub(crate) fn set_title(
 ) -> Result<()> {
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact) \
-             SELECT 'delete', id, title, heading, body, exact FROM passage_index \
+            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author) \
+             SELECT 'delete', id, title, heading, body, exact, author FROM passage_index \
              WHERE id IN (SELECT id FROM passages WHERE source_id = ?1)",
         )?
         .execute([source_id])?;
@@ -79,8 +86,8 @@ pub(crate) fn set_title(
         .execute(params![source_id, title])?;
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (rowid, title, heading, body, exact) \
-             SELECT id, title, heading, body, exact FROM passage_index \
+            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author) \
+             SELECT id, title, heading, body, exact, author FROM passage_index \
              WHERE id IN (SELECT id FROM passages WHERE source_id = ?1)",
         )?
         .execute([source_id])?;
@@ -145,7 +152,7 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<()> {
 mod tests {
     use proptest::prelude::*;
 
-    use crate::{Conversation, Document, Language, Options, Store, Turn};
+    use crate::{Conversation, Document, Language, Options, Query, Store, Turn};
 
     /// Compares every index entry with what the passages would give now.
     fn check(store: &Store) {
@@ -181,6 +188,40 @@ mod tests {
         ];
         let numbers: Vec<_> = super::varints(&bytes).collect();
         assert_eq!(numbers, [5, 128, u64::MAX]);
+    }
+
+    /// Two builds with different Unicode tables or stemmers can use one file. The second one must not remove entries
+    /// by repeating what the first one never wrote.
+    #[test]
+    fn an_index_of_another_analysis_is_built_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.db");
+        let document = Document::new("d", "The heron nests in March.");
+        let as_if_from_another_build = |store: &Store| {
+            store
+                .database
+                .write(|transaction| {
+                    transaction.execute_batch(
+                        "INSERT INTO passages_fts (passages_fts) VALUES ('delete-all'); \
+                         INSERT INTO passages_fts (rowid, body) SELECT id, 'other words' FROM passages;",
+                    )?;
+                    super::meta::set(transaction, super::meta::ANALYSIS, "another")
+                })
+                .unwrap();
+        };
+        let store = Store::open(&path, Options::default()).unwrap();
+        store.put_document(&document).unwrap();
+
+        as_if_from_another_build(&store);
+        drop(store);
+        let store = Store::open(&path, Options::default()).unwrap();
+        check(&store);
+        assert_eq!(store.search(&Query::new("heron")).unwrap().len(), 1);
+
+        // Also when the other build comes later, while this one has the store open.
+        as_if_from_another_build(&store);
+        store.delete_source("d").unwrap();
+        check(&store);
     }
 
     proptest! {

@@ -3,7 +3,7 @@
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, OptionalExtension, ToSql};
 
-use crate::{Language, Result};
+use crate::{Error, Language, PassageSizes, Result};
 
 /// Schema version of the file.
 pub(crate) const SCHEMA_VERSION: &str = "schema_version";
@@ -12,8 +12,14 @@ pub(crate) const LANGUAGES: &str = "languages";
 /// First number given to items of a new source: the highest `next_n` of any deleted source. It keeps references to a
 /// deleted source from matching a new source with the same id, without remembering the id.
 pub(crate) const FIRST_N: &str = "first_n";
-/// Raised whenever a vector is removed or replaced, which tells caches to start over.
+/// Sizes text is split into, as JSON.
+const PASSAGE_SIZES: &str = "passage_sizes";
+/// Which text analysis wrote the index, see [`fingerprint`](crate::text::fingerprint).
+pub(crate) const ANALYSIS: &str = "analysis";
+/// How many vectors went with their passages. Tells caches how much of what they hold is of no use any more.
 pub(crate) const VECTOR_REMOVALS: &str = "vector_removals";
+/// Raised when all vectors are given up at once, which tells caches to start over.
+pub(crate) const VECTOR_GENERATION: &str = "vector_generation";
 /// Name of the embedding model; absent while there are no vectors.
 pub(crate) const VECTOR_MODEL: &str = "vector_model";
 /// Dimension of the vectors; absent while there are no vectors.
@@ -66,6 +72,22 @@ pub(crate) fn set_languages(connection: &Connection, languages: &[Language]) -> 
         }
     }
     set(connection, LANGUAGES, codes.join(","))
+}
+
+pub(crate) fn passage_sizes(connection: &Connection) -> Result<PassageSizes> {
+    let stored: Option<String> = get(connection, PASSAGE_SIZES)?;
+    let sizes: PassageSizes = stored
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .ok_or_else(|| Error::corrupt("the store has no passage sizes"))?;
+    sizes
+        .validate()
+        .map_err(|error| Error::corrupt(error.to_string()))?;
+    Ok(sizes)
+}
+
+pub(crate) fn set_passage_sizes(connection: &Connection, sizes: &PassageSizes) -> Result<()> {
+    let json = serde_json::to_string(sizes).map_err(std::io::Error::from)?;
+    set(connection, PASSAGE_SIZES, json)
 }
 
 pub(super) fn parse_languages(codes: &str) -> Vec<Language> {

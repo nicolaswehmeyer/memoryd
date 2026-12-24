@@ -3,7 +3,7 @@ mod common;
 use common::{Fixture, day, document, paragraph, references, store, turn};
 use memoryd::{
     Channel, Channels, Document, Entity, Error, Filter, Fusion, ItemKind, Language, Mode, Object,
-    Observation, Options, Origin, PassageVector, Query,
+    Observation, Options, Origin, PassageVector, Query, Tuning, Turn,
 };
 
 fn small_store() -> Fixture {
@@ -72,7 +72,7 @@ fn words_are_found_in_every_form() {
     assert_eq!(hit.kind, ItemKind::Document);
     assert_eq!(hit.time, Some(day(1)));
     assert_eq!(hit.channels, [Channel::Lexical]);
-    assert!(hit.scores.evidence.unwrap() > 1.0);
+    assert!(hit.scores.evidence.unwrap() > 0.6);
 }
 
 #[test]
@@ -136,21 +136,53 @@ fn the_strict_gate_wants_more_than_one_word() {
     assert_eq!(fixture.store.search(&open).unwrap().len(), 1);
 }
 
+/// One word asks for one word, whether it is in one passage or in many, in a small store or a large one, in a short turn
+/// or in a long note.
 #[test]
-fn evidence_does_not_depend_on_the_size_of_the_store() {
-    let fixture = small_store();
-    let evidence = |fixture: &Fixture| fixture.search("trellis")[0].scores.evidence.unwrap();
-    let small = evidence(&fixture);
-    for n in 0..400 {
-        // As long as the others, because the average length is part of BM25.
-        let text = format!("Filler number {n} is about nothing in particular today.");
-        fixture
-            .store
-            .put_document(&document(&format!("f{n}"), "Filler", &text))
-            .unwrap();
+fn evidence_does_not_depend_on_the_size_of_the_store_or_the_passage() {
+    for (count, every) in [(40, 40), (400, 20), (3000, 20), (3000, 5)] {
+        let fixture = store();
+        let documents: Vec<_> = (0..count)
+            .map(|n| {
+                let word = if n % every == 0 { "heron" } else { "boat" };
+                let filler = if n % 2 == 0 {
+                    paragraph("tides", 800)
+                } else {
+                    String::new()
+                };
+                document(
+                    &format!("d{n}"),
+                    "",
+                    &format!("Entry {n} on the {word}. {filler}"),
+                )
+            })
+            .collect();
+        fixture.store.put_documents(&documents).unwrap();
+        let hits = fixture.search("heron");
+        assert!(!hits.is_empty(), "{count} {every}");
+        for hit in hits {
+            assert_eq!(hit.scores.evidence, Some(1.0));
+        }
+        assert!(fixture.search("submarine").is_empty());
     }
-    let large = evidence(&fixture);
-    assert!((small - large).abs() < 0.25, "{small} and {large}");
+}
+
+#[test]
+fn unknown_words_lower_the_evidence() {
+    let fixture = small_store();
+    let evidence = |text: &str| {
+        let query = Query::new(text).min_evidence(0.0);
+        fixture.store.search(&query).unwrap()[0]
+            .scores
+            .evidence
+            .unwrap()
+    };
+    assert_eq!(evidence("trellis"), 1.0);
+    let half = evidence("trellis submarine");
+    assert!((half - 0.5).abs() < 0.01, "{half}");
+    // A long text does not have to be matched in full.
+    let page = "trellis submarine opera violin planet volcano gondola sextant";
+    assert!(evidence(page) > 0.3);
 }
 
 #[test]
@@ -428,17 +460,23 @@ fn vectors_find_what_shares_no_word() {
         ..Channels::NONE
     };
     let query = only(dense, "charging the card again").vector(vec![2.0, 0.0, 0.0]);
+    // How similar unrelated texts are depends on the model, so the caller has to say what is enough.
+    assert!(fixture.store.search(&query).unwrap().is_empty());
+    let query = query.min_similarity(0.35);
     let hits = fixture.store.search(&query).unwrap();
     assert_eq!(references(&hits), ["doc:retries#0", "doc:export#0"]);
     assert!((hits[1].scores.similarity.unwrap() - 0.6).abs() < 1e-6);
-    // The strict gate needs a closer match.
-    let strict = query.clone().mode(Mode::Inject);
-    let strict = Query {
-        min_similarity: Some(0.7),
-        ..strict
-    };
+    // The threshold can also be set once for a store, for each mode.
+    let mut tuning = Tuning::default();
+    tuning.ask_similarity = Some(0.35);
+    tuning.inject_similarity = Some(0.7);
+    let options = Options::default().tuning(tuning);
+    let tuned = memoryd::Store::open(fixture.path(), options).unwrap();
+    let mut query = query;
+    query.min_similarity = None;
+    assert_eq!(tuned.search(&query).unwrap(), hits);
     assert_eq!(
-        references(&fixture.store.search(&strict).unwrap()),
+        references(&tuned.search(&query.mode(Mode::Inject)).unwrap()),
         ["doc:retries#0"]
     );
 
@@ -472,7 +510,9 @@ fn channels_that_agree_win() {
         // Words point to the export and its chat, the vector to retries and the export.
         let query = Query {
             fusion,
-            ..Query::new("invoice nightly").vector(vec![0.9, 0.5, 0.0])
+            ..Query::new("invoice nightly")
+                .vector(vec![0.9, 0.5, 0.0])
+                .min_similarity(0.35)
         };
         let hits = fixture.store.search(&query).unwrap();
         assert_eq!(hits[0].reference.to_string(), "doc:export#0", "{fusion:?}");
@@ -570,4 +610,243 @@ fn languages_can_be_chosen_and_changed() {
     fixture.store.delete_source("de").unwrap();
     assert!(fixture.search("Fluss").is_empty());
     assert_eq!(fixture.rows(), (1, 1, 0));
+}
+
+#[test]
+fn a_cut_keeps_the_best_passage() {
+    let fixture = store();
+    let filler = |word: &str, count: usize| {
+        format!("The {word} committee discussed ordinary matters and nothing was decided. ")
+            .repeat(count)
+    };
+    let text = format!(
+        "# First\n\nThe zeppelin came up once. {}\n\n\
+         # Second\n\nThe zeppelin password rotation happens every ninety days. {}",
+        filler("first", 9),
+        filler("second", 9)
+    );
+    fixture
+        .store
+        .put_document(&Document::new("doc", text))
+        .unwrap();
+    let search = |budget| {
+        let query = Query::new("zeppelin password rotation").budget(budget);
+        let mut hits = fixture.store.search(&query).unwrap();
+        assert_eq!(hits.len(), 1);
+        hits.remove(0)
+    };
+    assert_eq!(search(4000).merged.len(), 1);
+    for (budget, truncated) in [(1000, false), (300, true)] {
+        let hit = search(budget);
+        assert_eq!(hit.reference.to_string(), "doc:doc#1");
+        assert!(hit.text.contains("ninety days"), "{budget}: {}", hit.text);
+        assert!(hit.merged.is_empty());
+        assert_eq!(hit.truncated, truncated);
+    }
+}
+
+#[test]
+fn the_stem_itself_beats_a_longer_word() {
+    let fixture = store();
+    let notes = [
+        ("longer", "The retrieval is slow."),
+        ("same", "The retry is slow."),
+    ];
+    for (id, text) in notes {
+        fixture.store.put_document(&document(id, "", text)).unwrap();
+    }
+    let hits = fixture.search("retries");
+    assert_eq!(references(&hits), ["doc:same#0", "doc:longer#0"]);
+    assert_eq!(hits[0].scores.evidence, Some(1.0));
+    assert_eq!(hits[1].scores.evidence, Some(0.5));
+
+    let mut tuning = Tuning::default();
+    tuning.min_prefix_chars = None;
+    let options = Options::default().tuning(tuning);
+    let exact = memoryd::Store::open(fixture.path(), options).unwrap();
+    let hits = exact.search(&Query::new("retries")).unwrap();
+    assert_eq!(references(&hits), ["doc:same#0"]);
+}
+
+#[test]
+fn the_author_of_a_turn_is_searched_but_is_no_evidence() {
+    let fixture = store();
+    let say = |author: &str, text: &str| turn("user", day(2), text).author(author);
+    let turns = [
+        say("Tess Marlow", "The retries cost too much."),
+        say("Olin", "I like the retries."),
+        say("Tess Marlow", "Lunch is ready."),
+        say("Olin", "Tess is late."),
+    ];
+    fixture.store.put_turns("chat", &turns).unwrap();
+    assert_eq!(
+        fixture.references("What did Tess say about retries?"),
+        ["turn:chat#0", "turn:chat#1"]
+    );
+    assert_eq!(fixture.references("Marlow"), Vec::<String>::new());
+    // Somebody else's turn that names her is about her.
+    assert_eq!(fixture.references("Tess"), ["turn:chat#3"]);
+}
+
+/// Facts that only say who wrote what must not push turns of that person in front of the answer.
+#[test]
+fn a_name_in_a_question_does_not_bring_everything_about_it() {
+    let fixture = store();
+    let turns: Vec<Turn> = [
+        "The greenhouse needs new glass.",
+        "Lunch at noon?",
+        "I am late.",
+        "The bus was full.",
+    ]
+    .iter()
+    .map(|text| turn("user", day(2), text).author("Tess"))
+    .collect();
+    let stored = fixture.store.put_turns("chat", &turns).unwrap();
+    fixture
+        .store
+        .put_entity(&Entity::new("tess", "Tess"))
+        .unwrap();
+    let said: Vec<_> = stored
+        .references
+        .iter()
+        .map(|reference| {
+            Observation::new("tess", "wrote_in", Object::value("chat"))
+                .source(Origin::Item(reference.clone()))
+        })
+        .collect();
+    fixture.store.observe(&said).unwrap();
+    let question = "What did Tess say about the greenhouse?";
+    assert_eq!(fixture.references(question), ["turn:chat#0"]);
+
+    // A fact that shares a word with the question finds its passage and the entity, which comes last.
+    let fact = Observation::new("tess", "repairs", Object::value("the glasshouse"))
+        .source(Origin::Item(stored.references[3].clone()));
+    fixture.store.observe(&[fact]).unwrap();
+    let hits = fixture.search("What does Tess repair in the greenhouse?");
+    assert_eq!(
+        references(&hits),
+        ["turn:chat#0", "turn:chat#3", "entity:tess"]
+    );
+    assert!(hits[2].text.starts_with("Tess repairs the glasshouse"));
+    assert!(!hits[2].text.contains("wrote_in"));
+    // Asked for by name alone, the entity comes first with everything.
+    let hits = fixture.search("Who is Tess?");
+    assert_eq!(hits[0].reference.to_string(), "entity:tess");
+    assert!(hits[0].text.contains("wrote_in"));
+}
+
+#[test]
+fn a_time_window_cuts_through_a_conversation() {
+    let fixture = store();
+    let turns: Vec<Turn> = (1..=9)
+        .map(|n| turn("user", day(n), &format!("Report {n} on the lighthouse.")))
+        .collect();
+    fixture.store.put_turns("log", &turns).unwrap();
+    fixture
+        .store
+        .put_document(&document("note", "", "The lighthouse is white."))
+        .unwrap();
+    let search = |filter: Filter| {
+        let query = Query::new("lighthouse").filter(filter).per_source(9);
+        let mut found = references(&fixture.store.search(&query).unwrap());
+        found.sort();
+        found
+    };
+    let window = Filter::default().after(day(3)).before(day(5));
+    assert_eq!(search(window.clone()), ["turn:log#2", "turn:log#3"]);
+    assert!(search(window.exclude_sources(["log"])).is_empty());
+    let start = Filter::default().before(day(2));
+    assert_eq!(search(start), ["doc:note#0", "turn:log#0"]);
+}
+
+#[test]
+fn a_long_source_does_not_hide_the_others() {
+    let fixture = store();
+    let turns: Vec<_> = (0..1500)
+        .map(|n| {
+            Turn::new(
+                "user",
+                if n % 5 == 0 {
+                    "The lantern."
+                } else {
+                    "The boat."
+                },
+            )
+        })
+        .collect();
+    fixture.store.put_turns("long", &turns).unwrap();
+    fixture
+        .store
+        .put_document(&document(
+            "other",
+            "",
+            &format!("A lantern. {}", paragraph("fog", 700)),
+        ))
+        .unwrap();
+    assert!(
+        fixture
+            .references("lantern")
+            .contains(&"doc:other#0".to_owned())
+    );
+}
+
+#[test]
+fn the_work_of_a_search_can_be_bounded() {
+    let mut tuning = Tuning::default();
+    tuning.max_matches = 3;
+    let fixture = common::store_with(Options::default().tuning(tuning));
+    let text = |n: usize| match n {
+        0 => "amber basalt cedar",
+        1 | 2 => "basalt cedar",
+        _ => "cedar",
+    };
+    let documents: Vec<_> = (0..8)
+        .map(|n| document(&format!("d{n}"), "", text(n)))
+        .collect();
+    fixture.store.put_documents(&documents).unwrap();
+    // The rarest term fits. The others find nothing on their own, but still count where it is.
+    let hits = fixture.search("cedar basalt amber");
+    assert_eq!(references(&hits), ["doc:d0#0"]);
+    assert_eq!(hits[0].scores.evidence, Some(1.0));
+    // A single term is always searched.
+    assert_eq!(fixture.search("cedar").len(), 8);
+}
+
+#[test]
+fn extreme_numbers_are_no_problem() {
+    let fixture = small_store();
+    let query = Query::new("trellis")
+        .recent(usize::MAX)
+        .limit(usize::MAX)
+        .per_source(usize::MAX)
+        .budget(usize::MAX);
+    assert_eq!(fixture.store.search(&query).unwrap().len(), 5);
+}
+
+#[test]
+fn a_query_in_json_may_be_partial_but_not_misspelt() {
+    let parse = |json: &str| serde_json::from_str::<Query>(json);
+    let query = parse(r#"{"text":"a","fusion":{"rrf":{"k":20}},"filter":{"kinds":["turn"]}}"#);
+    let expected = Query::new("a")
+        .fusion(Fusion::rrf().k(20.0))
+        .filter(Filter::default().kinds([ItemKind::Turn]));
+    assert_eq!(query.unwrap(), expected);
+    assert_eq!(
+        parse(r#"{"fusion":{"weighted":{"weights":{"dense":2.0}}}}"#)
+            .unwrap()
+            .fusion,
+        Fusion::weighted().weights(memoryd::ChannelWeights {
+            dense: 2.0,
+            ..memoryd::ChannelWeights::DEFAULT
+        })
+    );
+    for wrong in [
+        r#"{"tetx":"a"}"#,
+        r#"{"filter":{"collection":["a"]}}"#,
+        r#"{"channels":{"lexcal":true}}"#,
+        r#"{"fusion":{"rrf":{"kk":20}}}"#,
+        r#"{"fusion":{"rrf":{"weights":{"grpah":1}}}}"#,
+    ] {
+        assert!(parse(wrong).is_err(), "{wrong}");
+    }
 }

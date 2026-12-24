@@ -5,7 +5,7 @@
 //! nothing is good enough.
 //!
 //! ```
-//! use memoryd::{Document, Object, Observation, Options, Query, Store};
+//! use memoryd::{Document, Object, Observation, Options, Origin, Query, Store};
 //!
 //! # let directory = tempfile::tempdir().unwrap();
 //! # let path = directory.path().join("memory.db");
@@ -16,10 +16,8 @@
 //! ))?;
 //!
 //! // Facts are stated by the caller and point back to where they were found.
-//! store.observe(&[Observation {
-//!     source: Some(memoryd::Origin::Item(stored.references[0].clone())),
-//!     ..Observation::new("Mira", "reviews", Object::value("the payment retry limit"))
-//! }])?;
+//! let fact = Observation::new("Mira", "reviews", Object::value("the payment retry limit"));
+//! store.observe(&[fact.source(Origin::Item(stored.references[0].clone()))])?;
 //!
 //! for hit in store.search(&Query::new("What does Mira want to review?").budget(1200))? {
 //!     println!("{} {}", hit.reference, hit.text);
@@ -33,9 +31,37 @@
 //!
 //! Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to
 //! label it as such.
+//!
+//! # One SQLite per process
+//!
+//! Within one process a store must only be opened through this library. When a second copy of SQLite, for example the
+//! `sqlite3` module of Python or `node:sqlite`, opens and closes the same file, the operating system drops the locks this
+//! library holds on it, and the store can be corrupted.
+//! The same happens when code of the process reads or copies the file itself while the store is open; use
+//! [`Store::backup`] for that. SQLite describes both under
+//! [How To Corrupt An SQLite Database File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application).
+//! Other processes may read the file with any SQLite.
+//!
+//! # Compatibility
+//!
+//! This crate follows semantic versioning with these rules:
+//!
+//! - Types that calls return, and enums, are marked `#[non_exhaustive]` and can grow in a minor release.
+//! - Types that calls take ([`Document`], [`Conversation`], [`Turn`], [`Entity`], [`Observation`], [`RelationSpec`],
+//!   [`PassageVector`], [`Query`], [`Filter`], [`NeighborQuery`], [`Channels`], [`ChannelWeights`], [`Options`]) can get
+//!   new fields in a minor release too. Build them with their constructor and the methods named like the fields. A
+//!   struct literal must end with `..` and such a value, for example `..Query::new("text")`.
+//! - [`Tuning`], [`PassageSizes`] and [`ColumnWeights`] are experimental and can change in any release.
+//! - In JSON, types that say what to do ([`Query`], [`Filter`], [`NeighborQuery`], [`Tuning`]) reject fields they do not
+//!   know. Types that carry data ignore them.
 
 #![deny(missing_docs)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+/// Compiles the example of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
 
 mod db;
 mod error;
@@ -54,7 +80,7 @@ mod time;
 mod transfer;
 mod vectors;
 
-pub use error::{Error, Result};
+pub use error::{Error, Missing, Result, StorageError, StorageErrorKind};
 pub use graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Object, Observation, Observed,
     Origin, RelationKind, RelationSpec,
@@ -64,7 +90,7 @@ pub use model::{
     Conversation, Deleted, Document, Filter, ItemKind, SourceInfo, SourceKind, Stats, Stored, Turn,
 };
 pub use options::{ColumnWeights, Options, PassageSizes, Tuning};
-pub use redact::{Redaction, Redactor};
+pub use redact::{RedactError, Redacted, Redaction, Redactor};
 pub use reference::Reference;
 pub use search::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Query, Scores};
 pub use store::Store;

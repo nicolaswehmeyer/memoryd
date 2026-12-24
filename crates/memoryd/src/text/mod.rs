@@ -1,7 +1,7 @@
 //! Turns text into what the index stores and queries into what the index is asked.
 //!
-//! An index entry can only be removed by repeating it exactly. A change to anything that decides what is written to the
-//! index therefore needs a migration step that runs the FTS5 command `rebuild`.
+//! An index entry can only be removed by repeating it exactly. The store therefore records the [`fingerprint`] of the
+//! analysis that wrote its index, and builds the index again when it meets another one.
 
 mod fold;
 mod language;
@@ -9,12 +9,40 @@ mod query;
 mod token;
 
 pub use language::Language;
-pub(crate) use query::{Term, query_terms};
+pub(crate) use query::{Term, content_words, query_terms};
 #[cfg(test)]
 pub(crate) use token::JOINERS;
 
+use std::sync::LazyLock;
+
 use fold::fold;
 use token::{TokenKind, identifier_parts, identifiers, tokens};
+
+/// Raise this with every change to this module that changes what is written to the index.
+const VERSION: u32 = 1;
+
+/// Words with the endings the stemmers treat, to notice when a stemmer changes its rules.
+const STEMMED: &str = "retrying payments nationality happily organisations houses \
+    Häuser Verkäufe Möglichkeiten freundlicher verkaufte chansons nouvelles heureusement mangeaient \
+    ciudades rápidamente hablábamos corações felizmente falavam bellissime velocemente parlavano \
+    huizen vriendelijkheid husene kærligheden vennlighetene flickorna möjligheter";
+
+/// Identifies the analysis: the version above, the Unicode tables this build was made with, and the stems it gives.
+pub(crate) fn fingerprint() -> &'static str {
+    static FINGERPRINT: LazyLock<String> = LazyLock::new(|| {
+        let stems: Vec<_> = Language::ALL
+            .iter()
+            .map(|language| index_words(STEMMED, &[*language]))
+            .collect();
+        format!(
+            "{VERSION} {:?} {:?} {:016x}",
+            char::UNICODE_VERSION,
+            unicode_normalization::UNICODE_VERSION,
+            crate::passage::hash(&stems.join("\n"))
+        )
+    });
+    &FINGERPRINT
+}
 
 /// The words of a text as the index stores them: folded, stemmed, separated by spaces.
 pub(crate) fn index_words(text: &str, languages: &[Language]) -> String {
@@ -145,6 +173,14 @@ mod tests {
         let stems = index_words("Häuser houses", &[Language::English, Language::German]);
         assert_eq!(stems, "hauser haus hous");
         assert_eq!(index_words("Retries", &[]), "retries");
+    }
+
+    /// When this fails, the analysis has changed: raise [`VERSION`] if the change is in this crate, then update the
+    /// expected value. Existing stores build their index again.
+    #[test]
+    fn the_analysis_is_the_one_stores_were_written_with() {
+        let (_, stems) = fingerprint().rsplit_once(' ').unwrap();
+        assert_eq!((VERSION, stems), (1, "d64c59481b6e4305"));
     }
 
     #[test]

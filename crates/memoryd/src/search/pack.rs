@@ -101,10 +101,11 @@ impl<'a> Packer<'a> {
         self.hits
     }
 
-    pub(super) fn push(&mut self, group: Group) -> Result<()> {
+    pub(super) fn push(&mut self, mut group: Group) -> Result<()> {
         if self.full {
             return Ok(());
         }
+        self.drop_neighbours(&mut group)?;
         let mut hit = self.build(group)?;
         let length = char_count(&hit.text);
         if length > self.remaining {
@@ -121,6 +122,16 @@ impl<'a> Packer<'a> {
         self.remaining = self.remaining.saturating_sub(length);
         self.full |= self.remaining == 0;
         self.hits.push(hit);
+        Ok(())
+    }
+
+    /// Leaves out merged passages until the rest fits, the weakest first. The best one stays, and only when it does not
+    /// fit alone its text is cut. Cutting the merged text could remove the best passage and keep a neighbour.
+    fn drop_neighbours(&self, group: &mut Group) -> Result<()> {
+        let best = reference(&group.best.item);
+        while !group.more.is_empty() && char_count(&self.text(group, &best)?.0) > self.remaining {
+            group.more.pop();
+        }
         Ok(())
     }
 

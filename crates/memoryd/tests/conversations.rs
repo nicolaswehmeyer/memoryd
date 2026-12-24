@@ -110,7 +110,7 @@ fn deleting_a_conversation_removes_its_turns_and_facts() {
     let deleted = fixture.store.delete_source("chat").unwrap();
     assert_eq!(
         (deleted.turns, deleted.passages, deleted.observations),
-        (2, 0, 1)
+        (2, 4, 1)
     );
     assert_eq!(fixture.rows(), (0, 0, 0));
     assert_eq!(fixture.count("SELECT count(*) FROM turns"), 0);
@@ -130,7 +130,7 @@ fn a_document_id_is_not_a_conversation() {
     ));
     assert!(matches!(
         fixture.store.put_turns("b", &[Turn::new("", "hi")]),
-        Err(Error::InvalidInput { field: "role", .. })
+        Err(Error::InvalidInput { field, .. }) if field == "turn.role"
     ));
     assert!(matches!(fixture.store.source("b"), Err(Error::NotFound(_))));
 }

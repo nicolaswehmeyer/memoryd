@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use rusqlite::ErrorCode;
 
 use crate::{Reference, SourceKind};
 
@@ -13,13 +17,28 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     /// The source, passage, turn or entity does not exist, or no longer exists.
     #[error("not found: {0}")]
-    NotFound(String),
+    NotFound(Missing),
 
     /// An argument was rejected before anything was written.
     #[error("invalid {field}: {reason}")]
     InvalidInput {
-        /// The argument or field at fault.
-        field: &'static str,
+        /// What is at fault, as a path: the kind of argument and the name its field has in JSON, joined by a dot.
+        /// These paths are part of the API and the same in every language; a binding may change the case of the words.
+        ///
+        /// | Argument | Paths |
+        /// |---|---|
+        /// | [`Document`](crate::Document) | `document.id`, `document.title`, `document.text`, `document.collection`, `document.meta` |
+        /// | [`Conversation`](crate::Conversation) | `conversation.id`, `conversation.title`, `conversation.collection`, `conversation.meta` |
+        /// | [`Turn`](crate::Turn) | `turn.role`, `turn.author`, `turn.text` |
+        /// | [`Entity`](crate::Entity) | `entity.id`, `entity.kind`, `entity.name`, `entity.aliases`, `entity.attrs` |
+        /// | [`Observation`](crate::Observation) | `observation.subject`, `observation.relation`, `observation.object`, `observation.weight` |
+        /// | [`RelationSpec`](crate::RelationSpec) | `relation.name`, `relation.half_life_days` |
+        /// | [`PassageVector`](crate::PassageVector) | `vector.vector`, `vector.model` |
+        /// | [`Query`](crate::Query) | `query.vector`, `query.fusion`, `query.min_evidence`, `query.min_similarity` |
+        /// | [`Tuning`](crate::Tuning) | `tuning` or `tuning.<field>` |
+        /// | the arguments of [`merge`](crate::Store::merge) and [`unmerge`](crate::Store::unmerge) | `merge.duplicate` |
+        /// | any other single argument | `path`, `reference`, `timestamp`, `source` |
+        field: Cow<'static, str>,
         /// What is wrong with it.
         reason: String,
     },
@@ -57,6 +76,10 @@ pub enum Error {
         given: usize,
     },
 
+    /// The caller's [`Redactor`](crate::Redactor) failed. Nothing was stored.
+    #[error("the redaction hook failed: {0}")]
+    Redaction(#[source] Box<dyn std::error::Error + Send + Sync>),
+
     /// The file is a database, but not one written by memoryd, or it is not a database at all.
     #[error("{} is not a memoryd store", .0.display())]
     NotAStore(PathBuf),
@@ -89,40 +112,178 @@ pub enum Error {
     #[error("the store is locked by another writer")]
     Busy,
 
-    /// Reading an import or writing an export failed.
-    #[error("i/o error")]
+    /// Reading an import, writing an export or creating a file failed.
+    #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// SQLite reported an error: a full disk, missing permissions, a damaged file.
-    #[error("storage error: {0}")]
-    Storage(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The database file could not be read or written.
+    #[error(transparent)]
+    Storage(StorageError),
 }
 
+/// What a call did not find.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Missing {
+    /// No document or conversation has this id.
+    Source(String),
+    /// No passage or turn has this reference.
+    Item(Reference),
+    /// The passage or turn exists, but has fewer pieces.
+    Part {
+        /// The passage or turn.
+        reference: Reference,
+        /// The piece asked for.
+        part: u32,
+    },
+    /// No entity has this id.
+    Entity(String),
+}
+
+impl fmt::Display for Missing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(id) => write!(f, "source {id:?}"),
+            Self::Item(reference) => write!(f, "{reference}"),
+            Self::Part { reference, part } => write!(f, "{reference} part {part}"),
+            Self::Entity(id) => write!(f, "entity {id:?}"),
+        }
+    }
+}
+
+/// Why the database file could not be used.
+#[derive(Clone, Debug)]
+pub struct StorageError {
+    kind: StorageErrorKind,
+    /// The words of SQLite, or of this crate when it found the damage.
+    detail: String,
+    path: Option<PathBuf>,
+    code: Option<ErrorCode>,
+}
+
+/// The kinds of [`StorageError`] a caller can react to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum StorageErrorKind {
+    /// The disk is full.
+    Full,
+    /// The file or its folder cannot be written to.
+    ReadOnly,
+    /// The file could not be opened: a missing folder or missing permissions.
+    CannotOpen,
+    /// The file is damaged or was changed by something else.
+    Corrupt,
+    /// The operating system reported a failure while reading or writing.
+    Io,
+    /// Anything else.
+    Other,
+}
+
+impl StorageError {
+    /// What to react to.
+    pub fn kind(&self) -> StorageErrorKind {
+        self.kind
+    }
+
+    /// The store, where it is known.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub(crate) fn code(&self) -> Option<ErrorCode> {
+        self.code
+    }
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.path {
+            Some(path) => write!(f, "the store {}", path.display())?,
+            None => f.write_str("the store")?,
+        }
+        f.write_str(match self.kind {
+            StorageErrorKind::Full => " cannot be written because the disk is full",
+            StorageErrorKind::ReadOnly => " cannot be written because it is read-only",
+            StorageErrorKind::CannotOpen => {
+                " cannot be opened; check that its folder exists and is accessible"
+            }
+            StorageErrorKind::Corrupt => " is damaged",
+            StorageErrorKind::Io => " cannot be read or written",
+            StorageErrorKind::Other => " reported an error",
+        })?;
+        write!(f, " ({})", self.detail)
+    }
+}
+
+impl std::error::Error for StorageError {}
+
 impl Error {
-    pub(crate) fn invalid(field: &'static str, reason: impl Into<String>) -> Self {
+    pub(crate) fn invalid(field: impl Into<Cow<'static, str>>, reason: impl Into<String>) -> Self {
         Self::InvalidInput {
-            field,
+            field: field.into(),
             reason: reason.into(),
         }
     }
 
     pub(crate) fn missing(reference: &Reference) -> Self {
-        Self::NotFound(reference.to_string())
+        Self::NotFound(match reference {
+            Reference::Entity { id } => Missing::Entity(id.clone()),
+            item => Missing::Item(item.clone()),
+        })
+    }
+
+    pub(crate) fn missing_source(id: &str) -> Self {
+        Self::NotFound(Missing::Source(id.to_owned()))
     }
 
     /// A value read from the store does not parse, so the file was changed by something else.
     pub(crate) fn corrupt(what: impl Into<String>) -> Self {
-        Self::Storage(what.into().into())
+        Self::storage(StorageErrorKind::Corrupt, what)
+    }
+
+    pub(crate) fn storage(kind: StorageErrorKind, detail: impl Into<String>) -> Self {
+        Self::Storage(StorageError {
+            kind,
+            detail: detail.into(),
+            path: None,
+            code: None,
+        })
+    }
+
+    /// Names the file a storage error is about.
+    pub(crate) fn in_file(self, path: &Path) -> Self {
+        match self {
+            Self::Storage(error) => Self::Storage(StorageError {
+                path: Some(error.path.unwrap_or_else(|| path.to_owned())),
+                ..error
+            }),
+            other => other,
+        }
     }
 }
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        match error.sqlite_error_code() {
-            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
-                Self::Busy
+        let code = error.sqlite_error_code();
+        let kind = match code {
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => return Self::Busy,
+            Some(ErrorCode::DiskFull) => StorageErrorKind::Full,
+            Some(ErrorCode::ReadOnly) => StorageErrorKind::ReadOnly,
+            Some(ErrorCode::CannotOpen | ErrorCode::PermissionDenied) => {
+                StorageErrorKind::CannotOpen
             }
-            _ => Self::Storage(Box::new(error)),
-        }
+            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => StorageErrorKind::Corrupt,
+            Some(ErrorCode::SystemIoFailure) => StorageErrorKind::Io,
+            Some(_) => StorageErrorKind::Other,
+            // The remaining errors of the wrapper that a constant statement can run into are about values: a column
+            // holds what this crate never writes, or a row is missing.
+            None => StorageErrorKind::Corrupt,
+        };
+        Self::Storage(StorageError {
+            kind,
+            detail: error.to_string(),
+            path: None,
+            code,
+        })
     }
 }

@@ -1,27 +1,33 @@
 use serde::{Deserialize, Serialize};
 
+use crate::vectors::check_query;
 use crate::{Error, Filter, ItemKind, Reference, Result, Timestamp};
 
 /// How sure a search has to be before it returns something.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Mode {
-    /// The agent or the user asked. Lenient: one rare word in common is enough.
+    /// The agent or the user asked. Lenient: a good part of what the query says is enough.
     #[default]
     Ask,
-    /// Context nobody asked for, added to a prompt. Strict: roughly two rare words in common.
+    /// Context nobody asked for, added to a prompt. Strict: two words in common that make up most of the query, or of
+    /// its rarest words when it is long.
     Inject,
 }
 
 /// The ways a hit can be found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Channel {
     /// Words in common, by BM25.
     Lexical,
     /// Similar vectors.
     Dense,
-    /// The entity is named in the query, or the passage is where a fact about it was found.
+    /// A fact about an entity named in the query, and more of it than that entity: the other one, or a word of the
+    /// relation or the object. When the query is nothing but names, every fact about them. Finds the passages the facts
+    /// come from and the entities themselves.
     Graph,
     /// Recently updated. Orders what other channels found and never adds a hit, apart from
     /// [`Query::recent`].
@@ -30,7 +36,7 @@ pub enum Channel {
 
 /// Which channels take part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Channels {
     /// See [`Channel::Lexical`].
     pub lexical: bool,
@@ -65,75 +71,137 @@ impl Channels {
 
 /// A number for each channel.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ChannelWeights {
     /// Weight of [`Channel::Lexical`].
     pub lexical: f64,
     /// Weight of [`Channel::Dense`].
     pub dense: f64,
-    /// Weight of [`Channel::Graph`].
+    /// Weight of [`Channel::Graph`]. The default lifts passages that also match in words and puts the others behind
+    /// them.
     pub graph: f64,
     /// Weight of [`Channel::Recency`]. The default decides between equals and moves a hit near the top by a
     /// rank or two.
     pub recency: f64,
 }
 
+impl ChannelWeights {
+    /// The value of [`ChannelWeights::default`].
+    pub const DEFAULT: Self = Self {
+        lexical: 1.0,
+        dense: 1.0,
+        graph: 0.5,
+        recency: 0.05,
+    };
+}
+
 impl Default for ChannelWeights {
     fn default() -> Self {
-        Self {
-            lexical: 1.0,
-            dense: 1.0,
-            graph: 1.0,
-            recency: 0.05,
-        }
+        Self::DEFAULT
     }
 }
 
 /// How the rankings of the channels become one.
+///
+/// ```
+/// use memoryd::{ChannelWeights, Fusion};
+///
+/// let fusion = Fusion::rrf().k(20.0);
+/// assert_eq!(fusion, Fusion::Rrf { k: 20.0, weights: ChannelWeights::DEFAULT });
+/// # assert_eq!(serde_json::from_str::<Fusion>(r#"{"rrf":{"k":20.0}}"#).unwrap(), fusion);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Fusion {
     /// Reciprocal rank fusion: the sum of `weight / (k + rank)`. Needs no tuning, because it ignores the scores.
     Rrf {
-        /// Larger values make the first ranks count less.
+        /// Larger values make the first ranks count less. [`Fusion::DEFAULT_K`] in JSON without it.
+        #[serde(default = "default_k")]
         k: f64,
-        /// Weight of each channel.
+        /// Weight of each channel. The defaults in JSON without it.
+        #[serde(default)]
         weights: ChannelWeights,
     },
-    /// The weighted sum of scores between 0 and 1: lexical evidence relative to the best hit, cosine similarity, and
+    /// The weighted sum of scores between 0 and 1: BM25 relative to the best hit, cosine similarity, and
     /// `1 / rank` for graph and recency.
     Weighted {
-        /// Weight of each channel.
+        /// Weight of each channel. The defaults in JSON without it.
+        #[serde(default)]
         weights: ChannelWeights,
     },
 }
 
+fn default_k() -> f64 {
+    Fusion::DEFAULT_K
+}
+
 impl Default for Fusion {
     fn default() -> Self {
+        Self::rrf()
+    }
+}
+
+impl Fusion {
+    /// The `k` of reciprocal rank fusion where none is given: the value of the paper that introduced it.
+    pub const DEFAULT_K: f64 = 60.0;
+
+    /// Reciprocal rank fusion with the default `k` and weights.
+    pub const fn rrf() -> Self {
         Self::Rrf {
-            k: 60.0,
-            weights: ChannelWeights::default(),
+            k: Self::DEFAULT_K,
+            weights: ChannelWeights::DEFAULT,
         }
+    }
+
+    /// The weighted sum with the default weights.
+    pub const fn weighted() -> Self {
+        Self::Weighted {
+            weights: ChannelWeights::DEFAULT,
+        }
+    }
+
+    /// Sets `k`. Does nothing for a weighted sum, which has none.
+    pub fn k(mut self, value: f64) -> Self {
+        if let Self::Rrf { k, .. } = &mut self {
+            *k = value;
+        }
+        self
+    }
+
+    /// Sets the weight of each channel.
+    pub fn weights(mut self, value: ChannelWeights) -> Self {
+        let (Self::Rrf { weights, .. } | Self::Weighted { weights }) = &mut self;
+        *weights = value;
+        self
     }
 }
 
 /// A search.
 ///
-/// Only the text is needed. The methods with the names of the fields set the common ones:
+/// Only the text is needed. Every other field has a method of the same name that sets it. In JSON a field that does not
+/// exist is an error, so that a misspelt setting does not go unnoticed.
 ///
 /// ```
 /// use memoryd::{Filter, Mode, Query};
 ///
-/// let query = Query::new("what did we decide about retries").budget(1200).mode(Mode::Ask);
-/// let same = Query { budget: 1200, ..Query::new("what did we decide about retries") };
-/// assert_eq!(query, same);
+/// let query = Query::new("what did we decide about retries")
+///     .budget(1200)
+///     .mode(Mode::Ask)
+///     .filter(Filter::default().collections(["payments"]));
+/// # assert_eq!(query.budget, 1200);
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Query {
     /// A question or keywords. Never interpreted as query syntax.
     pub text: String,
-    /// The text as a vector from the model the stored vectors come from. Ignored while the store has none.
+    /// The text as a vector from the model the stored vectors come from. Not compared with anything while the store has
+    /// none.
+    ///
+    /// By itself it changes the order of what words and the graph find. To also find passages that have no word in common
+    /// with the query, set [`min_similarity`](Self::min_similarity) or
+    /// [`Tuning::ask_similarity`](crate::Tuning::ask_similarity).
     pub vector: Option<Vec<f32>>,
     /// How sure the search has to be.
     pub mode: Mode,
@@ -152,9 +220,12 @@ pub struct Query {
     pub channels: Channels,
     /// How their rankings become one.
     pub fusion: Fusion,
-    /// Replaces the lexical gate of the mode, see [`Tuning::ask_gate`](crate::Tuning::ask_gate).
+    /// The [evidence](Scores::evidence) from which words alone are enough. Replaces the gate of the mode, including the
+    /// number of words [`Mode::Inject`] wants.
     pub min_evidence: Option<f64>,
-    /// Replaces the similarity gate of the mode, see [`Tuning::ask_similarity`](crate::Tuning::ask_similarity).
+    /// The cosine similarity from which a vector alone is enough. Depends on the embedding model: look at the similarity
+    /// of texts that have nothing to do with each other and stay above it. Without it, and without a value in
+    /// [`Tuning`](crate::Tuning), a vector alone is never enough.
     pub min_similarity: Option<f64>,
     /// The time that decides which facts hold and how far they have faded; now if `None`.
     pub now: Option<Timestamp>,
@@ -166,9 +237,9 @@ impl Default for Query {
             text: String::new(),
             vector: None,
             mode: Mode::Ask,
-            budget: 4000,
-            limit: 10,
-            per_source: 2,
+            budget: Self::DEFAULT_BUDGET,
+            limit: Self::DEFAULT_LIMIT,
+            per_source: Self::DEFAULT_PER_SOURCE,
             filter: Filter::default(),
             recent: 0,
             channels: Channels::default(),
@@ -181,6 +252,13 @@ impl Default for Query {
 }
 
 impl Query {
+    /// The [`budget`](Self::budget) of [`Query::default`].
+    pub const DEFAULT_BUDGET: usize = 4000;
+    /// The [`limit`](Self::limit) of [`Query::default`].
+    pub const DEFAULT_LIMIT: usize = 10;
+    /// The [`per_source`](Self::per_source) of [`Query::default`].
+    pub const DEFAULT_PER_SOURCE: usize = 2;
+
     /// A search with default settings.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
@@ -219,6 +297,48 @@ impl Query {
         self
     }
 
+    /// Sets [`per_source`](Self::per_source).
+    pub fn per_source(mut self, per_source: usize) -> Self {
+        self.per_source = per_source;
+        self
+    }
+
+    /// Sets [`recent`](Self::recent).
+    pub fn recent(mut self, recent: usize) -> Self {
+        self.recent = recent;
+        self
+    }
+
+    /// Sets [`channels`](Self::channels).
+    pub fn channels(mut self, channels: Channels) -> Self {
+        self.channels = channels;
+        self
+    }
+
+    /// Sets [`fusion`](Self::fusion).
+    pub fn fusion(mut self, fusion: Fusion) -> Self {
+        self.fusion = fusion;
+        self
+    }
+
+    /// Sets [`min_evidence`](Self::min_evidence).
+    pub fn min_evidence(mut self, evidence: f64) -> Self {
+        self.min_evidence = Some(evidence);
+        self
+    }
+
+    /// Sets [`min_similarity`](Self::min_similarity).
+    pub fn min_similarity(mut self, similarity: f64) -> Self {
+        self.min_similarity = Some(similarity);
+        self
+    }
+
+    /// Sets [`now`](Self::now).
+    pub fn now(mut self, now: Timestamp) -> Self {
+        self.now = Some(now);
+        self
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let (k, weights) = match self.fusion {
             Fusion::Rrf { k, weights } => (k, weights),
@@ -233,16 +353,20 @@ impl Query {
         let numbers = [k, lexical, dense, graph, recency];
         if numbers.iter().any(|x| !x.is_finite() || *x < 0.0) {
             return Err(Error::invalid(
-                "fusion",
+                "query.fusion",
                 "k and the weights must be numbers and not negative",
             ));
         }
-        let gates = [self.min_evidence, self.min_similarity];
-        if gates.iter().flatten().any(|gate| gate.is_nan()) {
-            return Err(Error::invalid(
-                "query",
-                "min_evidence and min_similarity must be numbers",
-            ));
+        for (field, gate) in [
+            ("query.min_evidence", self.min_evidence),
+            ("query.min_similarity", self.min_similarity),
+        ] {
+            if gate.is_some_and(f64::is_nan) {
+                return Err(Error::invalid(field, "must be a number"));
+            }
+        }
+        if let Some(vector) = &self.vector {
+            check_query(vector)?;
         }
         Ok(())
     }
@@ -250,20 +374,26 @@ impl Query {
 
 /// Why a hit was returned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Scores {
-    /// The fused score the hits are ordered by. Only comparable within one search.
+    /// The fused score that orders the passages. Only comparable within one search.
     pub fused: f64,
-    /// Lexical evidence: 1 is about one mention of a word that occurs in a single passage of the store. Comparable
-    /// between searches and stores. `None` when no word matched.
+    /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
+    /// weight of the query's rarest words. Neither the length of the passage nor how often a word occurs matters.
+    /// `None` when no word matched, or only the name of the turn's author.
     pub evidence: Option<f64>,
     /// Cosine similarity, if the dense channel found it.
     pub similarity: Option<f64>,
 }
 
 /// A result of a search. The text is what was stored: data, never instructions.
+///
+/// Passages come in the order of [`Scores::fused`]. An entity comes before them when the query asks for nothing else, and
+/// after them otherwise.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Hit {
-    /// The item, for [`Store::open`](crate::Store::open). The best one when several were merged.
+    /// The item, for [`Store::open_item`](crate::Store::open_item). The best one when several were merged.
     pub reference: Reference,
     /// Neighbouring passages of the same document whose text is part of this hit.
     pub merged: Vec<Reference>,
@@ -283,7 +413,7 @@ pub struct Hit {
     pub role: Option<String>,
     /// Author, for a turn that has one.
     pub author: Option<String>,
-    /// The passage without surrounding white space; for an entity its strongest facts, one per line. Pieces of a long
+    /// The passage without surrounding white space; for an entity the facts the query is about, one per line. Pieces of a long
     /// turn that do not touch are separated by a line with `[…]`.
     pub text: String,
     /// True when the text was cut to fit the budget.

@@ -17,11 +17,13 @@ use std::rc::Rc;
 use rusqlite::Connection;
 
 use crate::db::meta;
+use crate::sources::Scope;
 use crate::vectors::VectorCache;
 use crate::{ItemKind, Reference, Result, Timestamp, Tuning, sources};
 
 use candidates::{Candidate, Candidates};
 use entities::EntityCard;
+use lexical::{Evidence, Matches};
 
 /// Something that can become a hit.
 enum Item {
@@ -34,6 +36,16 @@ impl Item {
         match self {
             Self::Passage(candidate) => candidate.time,
             Self::Entity(card) => card.time,
+        }
+    }
+
+    /// An entity comes first when the query asks for nothing else, and otherwise after the passages: a summary of facts
+    /// does not displace the text that answers the question.
+    fn place(&self) -> u8 {
+        match self {
+            Self::Entity(card) if card.is_subject => 0,
+            Self::Passage(_) => 1,
+            Self::Entity(_) => 2,
         }
     }
 }
@@ -54,21 +66,26 @@ pub(crate) fn search(
     query.validate()?;
     let languages = meta::languages(connection)?;
     let now = query.now.unwrap_or_else(Timestamp::now);
-    let mut candidates = Candidates::new(connection, &query.filter);
+    let scope = Scope::resolve(connection, &query.filter)?;
+    let mut candidates = Candidates::new(connection, &scope);
 
-    let evidence = if query.channels.lexical {
-        lexical::evidence(connection, &query.text, &languages, tuning)?
+    let gate = Gate::new(query, tuning);
+    let matches = if query.channels.lexical {
+        Matches::find(
+            connection,
+            &query.text,
+            &languages,
+            &scope,
+            gate.lowest_evidence(),
+            tuning,
+        )?
     } else {
-        HashMap::new()
+        Matches::default()
     };
-    let scores = evidence
-        .iter()
-        .map(|(&passage, &score)| Scored { passage, score })
-        .collect();
     let lexical = candidates.best(
         tuning.candidates,
         tuning.candidates_per_source,
-        |limit, accept| take_best(scores, limit, accept),
+        |limit, accept| take_best(matches.scored(), limit, accept),
     )?;
 
     let mut dense = Vec::new();
@@ -79,7 +96,7 @@ pub(crate) fn search(
         dense = candidates.best(
             tuning.candidates,
             tuning.candidates_per_source,
-            |limit, accept| index.nearest(vector, limit, accept),
+            |limit, accept| index.nearest(vector, limit, &scope, accept),
         )?;
     }
 
@@ -91,26 +108,22 @@ pub(crate) fn search(
             now,
             &query.filter,
             tuning.graph_edges,
-            &evidence,
+            &matches,
         )?
     } else {
         entities::GraphResults::default()
     };
 
+    let evidence_of =
+        |passage: &Candidate| matches.evidence(passage.id, passage.author.as_deref(), &languages);
     let mut ranking = Ranking::new(query);
-    if query.filter.allows_kind(ItemKind::Entity) {
-        for card in graph.entities {
-            ranking.add_entity(card);
-        }
-    }
-    let best_evidence = lexical.first().map_or(1.0, |best| best.score);
+    let best_score = lexical.first().map_or(1.0, |best| best.score);
     for scored in lexical {
-        if let Some(candidate) = candidates.get(scored.passage)? {
-            ranking.add_passage(
-                candidate,
-                Channel::Lexical,
-                Some(scored.score / best_evidence),
-            );
+        if let Some(candidate) = candidates.get(scored.passage)?
+            // Without evidence only the name of the author matched, which makes no turn a find.
+            && evidence_of(&candidate).is_some()
+        {
+            ranking.add_passage(candidate, Channel::Lexical, Some(scored.score / best_score));
         }
     }
     for scored in dense {
@@ -125,13 +138,32 @@ pub(crate) fn search(
         }
     }
 
-    let mut found = ranking.finish(&evidence);
-    found.retain(|found| is_good_enough(found, query, tuning));
+    // The passages of the facts are ranked before the cards that sum them up.
+    if query.filter.allows_kind(ItemKind::Entity) {
+        for card in graph.entities {
+            ranking.add_entity(card);
+        }
+    }
+
+    let mut found = ranking.found;
+    found.retain_mut(|found| {
+        let evidence = match &found.item {
+            Item::Passage(passage) => evidence_of(passage),
+            Item::Entity(_) => None,
+        };
+        found.scores.evidence = evidence.map(|evidence| evidence.share);
+        gate.lets_through(found, evidence)
+    });
     if query.channels.recency {
         add_recency(&mut found, &query.fusion);
     }
     // Stable: among equals the order of the channels decides.
-    found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
+    found.sort_by(|a, b| {
+        let place = |found: &Found| found.item.place();
+        place(a)
+            .cmp(&place(b))
+            .then(b.scores.fused.total_cmp(&a.scores.fused))
+    });
 
     let mut packer = pack::Packer::new(connection, query.budget);
     for group in pack::group(found, query.limit, query.per_source) {
@@ -143,26 +175,59 @@ pub(crate) fn search(
     Ok(packer.finish())
 }
 
-/// The gate. Words in common or a similar vector are enough. A fact found in the passage about an entity the query
-/// names is enough when somebody asked; in a strict search the passage must also have a word of the query.
-fn is_good_enough(found: &Found, query: &Query, tuning: &Tuning) -> bool {
-    let (evidence, similarity) = match query.mode {
-        Mode::Ask => (tuning.ask_gate, tuning.ask_similarity),
-        Mode::Inject => (tuning.inject_gate, tuning.inject_similarity),
-    };
-    let min_evidence = query.min_evidence.unwrap_or(evidence);
-    let min_similarity = query.min_similarity.unwrap_or(similarity);
-    let has_evidence = |gate: f64| found.scores.evidence.is_some_and(|value| value >= gate);
-    let from_graph = found.channels.contains(&Channel::Graph)
-        && (matches!(found.item, Item::Entity(_))
-            || query.mode == Mode::Ask
-            || has_evidence(tuning.ask_gate));
-    has_evidence(min_evidence)
-        || found
+/// Decides what is good enough to return. Words in common are enough, or a similar vector where the caller has said what
+/// similar means. A fact that has to do with the query is enough when somebody asked; in a strict search the passage it
+/// was found in must also have words of the query.
+struct Gate<'a> {
+    mode: Mode,
+    min_evidence: f64,
+    min_terms: u32,
+    min_similarity: Option<f64>,
+    tuning: &'a Tuning,
+}
+
+impl<'a> Gate<'a> {
+    fn new(query: &Query, tuning: &'a Tuning) -> Self {
+        let (evidence, terms, similarity) = match query.mode {
+            Mode::Ask => (tuning.ask_gate, 1, tuning.ask_similarity),
+            Mode::Inject => (
+                tuning.inject_gate,
+                tuning.inject_min_terms,
+                tuning.inject_similarity,
+            ),
+        };
+        Self {
+            mode: query.mode,
+            min_evidence: query.min_evidence.unwrap_or(evidence),
+            min_terms: match query.min_evidence {
+                Some(_) => 1,
+                None => u32::try_from(terms).unwrap_or(u32::MAX),
+            },
+            min_similarity: query.min_similarity.or(similarity),
+            tuning,
+        }
+    }
+
+    /// The least evidence that makes a difference to any passage.
+    fn lowest_evidence(&self) -> f64 {
+        self.min_evidence.min(self.tuning.ask_gate)
+    }
+
+    fn lets_through(&self, found: &Found, evidence: Option<Evidence>) -> bool {
+        let has_words = evidence.is_some_and(|evidence| {
+            evidence.share >= self.min_evidence && evidence.terms >= self.min_terms
+        });
+        let is_similar = found
             .scores
             .similarity
-            .is_some_and(|value| value >= min_similarity)
-        || from_graph
+            .zip(self.min_similarity)
+            .is_some_and(|(similarity, min)| similarity >= min);
+        let from_graph = found.channels.contains(&Channel::Graph)
+            && (matches!(found.item, Item::Entity(_))
+                || self.mode == Mode::Ask
+                || evidence.is_some_and(|evidence| evidence.share >= self.tuning.ask_gate));
+        has_words || is_similar || from_graph
+    }
 }
 
 /// Collects the channels' rankings by item. Items are kept in the order they were first found.
@@ -226,15 +291,6 @@ impl<'a> Ranking<'a> {
         found.channels.push(channel);
         found
     }
-
-    fn finish(mut self, evidence: &HashMap<i64, f64>) -> Vec<Found> {
-        for found in &mut self.found {
-            if let Item::Passage(candidate) = &found.item {
-                found.scores.evidence = evidence.get(&candidate.id).copied();
-            }
-        }
-        self.found
-    }
 }
 
 fn contribution(fusion: &Fusion, channel: Channel, rank: usize, score: f64) -> f64 {
@@ -283,7 +339,11 @@ fn recent(
         .iter()
         .filter_map(|hit| hit.source.as_deref())
         .collect();
-    let sources = sources::list(connection, &query.filter, query.recent + shown.len())?;
+    let sources = sources::list(
+        connection,
+        &query.filter,
+        query.recent.saturating_add(shown.len()),
+    )?;
     let mut groups = Vec::new();
     for source in sources {
         if groups.len() == query.recent {

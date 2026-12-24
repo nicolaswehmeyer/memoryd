@@ -5,14 +5,18 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Error, Language, Reference, Result, Timestamp};
+use crate::{Error, Language, PassageSizes, Reference, Result, Timestamp};
 
 /// Longest id or label in bytes. They are keys in several indexes.
 const MAX_KEY_BYTES: usize = 1024;
+/// Longest text of a document or a turn, title, literal value or JSON value, in bytes. Every text also fits into one
+/// line of an export, and the lines an import reads are bounded.
+pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 /// The two kinds of sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum SourceKind {
     /// A text split into passages.
     Document,
@@ -57,10 +61,9 @@ impl fmt::Display for SourceKind {
 /// ```
 /// use memoryd::Document;
 ///
-/// let document = Document {
-///     title: Some("Retry policy".into()),
-///     ..Document::new("notes/retries.md", "Payments are retried three times.")
-/// };
+/// let document = Document::new("notes/retries.md", "Payments are retried three times.")
+///     .title("Retry policy")
+///     .collection("payments");
 /// # assert_eq!(document.id, "notes/retries.md");
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,7 +73,7 @@ pub struct Document {
     pub id: String,
     /// Shown with every hit and searched with a high weight.
     pub title: Option<String>,
-    /// Kept byte for byte, apart from redaction.
+    /// Kept byte for byte, apart from redaction. At most 16 MiB.
     pub text: String,
     /// A label to filter by, for example a project.
     pub collection: Option<String>,
@@ -93,6 +96,30 @@ impl Document {
             time: None,
             meta: Value::Null,
         }
+    }
+
+    /// Sets [`title`](Self::title).
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Sets [`collection`](Self::collection).
+    pub fn collection(mut self, collection: impl Into<String>) -> Self {
+        self.collection = Some(collection.into());
+        self
+    }
+
+    /// Sets [`time`](Self::time).
+    pub fn time(mut self, time: Timestamp) -> Self {
+        self.time = Some(time);
+        self
+    }
+
+    /// Sets [`meta`](Self::meta).
+    pub fn meta(mut self, meta: impl Into<Value>) -> Self {
+        self.meta = meta.into();
+        self
     }
 }
 
@@ -122,6 +149,31 @@ impl<T: Into<String>> From<T> for Conversation {
     }
 }
 
+impl Conversation {
+    /// A conversation with nothing but an id.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self::from(id)
+    }
+
+    /// Sets [`title`](Self::title).
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Sets [`collection`](Self::collection).
+    pub fn collection(mut self, collection: impl Into<String>) -> Self {
+        self.collection = Some(collection.into());
+        self
+    }
+
+    /// Sets [`meta`](Self::meta).
+    pub fn meta(mut self, meta: impl Into<Value>) -> Self {
+        self.meta = Some(meta.into());
+        self
+    }
+}
+
 /// One message of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
@@ -131,7 +183,7 @@ pub struct Turn {
     pub author: Option<String>,
     /// When it was written. Without it, the time of the call.
     pub time: Option<Timestamp>,
-    /// Kept byte for byte, apart from redaction.
+    /// Kept byte for byte, apart from redaction. At most 16 MiB.
     pub text: String,
 }
 
@@ -145,12 +197,25 @@ impl Turn {
             text: text.into(),
         }
     }
+
+    /// Sets [`author`](Self::author).
+    pub fn author(mut self, author: impl Into<String>) -> Self {
+        self.author = Some(author.into());
+        self
+    }
+
+    /// Sets [`time`](Self::time).
+    pub fn time(mut self, time: Timestamp) -> Self {
+        self.time = Some(time);
+        self
+    }
 }
 
 /// What a call to [`put_document`](crate::Store::put_document) or [`put_turns`](crate::Store::put_turns) did.
 ///
 /// Items are passages of a document or turns of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Stored {
     /// The source id.
     pub source: String,
@@ -160,20 +225,25 @@ pub struct Stored {
     pub references: Vec<Reference>,
     /// Items written.
     pub added: usize,
-    /// Items that were already stored exactly like this.
+    /// Items that were already stored exactly like this. Says nothing about the source itself, see
+    /// [`metadata_changed`](Self::metadata_changed).
     pub unchanged: usize,
     /// Passages of the previous version of a document that are gone.
     pub removed: usize,
     /// Observations that were derived from removed passages and are gone with them.
     pub observations_removed: usize,
+    /// True when the source existed and its title, collection or `meta` is another one now, or a document got another
+    /// time from the caller.
+    pub metadata_changed: bool,
     /// Texts the redaction changed.
     pub redacted: usize,
 }
 
 /// What a deletion removed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Deleted {
-    /// Passages of documents.
+    /// Passages of documents and pieces of turns.
     pub passages: usize,
     /// Turns of conversations.
     pub turns: usize,
@@ -184,12 +254,14 @@ pub struct Deleted {
     /// Entities, including those that only existed because of a removed observation.
     pub entities: usize,
     /// True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when a
-    /// reader on another connection prevented it; the next deletion or the last close does it then.
+    /// reader prevented it. Call [`Store::purge`](crate::Store::purge) later then; the next deletion and the last close
+    /// do it as well.
     pub purged: bool,
 }
 
 /// A source without its text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SourceInfo {
     /// The source id.
     pub id: String,
@@ -211,6 +283,7 @@ pub struct SourceInfo {
 /// The kinds of items a search can return.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum ItemKind {
     /// A passage of a document.
     Document,
@@ -224,7 +297,7 @@ pub enum ItemKind {
 ///
 /// With anything but `kinds` set, an entity is returned only for facts whose observations pass the filter.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Filter {
     /// Only these kinds; empty for all.
     pub kinds: Vec<ItemKind>,
@@ -239,6 +312,36 @@ pub struct Filter {
 }
 
 impl Filter {
+    /// Sets [`kinds`](Self::kinds).
+    pub fn kinds(mut self, kinds: impl Into<Vec<ItemKind>>) -> Self {
+        self.kinds = kinds.into();
+        self
+    }
+
+    /// Sets [`collections`](Self::collections).
+    pub fn collections<T: Into<String>>(mut self, labels: impl IntoIterator<Item = T>) -> Self {
+        self.collections = labels.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sets [`after`](Self::after).
+    pub fn after(mut self, time: Timestamp) -> Self {
+        self.after = Some(time);
+        self
+    }
+
+    /// Sets [`before`](Self::before).
+    pub fn before(mut self, time: Timestamp) -> Self {
+        self.before = Some(time);
+        self
+    }
+
+    /// Sets [`exclude_sources`](Self::exclude_sources).
+    pub fn exclude_sources<T: Into<String>>(mut self, ids: impl IntoIterator<Item = T>) -> Self {
+        self.exclude_sources = ids.into_iter().map(Into::into).collect();
+        self
+    }
+
     pub(crate) fn allows_kind(&self, kind: ItemKind) -> bool {
         self.kinds.is_empty() || self.kinds.contains(&kind)
     }
@@ -257,6 +360,7 @@ impl Filter {
 
 /// Sizes of a store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Stats {
     /// Documents.
     pub documents: u64,
@@ -280,10 +384,23 @@ pub struct Stats {
     pub vector_dimension: Option<usize>,
     /// Languages of the text index.
     pub languages: Vec<Language>,
+    /// Sizes text is split into.
+    pub passage_sizes: PassageSizes,
     /// Schema version of the file.
     pub schema_version: u32,
     /// Size of the database file and its write-ahead log.
     pub file_bytes: u64,
+}
+
+/// Checks the size of a text that is stored.
+pub(crate) fn check_text(field: &'static str, text: &str) -> Result<()> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(Error::invalid(
+            field,
+            format!("must not be longer than {MAX_TEXT_BYTES} bytes"),
+        ));
+    }
+    Ok(())
 }
 
 /// Checks an id, a label or a name: something visible, on one line, of bounded length.

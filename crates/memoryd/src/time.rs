@@ -66,9 +66,12 @@ impl FromStr for Timestamp {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self> {
-        let time: jiff::Timestamp = text
-            .parse()
-            .map_err(|error: jiff::Error| Error::invalid("timestamp", error.to_string()))?;
+        let time: jiff::Timestamp = text.parse().map_err(|_| {
+            Error::invalid(
+                "timestamp",
+                format!("{text:?} is not a time with an offset like 2026-03-02T09:00:00Z"),
+            )
+        })?;
         Self::from_millis(time.as_millisecond())
     }
 }

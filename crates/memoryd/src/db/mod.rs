@@ -1,5 +1,6 @@
 //! Connections, migrations and the small tables every other module relies on.
 
+pub(crate) mod file;
 mod functions;
 pub(crate) mod index;
 pub(crate) mod meta;
@@ -12,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
-use crate::{Error, Language, Result};
+use crate::error::StorageErrorKind;
+use crate::{Error, Options, Result, text};
 
 pub(crate) use migrations::SCHEMA_VERSION;
 
@@ -20,35 +22,43 @@ pub(crate) use migrations::SCHEMA_VERSION;
 const STATEMENT_CACHE: usize = 128;
 /// Idle read connections kept open. More readers than this work too, each opening its own connection.
 const MAX_IDLE_READERS: usize = 8;
+/// Pause between two attempts to empty the log.
+const PURGE_INTERVAL: Duration = Duration::from_millis(2);
+/// The log is cut back to this size after it was moved into the database, instead of keeping the size of the largest
+/// import.
+const MAX_IDLE_LOG_BYTES: i64 = 16 * 1024 * 1024;
 
 /// One writing connection and a pool of read-only ones. In WAL mode readers see the last commit and never wait for the
 /// writer.
 pub(crate) struct Database {
     path: PathBuf,
     busy_timeout: Duration,
-    writer: Mutex<Connection>,
+    /// Before the writer, because fields are dropped in order: the last connection to close moves the log into the
+    /// database file, and one that can only read cannot do that.
     readers: Mutex<Vec<Connection>>,
+    writer: Mutex<Connection>,
 }
 
 impl Database {
-    pub(crate) fn open(
-        path: &Path,
-        busy_timeout: Duration,
-        languages: &[Language],
-    ) -> Result<Self> {
+    pub(crate) fn open(path: &Path, options: &Options) -> Result<Self> {
         // SQLite gives these names a private temporary database per connection.
         if path.as_os_str().is_empty() || path.as_os_str() == ":memory:" {
             return Err(Error::invalid("path", "a store needs a file"));
         }
-        let mut writer = open_writer(path, busy_timeout).map_err(|error| on_open(error, path))?;
-        migrations::run(&mut writer, path, busy_timeout, languages)
-            .map_err(|error| on_open(error, path))?;
-        Ok(Self {
+        file::ensure(path);
+        let mut writer =
+            open_writer(path, options.busy_timeout).map_err(|error| on_open(error, path))?;
+        migrations::run(&mut writer, path, options).map_err(|error| on_open(error, path))?;
+        let database = Self {
             path: path.to_owned(),
-            busy_timeout,
-            writer: Mutex::new(writer),
+            busy_timeout: options.busy_timeout,
             readers: Mutex::new(Vec::new()),
-        })
+            writer: Mutex::new(writer),
+        };
+        if database.read(|connection| Ok(!is_analysed_like_here(connection)?))? {
+            database.write(|_| Ok(()))?;
+        }
+        Ok(database)
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -58,24 +68,21 @@ impl Database {
     /// Runs `work` in one write transaction. An error or a panic rolls it back.
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let mut writer = lock(&self.writer);
-        // Taking the write lock first means a busy store is waited for here and cannot fail halfway.
-        let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let result = work(&transaction)?;
-        transaction.commit()?;
-        Ok(result)
+        write_with(&mut writer, work).map_err(|error| error.in_file(&self.path))
     }
 
     /// Runs `work` on one consistent snapshot.
     pub(crate) fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.with_reader(|reader| work(&*reader.transaction()?))
+    }
+
+    fn with_reader<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let idle = lock(&self.readers).pop();
-        let mut reader = match idle {
-            Some(reader) => reader,
-            None => open_reader(&self.path, self.busy_timeout)?,
-        };
-        let result = {
-            let transaction = reader.transaction()?;
-            work(&transaction)
-        };
+        let open = || open_reader(&self.path, self.busy_timeout);
+        let mut reader = idle
+            .map_or_else(open, Ok)
+            .map_err(|error| error.in_file(&self.path))?;
+        let result = work(&mut reader).map_err(|error| error.in_file(&self.path));
         let mut readers = lock(&self.readers);
         if readers.len() < MAX_IDLE_READERS {
             readers.push(reader);
@@ -84,13 +91,95 @@ impl Database {
     }
 
     /// Moves the write-ahead log into the database file and empties it, so that no deleted text is left in it. Returns
-    /// false when a reader on another connection was still using the log.
-    pub(crate) fn purge_log(&self) -> Result<bool> {
-        let writer = lock(&self.writer);
-        let blocked: i64 =
-            writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        Ok(blocked == 0)
+    /// false when a reader or another process was still using the log at the end of `patience`.
+    ///
+    /// The time is spent without the lock on the writer, so nobody but the caller waits for the reader.
+    pub(crate) fn purge_log(&self, patience: Duration) -> Result<bool> {
+        let deadline = Instant::now() + patience;
+        loop {
+            let purged = self
+                .try_purge(&lock(&self.writer))
+                .map_err(|error| error.in_file(&self.path))?;
+            if purged || Instant::now() >= deadline {
+                return Ok(purged);
+            }
+            thread::sleep(PURGE_INTERVAL);
+        }
     }
+
+    fn try_purge(&self, writer: &Connection) -> Result<bool> {
+        // SQLite would wait for readers up to the busy timeout.
+        writer.busy_timeout(Duration::ZERO)?;
+        let blocked = writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            row.get::<_, i64>(0)
+        });
+        writer.busy_timeout(self.busy_timeout)?;
+        match blocked.map_err(Error::from) {
+            Ok(blocked) => Ok(blocked == 0),
+            Err(Error::Busy) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn purge_patiently(&self) -> Result<bool> {
+        self.purge_log(self.busy_timeout)
+    }
+
+    /// Writes a copy of the last commit into the empty file at `target`.
+    pub(crate) fn copy_to(&self, target: &Path) -> Result<()> {
+        let Some(name) = target.to_str() else {
+            return Err(Error::invalid("path", "must be valid Unicode"));
+        };
+        // `VACUUM INTO` reads one snapshot, so writers neither wait for it nor make it start over, as they would with
+        // the online backup API. It must not run inside a transaction.
+        self.with_reader(|reader| {
+            reader.execute("VACUUM INTO ?1", [name])?;
+            Ok(())
+        })
+    }
+
+    /// Closes every connection. When this was the last user of the file, everything is in the database file afterwards
+    /// and its companions are gone.
+    pub(crate) fn close(self) -> Result<()> {
+        // A failure to empty the log would go unnoticed in the close itself. Another process may still use the log; it
+        // then has the duty.
+        self.purge_log(Duration::ZERO)?;
+        let Self {
+            path,
+            readers,
+            writer,
+            ..
+        } = self;
+        drop(readers);
+        let writer = writer.into_inner().unwrap_or_else(PoisonError::into_inner);
+        writer
+            .close()
+            .map_err(|(_, error)| Error::from(error).in_file(&path))
+    }
+}
+
+fn write_with<T>(
+    writer: &mut Connection,
+    work: impl FnOnce(&Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    // Taking the write lock first means a busy store is waited for here and cannot fail halfway.
+    let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Checked in every write and not only when a store is opened, because a process with another build may have the
+    // file open as well.
+    if !is_analysed_like_here(&transaction)? {
+        index::rebuild(&transaction)?;
+        meta::set(&transaction, meta::ANALYSIS, text::fingerprint())?;
+    }
+    let result = work(&transaction)?;
+    transaction.commit()?;
+    Ok(result)
+}
+
+/// Whether the text index was written with the same analysis as this build has. An entry can only be removed by
+/// repeating it exactly, so with another analysis a removal would damage the index.
+fn is_analysed_like_here(connection: &Connection) -> Result<bool> {
+    let stored: Option<String> = meta::get(connection, meta::ANALYSIS)?;
+    Ok(stored.as_deref() == Some(text::fingerprint()))
 }
 
 /// A panic while the lock was held cannot leave a connection in a bad state: its transaction was rolled back when it
@@ -111,6 +200,8 @@ fn open_writer(path: &Path, busy_timeout: Duration) -> Result<Connection> {
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     connection.pragma_update(None, "foreign_keys", true)?;
     connection.pragma_update_and_check(None, "secure_delete", true, |_| Ok(()))?;
+    connection
+        .pragma_update_and_check(None, "journal_size_limit", MAX_IDLE_LOG_BYTES, |_| Ok(()))?;
     Ok(connection)
 }
 
@@ -124,6 +215,8 @@ fn open_reader(path: &Path, busy_timeout: Duration) -> Result<Connection> {
 fn configure(connection: &Connection, busy_timeout: Duration) -> Result<()> {
     connection.busy_timeout(busy_timeout)?;
     connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
+    // The file may come from somewhere else. Its views and indexes cannot call functions with side effects then.
+    connection.pragma_update(None, "trusted_schema", false)?;
     functions::register(connection)?;
     Ok(())
 }
@@ -137,9 +230,9 @@ fn enable_wal(connection: &Connection, busy_timeout: Duration) -> Result<()> {
         match result.map_err(Error::from) {
             Ok(mode) if mode == "wal" => return Ok(()),
             Ok(mode) => {
-                return Err(Error::Storage(
-                    format!("the file system does not support WAL mode, SQLite chose {mode:?}")
-                        .into(),
+                return Err(Error::storage(
+                    StorageErrorKind::Other,
+                    format!("the file system does not support WAL mode, SQLite chose {mode:?}"),
                 ));
             }
             // SQLite does not call the busy handler for this change of mode when two processes create the same file.
@@ -152,12 +245,10 @@ fn enable_wal(connection: &Connection, busy_timeout: Duration) -> Result<()> {
 }
 
 fn on_open(error: Error, path: &Path) -> Error {
-    let not_a_database = matches!(&error, Error::Storage(cause)
-        if cause.downcast_ref::<rusqlite::Error>().and_then(rusqlite::Error::sqlite_error_code)
-            == Some(rusqlite::ErrorCode::NotADatabase));
-    if not_a_database {
-        Error::NotAStore(path.to_owned())
-    } else {
-        error
+    match error {
+        Error::Storage(cause) if cause.code() == Some(rusqlite::ErrorCode::NotADatabase) => {
+            Error::NotAStore(path.to_owned())
+        }
+        error => error.in_file(path),
     }
 }

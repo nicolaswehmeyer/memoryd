@@ -1,19 +1,20 @@
 //! Writing, listing and deleting documents and conversations.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde_json::Value;
 
 use crate::db::index::{self, NewPassage};
 use crate::db::meta;
-use crate::model::check_key;
+use crate::model::{check_key, check_text};
 use crate::passage::{self, Passage};
-use crate::redact::RedactionPass;
+use crate::redact::{Redaction, RedactionPass};
 use crate::{
-    Conversation, Deleted, Document, Error, Filter, ItemKind, Options, Reference, Result,
-    SourceInfo, SourceKind, Stored, Timestamp, Turn, graph,
+    Conversation, Deleted, Document, Error, Filter, ItemKind, PassageSizes, Reference, Result,
+    SourceInfo, SourceKind, Stored, Timestamp, Turn, graph, vectors,
 };
 
 /// The row of a source as far as writing needs it.
@@ -74,13 +75,18 @@ pub(crate) fn parse_meta(text: Option<String>) -> Result<Value> {
     }
 }
 
-pub(crate) fn meta_text(meta: &Value) -> Option<String> {
-    (!meta.is_null()).then(|| meta.to_string())
+pub(crate) fn meta_text(field: &'static str, meta: &Value) -> Result<Option<String>> {
+    let text = (!meta.is_null()).then(|| meta.to_string());
+    check_optional_text(field, text.as_deref())?;
+    Ok(text)
 }
 
-fn check_labels(id: &str, collection: Option<&str>) -> Result<()> {
-    check_key("id", id)?;
-    collection.map_or(Ok(()), |label| check_key("collection", label))
+fn check_optional_text(field: &'static str, text: Option<&str>) -> Result<()> {
+    text.map_or(Ok(()), |text| check_text(field, text))
+}
+
+fn check_optional_key(field: &'static str, key: Option<&str>) -> Result<()> {
+    key.map_or(Ok(()), |key| check_key(field, key))
 }
 
 fn find_of_kind(
@@ -148,18 +154,51 @@ struct OldPassage {
     position: i64,
 }
 
+/// A document that was checked and redacted, which needs no transaction.
+pub(crate) struct CheckedDocument<'a> {
+    document: &'a Document,
+    title: Option<Cow<'a, str>>,
+    text: Cow<'a, str>,
+    meta: Option<String>,
+    redacted: usize,
+}
+
+impl<'a> CheckedDocument<'a> {
+    pub(crate) fn new(redaction: &Redaction, document: &'a Document) -> Result<Self> {
+        check_key("document.id", &document.id)?;
+        check_optional_key("document.collection", document.collection.as_deref())?;
+        let mut redaction = RedactionPass::new(redaction);
+        let title = redaction.optional(document.title.as_deref())?;
+        let text = redaction.text(&document.text)?;
+        let meta = redaction.json(&document.meta)?;
+        check_optional_text("document.title", title.as_deref())?;
+        check_text("document.text", &text)?;
+        Ok(Self {
+            document,
+            title,
+            text,
+            meta: meta_text("document.meta", &meta)?,
+            redacted: redaction.changed,
+        })
+    }
+
+    pub(crate) fn passages(&self, sizes: &PassageSizes) -> Vec<Passage<'_>> {
+        passage::split(&self.text, sizes)
+    }
+}
+
 pub(crate) fn put_document(
     connection: &Connection,
-    options: &Options,
-    document: &Document,
+    checked: &CheckedDocument<'_>,
+    passages: &[Passage<'_>],
 ) -> Result<Stored> {
-    check_labels(&document.id, document.collection.as_deref())?;
-    let mut redaction = RedactionPass::new(&options.redaction);
-    let title = redaction.optional(document.title.as_deref());
-    let text = redaction.text(&document.text);
-    let meta = meta_text(&redaction.json(&document.meta));
-    let passages = passage::split(&text, &options.tuning.passages);
-
+    let CheckedDocument {
+        document,
+        title,
+        meta,
+        redacted,
+        ..
+    } = checked;
     let existing = find_of_kind(connection, &document.id, SourceKind::Document)?;
     let created = existing.is_none();
     let (source_id, mut next_n, mut old) = match &existing {
@@ -190,7 +229,7 @@ pub(crate) fn put_document(
     };
 
     // Unchanged passages keep their number, and with it their vector and the observations that point to them.
-    let mut placed: Vec<(Passage<'_>, Option<OldPassage>)> = Vec::with_capacity(passages.len());
+    let mut placed: Vec<(&Passage<'_>, Option<OldPassage>)> = Vec::with_capacity(passages.len());
     for passage in passages {
         let key = (passage.heading.clone(), Cow::Borrowed(passage.text));
         let kept = old.get_mut(&key).and_then(VecDeque::pop_front);
@@ -240,15 +279,17 @@ pub(crate) fn put_document(
         references.push(SourceKind::Document.item(&document.id, n));
     }
 
+    vectors::forget_model_if_unused(connection)?;
+
+    let mut metadata_changed = false;
     let (first_time, last_time) = match &existing {
         None => (None, None),
         Some(row) => {
-            let same = added == 0
-                && removed == 0
-                && !moved
-                && row.title.as_deref() == title.as_deref()
-                && row.collection == document.collection
-                && row.meta == meta;
+            let relabelled = row.title.as_deref() != title.as_deref()
+                || row.collection != document.collection
+                || row.meta != *meta;
+            let same = added == 0 && removed == 0 && !moved && !relabelled;
+            metadata_changed = relabelled || document.time.is_some_and(|time| time != row.updated);
             let updated = match document.time {
                 Some(time) => time,
                 None if same => row.updated,
@@ -279,7 +320,8 @@ pub(crate) fn put_document(
         unchanged,
         removed,
         observations_removed,
-        redacted: redaction.changed,
+        metadata_changed,
+        redacted: *redacted,
     })
 }
 
@@ -307,29 +349,76 @@ fn load_passages<'a>(connection: &Connection, source_id: i64) -> Result<OldPassa
 /// What makes two turns at the same time the same turn.
 type TurnKey<'a> = (Timestamp, &'a str, Option<&'a str>, Cow<'a, str>);
 
+/// Turns that were checked and redacted, which needs no transaction.
+pub(crate) struct CheckedTurns<'a> {
+    conversation: &'a Conversation,
+    turns: &'a [Turn],
+    title: Option<Cow<'a, str>>,
+    /// The outer `None` leaves what is stored, the inner one removes it.
+    meta: Option<Option<String>>,
+    texts: Vec<Cow<'a, str>>,
+    redacted: usize,
+}
+
+impl<'a> CheckedTurns<'a> {
+    pub(crate) fn new(
+        redaction: &Redaction,
+        conversation: &'a Conversation,
+        turns: &'a [Turn],
+    ) -> Result<Self> {
+        check_key("conversation.id", &conversation.id)?;
+        check_optional_key(
+            "conversation.collection",
+            conversation.collection.as_deref(),
+        )?;
+        for turn in turns {
+            check_key("turn.role", &turn.role)?;
+            check_optional_key("turn.author", turn.author.as_deref())?;
+        }
+        let mut redaction = RedactionPass::new(redaction);
+        let title = redaction.optional(conversation.title.as_deref())?;
+        check_optional_text("conversation.title", title.as_deref())?;
+        let meta = match &conversation.meta {
+            Some(meta) => Some(meta_text("conversation.meta", &redaction.json(meta)?)?),
+            None => None,
+        };
+        let mut texts = Vec::with_capacity(turns.len());
+        for turn in turns {
+            let text = redaction.text(&turn.text)?;
+            check_text("turn.text", &text)?;
+            texts.push(text);
+        }
+        Ok(Self {
+            conversation,
+            turns,
+            title,
+            meta,
+            texts,
+            redacted: redaction.changed,
+        })
+    }
+
+    /// The passages of every turn.
+    pub(crate) fn passages(&self, sizes: &PassageSizes) -> Vec<Vec<Passage<'_>>> {
+        let texts = self.texts.iter();
+        texts.map(|text| passage::split(text, sizes)).collect()
+    }
+}
+
 pub(crate) fn put_turns(
     connection: &Connection,
-    options: &Options,
-    conversation: &Conversation,
-    turns: &[Turn],
+    checked: &CheckedTurns<'_>,
+    passages: &[Vec<Passage<'_>>],
 ) -> Result<Stored> {
-    check_labels(&conversation.id, conversation.collection.as_deref())?;
-    for turn in turns {
-        check_key("role", &turn.role)?;
-        turn.author
-            .as_deref()
-            .map_or(Ok(()), |author| check_key("author", author))?;
-    }
-    let mut redaction = RedactionPass::new(&options.redaction);
-    let title = redaction.optional(conversation.title.as_deref());
-    let meta = conversation
-        .meta
-        .as_ref()
-        .map(|meta| meta_text(&redaction.json(meta)));
-    let texts: Vec<_> = turns
-        .iter()
-        .map(|turn| redaction.text(&turn.text))
-        .collect();
+    let CheckedTurns {
+        conversation,
+        turns,
+        title,
+        meta,
+        texts,
+        redacted,
+    } = checked;
+    let turns = *turns;
 
     let now = Timestamp::now();
     let times = || turns.iter().map(|turn| turn.time.unwrap_or(now));
@@ -374,7 +463,7 @@ pub(crate) fn put_turns(
 
     let mut references = Vec::with_capacity(turns.len());
     let (mut added, mut unchanged) = (0, 0);
-    for (turn, text) in turns.iter().zip(&texts) {
+    for ((turn, text), passages) in turns.iter().zip(texts).zip(passages) {
         // Only a turn with a time of its own can be recognised. Without one, `ok` said twice is two turns.
         let known = turn.time.and_then(|time| {
             let key: TurnKey<'_> = (time, &turn.role, turn.author.as_deref(), text.clone());
@@ -389,7 +478,7 @@ pub(crate) fn put_turns(
                 added += 1;
                 let n = next_number(&mut next_n)?;
                 insert_turn(connection, source_id, n, turn, turn.time.unwrap_or(now))?;
-                for (part, passage) in (0..).zip(passage::split(text, &options.tuning.passages)) {
+                for (part, passage) in (0..).zip(passages) {
                     index::insert(
                         connection,
                         &NewPassage {
@@ -415,6 +504,11 @@ pub(crate) fn put_turns(
     } else {
         (Some(first_time.as_millis()), Some(last_time.as_millis()))
     };
+    let metadata_changed = existing.is_some_and(|row| {
+        title.is_some() && row.title.as_deref() != title.as_deref()
+            || conversation.collection.is_some() && row.collection != conversation.collection
+            || meta.as_ref().is_some_and(|meta| row.meta != *meta)
+    });
     connection
         .prepare_cached(
             "UPDATE sources SET next_n = ?2, collection = coalesce(?3, collection), \
@@ -427,7 +521,7 @@ pub(crate) fn put_turns(
             next_n,
             conversation.collection,
             meta.is_some(),
-            meta.flatten(),
+            meta.as_ref().and_then(Option::as_deref),
             first_time,
             last_time,
         ])?;
@@ -440,7 +534,8 @@ pub(crate) fn put_turns(
         unchanged,
         removed: 0,
         observations_removed: 0,
-        redacted: redaction.changed,
+        metadata_changed,
+        redacted: *redacted,
     })
 }
 
@@ -478,8 +573,11 @@ fn load_turns_at<'a>(
         }
     }
     let mut stored: HashMap<TurnKey<'a>, VecDeque<u32>> = HashMap::new();
+    // Without the hint SQLite prefers the primary key, which has the right order but reads the whole conversation for
+    // every time.
     let mut statement = connection.prepare_cached(
-        "SELECT n, role, author FROM turns WHERE source_id = ?1 AND time = ?2 ORDER BY n",
+        "SELECT n, role, author FROM turns INDEXED BY turns_by_time \
+         WHERE source_id = ?1 AND time = ?2 ORDER BY n",
     )?;
     for (time, candidates) in by_time {
         let mut rows = statement.query(params![source_id, time.as_millis()])?;
@@ -541,7 +639,7 @@ pub(crate) fn item_text(connection: &Connection, source_id: i64, n: u32) -> Resu
 }
 
 pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
-    let source = find(connection, id)?.ok_or_else(|| Error::NotFound(id.to_owned()))?;
+    let source = find(connection, id)?.ok_or_else(|| Error::missing_source(id))?;
     let graph::RemovedFacts {
         observations,
         entities,
@@ -555,6 +653,7 @@ pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
     for passage in &passages {
         vectors += usize::from(index::delete(connection, *passage)?);
     }
+    vectors::forget_model_if_unused(connection)?;
     let turns = connection
         .prepare_cached("DELETE FROM turns WHERE source_id = ?1")?
         .execute([source.id])?;
@@ -569,10 +668,7 @@ pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
     )?;
 
     Ok(Deleted {
-        passages: match source.kind {
-            SourceKind::Document => passages.len(),
-            SourceKind::Conversation => 0,
-        },
+        passages: passages.len(),
         turns,
         vectors,
         observations,
@@ -582,8 +678,18 @@ pub(crate) fn delete(connection: &Connection, id: &str) -> Result<Deleted> {
 }
 
 pub(crate) fn info(connection: &Connection, id: &str) -> Result<SourceInfo> {
-    let row = find(connection, id)?.ok_or_else(|| Error::NotFound(id.to_owned()))?;
+    let row = find(connection, id)?.ok_or_else(|| Error::missing_source(id))?;
     row.into_info(id.to_owned())
+}
+
+/// The row id and the description of a source that has to be of this kind.
+pub(crate) fn info_of_kind(
+    connection: &Connection,
+    id: &str,
+    kind: SourceKind,
+) -> Result<(i64, SourceInfo)> {
+    let row = find_of_kind(connection, id, kind)?.ok_or_else(|| Error::missing_source(id))?;
+    Ok((row.id, row.into_info(id.to_owned())?))
 }
 
 impl SourceRow {
@@ -600,32 +706,157 @@ impl SourceRow {
     }
 }
 
+/// Conditions on rows of `sources` for the kinds and collections of a filter, with their parameters.
+fn conditions(filter: &Filter) -> (Vec<&'static str>, Vec<String>) {
+    let mut conditions = Vec::new();
+    let mut values = Vec::new();
+    match (
+        filter.allows_kind(ItemKind::Document),
+        filter.allows_kind(ItemKind::Turn),
+    ) {
+        (true, true) => {}
+        (true, false) => conditions.push("kind = 'document'"),
+        (false, true) => conditions.push("kind = 'conversation'"),
+        (false, false) => conditions.push("FALSE"),
+    }
+    if !filter.collections.is_empty() {
+        conditions.push("collection IN (SELECT value FROM json_each(?))");
+        values.push(json_list(&filter.collections));
+    }
+    (conditions, values)
+}
+
+fn json_list(items: &[String]) -> String {
+    items
+        .iter()
+        .map(String::as_str)
+        .collect::<Value>()
+        .to_string()
+}
+
 /// Sources that pass the filter, most recently updated first.
 pub(crate) fn list(
     connection: &Connection,
     filter: &Filter,
     limit: usize,
 ) -> Result<Vec<SourceInfo>> {
-    let mut statement = connection
-        .prepare_cached("SELECT name, updated FROM sources ORDER BY updated DESC, id DESC")?;
-    let mut rows = statement.query([])?;
+    let (mut conditions, values) = conditions(filter);
+    let mut values: Vec<SqlValue> = values.into_iter().map(SqlValue::from).collect();
+    if let Some(after) = filter.after {
+        conditions.push("updated >= ?");
+        values.push(after.as_millis().into());
+    }
+    if let Some(before) = filter.before {
+        conditions.push("updated < ?");
+        values.push(before.as_millis().into());
+    }
+    if !filter.exclude_sources.is_empty() {
+        conditions.push("name NOT IN (SELECT value FROM json_each(?))");
+        values.push(json_list(&filter.exclude_sources).into());
+    }
+    values.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT kind, name, title, collection, created, updated, meta FROM sources {} \
+         ORDER BY updated DESC, id DESC LIMIT ?",
+        where_clause(&conditions)
+    ))?;
+    let mut rows = statement.query(params_from_iter(values))?;
     let mut found = Vec::new();
-    while found.len() < limit
-        && let Some(row) = rows.next()?
-    {
-        if !filter.allows_time(timestamp(row, 1)?) {
-            continue;
-        }
-        let source = info(connection, &row.get::<_, String>(0)?)?;
-        let kind = match source.kind {
-            SourceKind::Document => ItemKind::Document,
-            SourceKind::Conversation => ItemKind::Turn,
-        };
-        if filter.allows_kind(kind)
-            && filter.allows_source(&source.id, source.collection.as_deref())
-        {
-            found.push(source);
-        }
+    while let Some(row) = rows.next()? {
+        found.push(SourceInfo {
+            id: row.get(1)?,
+            kind: SourceKind::parse(row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?)?,
+            title: row.get(2)?,
+            collection: row.get(3)?,
+            created: timestamp(row, 4)?,
+            updated: timestamp(row, 5)?,
+            meta: parse_meta(row.get(6)?)?,
+        });
     }
     Ok(found)
+}
+
+fn where_clause(conditions: &[&str]) -> String {
+    if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    }
+}
+
+/// The passages a filter lets through, worked out once for a search.
+#[derive(Default)]
+pub(crate) struct Scope {
+    /// Sources of which every passage passes; `None` for all sources.
+    sources: Option<HashSet<i64>>,
+    /// Passages of conversations that lie only partly between the times of the filter.
+    passages: HashSet<i64>,
+    excluded: HashSet<i64>,
+}
+
+impl Scope {
+    pub(crate) fn resolve(connection: &Connection, filter: &Filter) -> Result<Self> {
+        let mut scope = Self::default();
+        let mut statement = connection.prepare_cached("SELECT id FROM sources WHERE name = ?1")?;
+        for name in &filter.exclude_sources {
+            let id = statement.query_row([name], |row| row.get(0)).optional()?;
+            scope.excluded.extend::<Option<i64>>(id);
+        }
+        let (conditions, values) = conditions(filter);
+        if conditions.is_empty() && filter.after.is_none() && filter.before.is_none() {
+            return Ok(scope);
+        }
+
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT id, kind = 'conversation', created, updated FROM sources {}",
+            where_clause(&conditions)
+        ))?;
+        let mut rows = statement.query(params_from_iter(values))?;
+        let mut sources = HashSet::new();
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            if scope.excluded.contains(&id) {
+                continue;
+            }
+            let (created, updated) = (timestamp(row, 2)?, timestamp(row, 3)?);
+            let is_conversation: bool = row.get(1)?;
+            if !is_conversation {
+                if filter.allows_time(updated) {
+                    sources.insert(id);
+                }
+                continue;
+            }
+            // Every turn lies between the two times.
+            if filter.allows_time(created) && filter.allows_time(updated) {
+                sources.insert(id);
+            } else if filter.after.is_none_or(|after| updated >= after)
+                && filter.before.is_none_or(|before| created < before)
+            {
+                scope.add_turns(connection, id, filter)?;
+            }
+        }
+        scope.sources = Some(sources);
+        Ok(scope)
+    }
+
+    fn add_turns(&mut self, connection: &Connection, source: i64, filter: &Filter) -> Result<()> {
+        let mut statement = connection.prepare_cached(
+            "SELECT p.id FROM turns t INDEXED BY turns_by_time \
+             JOIN passages p ON p.source_id = t.source_id AND p.n = t.n \
+             WHERE t.source_id = ?1 AND t.time >= ?2 AND t.time < ?3",
+        )?;
+        let after = filter.after.map_or(i64::MIN, Timestamp::as_millis);
+        let before = filter.before.map_or(i64::MAX, Timestamp::as_millis);
+        for passage in statement.query_map([source, after, before], |row| row.get(0))? {
+            self.passages.insert(passage?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn allows(&self, source: i64, passage: i64) -> bool {
+        match &self.sources {
+            None => !self.excluded.contains(&source),
+            Some(sources) => sources.contains(&source) || self.passages.contains(&passage),
+        }
+    }
 }

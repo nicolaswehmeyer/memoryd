@@ -15,7 +15,7 @@ use crate::{Filter, Result, SourceKind, Timestamp};
 pub(crate) struct EdgeRow {
     pub(crate) id: i64,
     subject: i64,
-    relation: String,
+    pub(crate) relation: String,
     object: Option<i64>,
     object_value: Option<String>,
     summary: Summary,
@@ -94,15 +94,20 @@ pub(crate) fn find_entities(
     if query.is_empty() {
         return Ok(Vec::new());
     }
+    // Entities with the first word come from the index. The condition on the whole name checks the other words.
     let mut statement = connection.prepare_cached(
         "SELECT entity_id, \
                 min(CASE WHEN normalized = ?1 THEN 0 WHEN instr(normalized, ?1) = 1 THEN 1 ELSE 2 END) \
                     AS distance, \
                 min(length(normalized)) AS size \
-         FROM names WHERE instr(' ' || normalized, ' ' || ?1) > 0 \
+         FROM names \
+         WHERE entity_id IN (SELECT entity_id FROM name_words WHERE word >= ?2 AND word < ?3) \
+           AND instr(' ' || normalized, ' ' || ?1) > 0 \
          GROUP BY entity_id ORDER BY distance, size, entity_id",
     )?;
-    let mut rows = statement.query([query])?;
+    // Every word that starts with the first one sorts below it followed by the highest character.
+    let first = query.split(' ').next().unwrap_or_default();
+    let mut rows = statement.query(params![query, first, format!("{first}{}", char::MAX)])?;
     let mut roots: Vec<i64> = Vec::new();
     while roots.len() < limit
         && let Some(row) = rows.next()?
@@ -114,6 +119,29 @@ pub(crate) fn find_entities(
     }
     roots
         .into_iter()
+        .map(|id| entity_info(connection, id))
+        .collect()
+}
+
+/// Entities that are not merged into another one by id, starting behind `after`.
+pub(crate) fn list(
+    connection: &Connection,
+    after: Option<&str>,
+    limit: usize,
+) -> Result<Vec<EntityInfo>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM entities WHERE key > ?1 AND merged_into IS NULL ORDER BY key LIMIT ?2",
+    )?;
+    let ids = statement
+        .query_map(
+            params![
+                after.unwrap_or_default(),
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    ids.into_iter()
         .map(|id| entity_info(connection, id))
         .collect()
 }
@@ -193,6 +221,23 @@ fn read_edge(row: &Row<'_>) -> rusqlite::Result<EdgeRow> {
 }
 
 impl EdgeRow {
+    /// The entity at the end that is not `entity`; `None` when the object is a literal.
+    pub(crate) fn other_end(&self, entity: i64) -> Option<i64> {
+        if self.subject == entity {
+            self.object
+        } else {
+            Some(self.subject)
+        }
+    }
+
+    /// The name of the entity at the other end, or the literal.
+    pub(crate) fn other_name(&self, connection: &Connection, entity: i64) -> Result<String> {
+        match self.other_end(entity) {
+            Some(other) => Ok(key_and_name(connection, other)?.1),
+            None => Ok(self.object_value.clone().unwrap_or_default()),
+        }
+    }
+
     /// Count and weight at a time within the validity of the edge.
     fn at_time(
         mut self,

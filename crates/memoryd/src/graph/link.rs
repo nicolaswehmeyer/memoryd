@@ -14,8 +14,9 @@ const MAX_TEXT_WORDS: usize = 512;
 /// A mention with the row id of the entity.
 pub(crate) struct Link {
     pub(crate) entity: i64,
-    start: usize,
-    end: usize,
+    /// Bytes of the text that name it.
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 /// Finds entity names in a text, the longest first, without overlaps.
