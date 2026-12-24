@@ -1,9 +1,11 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
+const { readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
-const { readFileSync } = require('node:fs')
 const { test } = require('node:test')
+const { pathToFileURL } = require('node:url')
 
 const { Store } = require('..')
 const { Memory, UnsupportedError } = require('../compat/mem0')
@@ -295,4 +297,16 @@ test('the store has the same layout as that of the Python package', async (t) =>
     entries.map(({ id, meta }) => [id, meta]),
     [['mem0/labels/aa10985b0677cd8601bbcb5fbccc2b710fdf49bda7b387a7db0f70a705902692', "run_id=r%2F1&user_id=a'b"]],
   )
+})
+
+test('the example in the guide prints what it says', (t) => {
+  const root = join(__dirname, '..')
+  const guide = readFileSync(join(root, '..', '..', 'docs', 'migrating.md'), 'utf8').replaceAll('\r\n', '\n')
+  const [, code, expected] = guide.match(/```js\n((?:(?!```).)*?compat\/mem0.*?)```\n\n```text\n(.*?)```/s)
+  const directory = folder(t)
+  const script = join(directory, 'example.mjs')
+  const entry = pathToFileURL(join(root, 'compat', 'mem0.js')).href
+  writeFileSync(script, code.replace("'memoryd/compat/mem0'", `'${entry}'`))
+  const env = { ...process.env, MEMORYD_STORE: '' }
+  assert.equal(execFileSync(process.execPath, [script], { cwd: directory, encoding: 'utf8', env }), expected)
 })

@@ -78,6 +78,16 @@ Deleted(passages=1, turns=1, vectors=0, observations=1, entities=1, purged=True)
 Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label it
 as such.
 
+## Coming from another library
+
+The package has the interfaces of mem0, of LangGraph, LangChain, LlamaIndex and the OpenAI Agents SDK, and of
+Anthropic's memory tool: [docs/migrating.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/migrating.md).
+Their frameworks are optional extras. The tests against them need the packages of the dependency group `integrations`:
+
+```sh
+uv pip install --group dev --group integrations
+```
+
 The complete reference is in [docs/python.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/python.md).
 
 ## Licence

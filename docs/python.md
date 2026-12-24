@@ -489,6 +489,46 @@ Mention(
 )
 ```
 
+## Interfaces of other libraries
+
+`memoryd.compat` and `memoryd.integrations` offer a store through interfaces that other libraries define.
+[migrating.md](migrating.md) has an example for each, and what differs. Nothing is imported before you import the
+module, and an extra such as `memoryd[langgraph]` installs the framework it needs. A store passed to one of these
+classes stays yours to close.
+
+| Module | Extra | Classes |
+|---|---|---|
+| `memoryd.compat.mem0` | | `Memory`, `AsyncMemory` |
+| `memoryd.integrations.langgraph` | `langgraph` | `MemorydStore`, a `BaseStore` |
+| `memoryd.integrations.langchain` | `langchain` | `MemorydRetriever`, `MemorydChatMessageHistory` |
+| `memoryd.integrations.llama_index` | `llama-index` | `MemorydRetriever` |
+| `memoryd.integrations.openai_agents` | `openai-agents` | `MemorydSession` |
+| `memoryd.integrations.memory_tool` | | `MemoryFiles`, the commands of Anthropic's memory tool |
+| `memoryd.integrations.anthropic` | `anthropic` | `MemorydMemoryTool`, `AsyncMemorydMemoryTool` |
+
+```python
+Memory(
+    path: str | PathLike[str] | None = None,
+    *,
+    extractor: Callable[[list[dict[str, Any]]], Iterable[str]] | None = None,
+    options: Options | None = None,
+)
+MemorydStore(store: Store, *, fields: Sequence[str] = ("$",))
+MemorydRetriever(*, store: Store, to_query: Callable[[str], Query] = Query)  # LangChain
+MemorydRetriever(store: Store, *, to_query: Callable[[str], Query] = Query)  # LlamaIndex
+MemorydChatMessageHistory(session_id: str, store: Store)
+MemorydSession(session_id: str, store: Store, session_settings: SessionSettings | None = None)
+MemoryFiles(store: Store, collection: str = "memories")
+MemorydMemoryTool(store: Store, collection: str = "memories")
+```
+
+What these interfaces store is ordinary content of the store: `mem0/…`, `langgraph/…`, `langchain/…` and
+`openai-agents/…` are its collections, and those of the memory tool have the name you give. A search without a filter
+finds it too. Change it only through the same interface.
+
+What the other library can do and memoryd cannot raises `memoryd.compat.UnsupportedError`, a subclass of `MemorydError`
+and `ValueError`. A mistake in a command of the memory tool raises `MemoryToolError`, with a message for the model.
+
 ## Exceptions
 
 Every failure of the library is a subclass of `MemorydError`.

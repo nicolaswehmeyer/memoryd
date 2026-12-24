@@ -475,6 +475,28 @@ interface Mention {
 `FactObject` is called `Object` in Rust. `start` and `end` of a `Mention` count code points: `[...text].slice(start,
 end).join('')` gives the words.
 
+## Interfaces of other libraries
+
+Two modules offer a store through interfaces that others define. [migrating.md](migrating.md) has examples, and what
+differs. Neither needs another package.
+
+| Module | Exports | |
+|---|---|---|
+| `memoryd/compat/mem0` | `Memory`, `UnsupportedError` | The `Memory` of `mem0ai/oss`. |
+| `memoryd/integrations/memory-tool` | `MemoryFiles`, `MemoryToolError` | The commands of Anthropic's memory tool, for the Anthropic SDK and the Vercel AI SDK. |
+
+```ts
+new Memory({ path?: string, extractor?: (messages) => string[] | Promise<string[]>, options?: Options })
+new MemoryFiles(store: Store, collection?: string)
+```
+
+What they store is ordinary content of the store, in collections that start with `mem0/` and in the one you name for the
+memory tool. A search without a filter finds it too. Change it only through the same interface. The Python package has
+the same layout, so both can work on one store.
+
+What mem0 can do and memoryd cannot is an `UnsupportedError` with the code `UNSUPPORTED`. A mistake in a command of the
+memory tool is a `MemoryToolError`, with a message for the model.
+
 ## Errors
 
 A failure of the library is a `MemorydError`, a subclass of `Error` with a stable `code` and the values of the message
