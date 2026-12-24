@@ -93,7 +93,7 @@ what the public benchmarks are for.
 
 ### Short stems match whole words
 
-- **Decision:** a stem is a prefix only from four characters on (`Tuning::min_prefix_chars`).
+- **Decision:** a stem is a prefix only from six characters on (`Tuning::min_prefix_chars`).
 - **Reason:** `car` as a prefix also finds `carbon`. Inflected forms are found anyway, because the index has stems.
 
 ### Longer words count half
@@ -116,7 +116,7 @@ what the public benchmarks are for.
 ### Evidence is a share of the query and not a BM25 score
 
 - **Decision:** the gate looks at which terms of the query a passage contains, weighted by their inverse document frequency
-  and relative to the three heaviest terms of the query. The formula is in `design.md`.
+  and relative to the six heaviest terms of the query. The formula is in `design.md`.
 - **Alternatives:** the BM25 score divided by the weight of a word that occurs once, which the first version had; the same
   without the normalisation by length; the share of all terms of the query.
 - **Reason:** the first version failed in ordinary stores. Among a thousand short chat turns a note of 800 characters with a
@@ -124,18 +124,19 @@ what the public benchmarks are for.
   passed in a store of 10,000 passages and failed in one of 50,000, because the weight of the rarest word grows with the
   store. Leaving out the length solves the first problem only. The share of all terms would reject a pasted page of
   which a passage matches three rare words.
-- **Interim values**, chosen on the fixtures (recall@5 / first hit / share of unanswerable questions without a hit):
+- **Values** on the fixtures (recall@5 / first hit / share of unanswerable questions without a hit). The evidence for the
+  tuned defaults is in `benchmarks.md`.
 
-  | Corpus and mode | First version | Now |
-  |---|---|---|
-  | main, ask | 0.900 / 0.750 / 0.333 | 0.900 / 0.750 / 0.400 |
-  | main, inject | 0.500 / 0.463 / 1.000 | 0.688 / 0.650 / 1.000 |
-  | long notes among short turns, ask | 0.409 / 0.318 / 0.750 | 1.000 / 0.864 / 0.500 |
-  | long notes among short turns, inject | 0.000 / 0.000 / 1.000 | 0.545 / 0.545 / 1.000 |
+  | Corpus and mode | First version | Evidence, before tuning | Tuned |
+  |---|---|---|---|
+  | main, ask | 0.900 / 0.750 / 0.333 | 0.900 / 0.750 / 0.400 | 0.925 / 0.750 / 0.333 |
+  | main, inject | 0.500 / 0.463 / 1.000 | 0.688 / 0.650 / 1.000 | 0.487 / 0.487 / 1.000 |
+  | long notes among short turns, ask | 0.409 / 0.318 / 0.750 | 1.000 / 0.864 / 0.500 | 1.000 / 0.864 / 0.500 |
+  | long notes among short turns, inject | 0.000 / 0.000 / 1.000 | 0.545 / 0.545 / 1.000 | 0.773 / 0.773 / 1.000 |
 
   The second corpus has 8 unanswerable questions, so one of them is 0.125.
-- **The trade in the ask gate:** at 0.35 the main corpus leaves 93% of the unanswerable questions without a hit and finds
-  85% of the others instead of 90%. An agent that asked can judge a poor hit but not a missing one, so the default is
+- **The trade in the ask gate:** at 0.35 the main corpus leaves 97% of the unanswerable questions without a hit and finds
+  83% of the others instead of 93%. An agent that asked can judge a poor hit but not a missing one, so the default is
   lenient. A caller who wants the other end sets `Query::min_evidence`.
 
 ### Queries of nothing but common words
@@ -282,8 +283,7 @@ what the public benchmarks are for.
 
 - **Equal scores share a rank** in the fusion. Otherwise the order of insertion would decide between equal passages, and
   recency could not.
-- **Recency** has a weight of 0.05. It decides between equals and moves a hit near the top by a rank or two. It never
-  adds a hit, except those requested with `Query::recent`.
+- **Recency** has a weight of 0.05. It decides between equals and between hits further down. It never adds a hit, except those requested with `Query::recent`.
 - **`per_source` counts passages.** Neighbouring passages of a document and pieces of one turn become one hit. Different
   turns are never merged, because they have different authors.
 - **Entity hits** show the facts the query is about. With a filter, only facts whose observations pass it are shown.
@@ -330,3 +330,40 @@ what the public benchmarks are for.
   is documented instead: a literal has to end that way. Constructors and a method for each field make literals unnecessary.
 - **`Tuning` is `#[non_exhaustive]`** and experimental.
 - **The export has its own record types.** A test compares an export byte by byte with a file that never changes.
+
+## Tuning
+
+The procedure, every value tried and the results are in `benchmarks.md`. These are the choices it does not make by itself.
+
+### The cap per source stays below the limit
+
+- **Decision:** `Query::DEFAULT_PER_SOURCE` is 8, with a limit of 10.
+- **Alternatives:** 2, the value before; 10, which found a little more evidence in one of the tuning runs.
+- **Reason:** the evidence for a question is often in several turns of one conversation, and a cap of 2 lost a tenth of it.
+  With a cap as high as the limit one long document could fill the whole result. The benchmarks have no documents and
+  would not show that.
+
+### Values the fixtures cannot confirm
+
+- `per_source` and the `k` of the fusion come from two conversational benchmarks only. On the fixtures, which have documents,
+  the old and the new values give the same numbers. They are the first to check again when a benchmark with many documents
+  is added.
+
+### Injection has a stricter rule than asking
+
+- **Decision:** of the gates that return nothing for at least 95% of the questions a corpus knows nothing about, on every
+  corpus, the one that finds most.
+- **Alternative:** the best mean of questions found and questions kept out. It gives a gate of 0.45, finds far more, and
+  brings up something for a third of the unrelated questions of LongMemEval.
+- **Reason:** nobody asked for the text, so a wrong one costs more than a missing one.
+- **Limit:** questions that are nearly about something in the store get through at any gate.
+
+### `evidence_terms` is at most 6
+
+- **Reason:** more terms separated questions slightly better, up to the 8 that were tried. But then three rare words of a
+  pasted page would no longer be enough, and neither benchmark has pasted pages.
+
+### `common_term_share` is at most 0.4
+
+- **Reason:** it does two things: it drops common terms, and it is the floor of the evidence. Keeping all terms improved the
+  order a little, but a word in most passages would then count as full evidence.

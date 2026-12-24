@@ -128,12 +128,11 @@ file.
    query is nothing but names, every fact about them counts.
 4. **Recency**: the most recently updated sources, as a weak prior and, on request, as separate rows.
 
-Fusion is reciprocal rank fusion by default (`k = 60`), the documented zero-shot default; a weighted sum is
-available for callers who tune. An entity comes before the passages when the query asks for nothing else, and after them
+Fusion is reciprocal rank fusion by default (`k = 5`); a weighted sum is available for callers who tune. An entity comes before the passages when the query asks for nothing else, and after them
 otherwise. After fusion:
 
 - **Gates**, described below. What passes none of them is dropped.
-- **Diversity**: at most `per_source` hits per source (default 2), adjacent passages merged.
+- **Diversity**: at most `per_source` hits per source (default 8), adjacent passages merged.
 - **Budget**: hits are packed into `budget` Unicode scalar values. A merged hit that does not fit loses its weakest
   passages first; the best passage stays and is cut at a sentence end when it does not fit alone.
 - Each hit carries its reference, source, title, time, author or role, the channels that found it and its scores.
@@ -147,7 +146,7 @@ falls with the size of the store. So the gate has a measure of its own, **eviden
 ```text
 idf(t)      = ln(1 + (N - df(t) + 0.5) / (df(t) + 0.5)),  N = max(passages, 100)
 evidence(p) = sum of idf(t) over the query terms p contains
-              / max(sum of idf(t) over the 3 heaviest query terms, idf of a term in a quarter of all passages)
+              / max(sum of idf(t) over the 6 heaviest query terms, idf of a term in a quarter of all passages)
 ```
 
 - A passage contains a term or it does not. Neither how often nor in how long a text matters. A longer word that only
@@ -160,8 +159,9 @@ evidence(p) = sum of idf(t) over the query terms p contains
 - A word in more than a quarter of the passages gives less the more common it is, down to nothing for one that is
   everywhere.
 
-`Mode::Ask` (the agent asked) wants an evidence of 0.25. `Mode::Inject` (unasked context) wants 0.6 and at least two
-different terms, because a single word in common is no reason to add text nobody asked for.
+`Mode::Ask` (the agent asked) wants an evidence of 0.15. `Mode::Inject` (unasked context) wants 0.75, because text
+nobody asked for costs more when it is wrong than when it is missing. It can also ask for a number of different terms
+(`Tuning::inject_min_terms`), which is 1 by default.
 
 The other channels have gates of their own. A vector alone is enough only from a similarity the caller has set, for the
 query or the store: how similar unrelated texts are differs so much between embedding models that no default would hold.
@@ -172,12 +172,10 @@ gate with the fact that supports it; for injection it also needs the evidence `M
 
 Filters: `kinds`, `collections`, `after`, `before`, `exclude_sources`.
 
-**What is tuned and what is not.** The gates, the number of terms evidence looks at and the weight of the graph channel
-are interim values, chosen on the synthetic fixtures in this repository, which are small and written by the same hand as
-the library. The column weights, passage sizes, the penalty for length and the weight of longer words are starting values
-that no measurement here supports or contradicts. `k1`, `b` and the `k` of the fusion are the usual defaults from the
-literature. The benchmarks below decide about all of them; `docs/benchmarks.md` has the values and the runs once they are
-done. Until then `Tuning` is experimental and not covered by the promise of semantic versioning.
+**What is tuned and what is not.** The defaults were chosen on the development halves of the benchmarks below;
+`docs/benchmarks.md` has every value that was tried. The weights of titles and headings are starting values that no
+measurement supports or contradicts, because neither benchmark has any. `Tuning` stays experimental and is not covered by
+the promise of semantic versioning.
 
 ## Graph queries
 

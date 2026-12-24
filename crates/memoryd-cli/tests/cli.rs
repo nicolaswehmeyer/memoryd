@@ -5,6 +5,7 @@ mod common;
 use std::process::Stdio;
 
 use common::{Outcome, Sandbox, fields, fixtures};
+use memoryd::Query;
 use serde_json::{Value, json};
 
 const CHAT: &str = r#"{"conversation":"standup","role":"user","author":"Mira","time":"2026-03-02T09:00:00Z","text":"The invoice export is slow again.","title":"Standup","collection":"work"}
@@ -278,21 +279,22 @@ fn search_applies_its_filters() {
         .sum();
     assert!((1..=40).contains(&characters));
 
-    let half = |arguments: &[&str]| {
+    // One word of three is enough to ask and not to inject.
+    let third = |arguments: &[&str]| {
         !sandbox
-            .json(&[&["search", "invoice sandcastle"], arguments].concat())
+            .json(&[&["search", "invoice sandcastle opera"], arguments].concat())
             .is_empty()
     };
-    assert!(half(&["--mode", "ask"]));
-    assert!(!half(&["--mode", "inject"]));
-    assert!(!half(&["--min-evidence", "0.9"]));
-    assert!(half(&["--mode", "inject", "--min-evidence", "0.1"]));
+    assert!(third(&["--mode", "ask"]));
+    assert!(!third(&["--mode", "inject"]));
+    assert!(!third(&["--min-evidence", "0.9"]));
+    assert!(third(&["--mode", "inject", "--min-evidence", "0.1"]));
 }
 
 #[test]
 fn a_source_gives_a_limited_number_of_hits() {
     let sandbox = Sandbox::new();
-    let turns: String = (0..4)
+    let turns: String = (0..Query::DEFAULT_PER_SOURCE + 1)
         .map(|n| {
             format!("{{\"conversation\":\"a\",\"role\":\"user\",\"text\":\"Heron nest {n}\"}}\n")
         })
@@ -300,7 +302,10 @@ fn a_source_gives_a_limited_number_of_hits() {
     sandbox
         .run_with(&["--json", "import-chat", "-"], &turns)
         .json();
-    assert_eq!(sandbox.json(&["search", "heron nest"]).len(), 2);
+    assert_eq!(
+        sandbox.json(&["search", "heron nest"]).len(),
+        Query::DEFAULT_PER_SOURCE
+    );
     assert_eq!(
         sandbox
             .json(&["search", "heron nest", "--per-source", "3"])
