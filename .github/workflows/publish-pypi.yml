@@ -1,0 +1,129 @@
+name: Publish to PyPI
+
+# Started by hand on a version tag. Without `publish` everything but the upload is done, on any branch, and the packages
+# can be downloaded from the run. docs/releasing.md has the setup that is needed once.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload to PyPI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MATURIN: maturin[zig]==1.17.0
+  # As in ci.yml.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+defaults:
+  run:
+    shell: bash
+    working-directory: bindings/python
+
+jobs:
+  wheel:
+    name: Wheel (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        # One wheel per target works with every Python from 3.11 on. On Linux zig is the C compiler and linker: it can link
+        # against an older glibc than that of the runner, and against musl.
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, options: --zig --compatibility manylinux_2_28 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, options: --zig --compatibility manylinux_2_28 }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, options: --zig --compatibility musllinux_1_2 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, options: --zig --compatibility musllinux_1_2 }
+          - { target: x86_64-apple-darwin, os: macos-26-intel }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    env:
+      TARGET: ${{ matrix.target }}
+      OPTIONS: ${{ matrix.options }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target "$TARGET" && rustup default stable
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build
+        run: |
+          # OPTIONS is a list of words.
+          # shellcheck disable=SC2086
+          uvx --from "$MATURIN" maturin build --release --locked --target "$TARGET" --out dist $OPTIONS
+      - name: Test
+        # The runners have glibc and cannot load a wheel for musl.
+        if: ${{ !endsWith(matrix.target, '-musl') }}
+        run: |
+          uv venv --python 3.11
+          uv pip install --group dev
+          uv pip install dist/*.whl
+          uv run --no-sync pytest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: bindings/python/dist/*.whl
+          if-no-files-found: error
+
+  source:
+    name: Source distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uvx --from "$MATURIN" maturin sdist --out dist
+      - name: Install from the source distribution
+        run: |
+          uv venv --python 3.11
+          uv pip install dist/*.tar.gz
+          uv run --no-sync --no-project python -c 'import memoryd'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-source
+          path: bindings/python/dist/*.tar.gz
+          if-no-files-found: error
+
+  version:
+    name: Version
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails on a branch, because its name is not a version.
+      - run: ../../scripts/check-version.sh "$GITHUB_REF_NAME"
+
+  publish:
+    name: Publish
+    needs: [wheel, source, version]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      # Trusted publishing, and the attestations that the action adds by itself.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

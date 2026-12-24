@@ -1,0 +1,55 @@
+name: Publish to crates.io
+
+# Started by hand on a version tag. Without `publish` everything but the upload is done, on any branch.
+# docs/releasing.md has the setup that is needed once.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload to crates.io
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo publish --dry-run --locked -p memoryd -p memoryd-cli
+
+  publish:
+    name: Publish
+    needs: check
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates-io
+    permissions:
+      contents: read
+      # Exchanged for a token of crates.io that is valid for 30 minutes.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails on a branch, because its name is not a version.
+      - run: scripts/check-version.sh "$GITHUB_REF_NAME"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # The crates were compiled by the job before. Here a build script of a dependency could read the token.
+      - run: cargo publish --no-verify --locked -p memoryd -p memoryd-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

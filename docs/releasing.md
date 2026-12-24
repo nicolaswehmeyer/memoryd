@@ -1,0 +1,136 @@
+# Releasing
+
+For maintainers. A release has two parts: a version tag builds the command line tool and creates the GitHub release, and
+three workflows, started by hand, publish the packages to crates.io, npm and PyPI. No registry token is stored on GitHub.
+
+## Once: the repository
+
+1. Make the repository public. Attestations of a private repository need GitHub Enterprise Cloud.
+2. **Settings → Pages → Source**: GitHub Actions. The workflow `pages.yml` publishes the folder `site/` as it is.
+3. **Settings → Advanced Security → Private vulnerability reporting**: enable. `SECURITY.md` and the issue form link to it.
+4. **Settings → Environments**: create `crates-io`, `npm` and `pypi`. For each, allow deployments only from tags `v*`, and
+   add yourself as a required reviewer. Without this step GitHub creates them without any protection.
+5. **Settings → Rules**: protect `main`, require the jobs of `ci.yml` and `audit.yml`, and restrict who can create tags
+   `v*`.
+
+## Once: the registries
+
+Check first that the names are free: `memoryd` and `memoryd-cli` on crates.io, `memoryd` and the eight
+`memoryd-<platform>` on npm, `memoryd` on PyPI.
+
+All three registries support trusted publishing: they accept the identity of a workflow instead of a token. PyPI does so
+from the first release. crates.io and npm need a package that exists, so their first version is published from your own
+computer.
+
+### PyPI
+
+On [pypi.org](https://pypi.org/manage/account/publishing/) add a pending publisher for GitHub before the first release:
+
+| Field | Value |
+|---|---|
+| PyPI project name | `memoryd` |
+| Owner | `nicolaswehmeyer` |
+| Repository name | `memoryd` |
+| Workflow name | `publish-pypi.yml` |
+| Environment name | `pypi` |
+
+It does not reserve the name. The first run of the workflow creates the project.
+
+### crates.io
+
+1. Create a token on [crates.io](https://crates.io/settings/tokens) with the scope `publish-new` and a short expiry.
+2. Publish the first version from a clean checkout of the tag, then revoke the token:
+
+   ```sh
+   cargo login
+   cargo publish --locked -p memoryd -p memoryd-cli
+   cargo logout
+   ```
+
+3. For both crates, under **Settings → Trusted Publishing**, add GitHub with the owner `nicolaswehmeyer`, the repository
+   `memoryd`, the workflow `publish-crates.yml` and the environment `crates-io`.
+
+### npm
+
+The package `memoryd` has one optional dependency per platform with the compiled addon, so there are nine packages. The
+account needs two-factor authentication.
+
+1. Start the workflow **Publish to npm** on the tag, without the option to upload. Download its artifact `npm-packages`
+   and unpack it into an empty folder.
+2. In that folder publish the first version. `memoryd` comes last, because it needs the others:
+
+   ```sh
+   npm login
+   for file in memoryd-{darwin,linux,win32}-*.tgz memoryd-[0-9]*.tgz; do
+     npm publish "./$file" --access public
+   done
+   ```
+
+   This version has no provenance, because it does not come from a workflow.
+3. **Shortly before the second release**, allow the workflow to publish. The permission expires if it is not used within
+   two days. It needs npm 11.15 or later:
+
+   ```sh
+   for name in memoryd memoryd-darwin-{arm64,x64} memoryd-linux-{arm64,x64}-{gnu,musl} memoryd-win32-{arm64,x64}-msvc; do
+     npm trust github "$name" --repository nicolaswehmeyer/memoryd --file publish-npm.yml --environment npm --allow-publish
+   done
+   ```
+
+4. When that release is published, set **Settings → Publishing access** of all nine packages to "Require two-factor
+   authentication and disallow tokens".
+
+The npm workflow publishes under the tag `latest`, and a prerelease under `next`.
+
+## Every release
+
+1. Set the version in the root `Cargo.toml`, in the `memoryd` dependency of `crates/memoryd-cli/Cargo.toml` and
+   `bench/Cargo.toml`, and in `Cargo.toml` and `package.json` of the bindings. Then update the lock files:
+
+   ```sh
+   cargo update --workspace
+   cargo update --workspace --manifest-path bindings/node/Cargo.toml
+   cargo update --workspace --manifest-path bindings/python/Cargo.toml
+   (cd bindings/node && npm install --package-lock-only)
+   scripts/check-version.sh
+   ```
+
+   `npm run build` writes the version into `binding.js` as well. Commit that too.
+2. Merge the change into `main` and wait until CI and the audit are green. The release workflow does not run the tests.
+3. Start the three publishing workflows on `main` without the option to upload. They build and test every package.
+4. Tag the commit and push the tag:
+
+   ```sh
+   git tag v1.2.3
+   git push origin v1.2.3
+   ```
+
+   `release.yml` compares the tag with the manifests, builds the program for seven targets and creates the release with
+   the archives, `SHA256SUMS` and generated notes. A version with a hyphen, such as `v1.2.3-rc.1`, becomes a prerelease.
+5. Read the notes and correct them.
+6. Start **Publish to crates.io**, **Publish to npm** and **Publish to PyPI** with the option to upload. Choose the tag
+   under "Use workflow from"; on a branch the upload is refused.
+
+A version that is published cannot be replaced on any of the registries. If it is broken, use `cargo yank`,
+`npm deprecate` or "Yank" on PyPI, and release the next version. If the npm workflow stops halfway, start it again: it
+leaves out what is already published.
+
+## Check a download
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify memoryd-v1.2.3-x86_64-unknown-linux-gnu.tar.gz --repo nicolaswehmeyer/memoryd
+```
+
+The attestation proves that the file was built by a workflow of this repository. The checksum only shows that the
+download is complete.
+
+The programs are not signed for macOS and Windows. A browser marks a download, and the system then warns before the first
+start.
+
+## Why the release workflow is written by hand
+
+[dist](https://github.com/axodotdev/cargo-dist) was tried with version 0.34. It plans the same seven archives and also
+writes installers for the shell and PowerShell. Its workflow has 300 generated lines, installs dist and Rust by piping a
+download into a shell, uses actions by tag and not by commit, and gives most jobs write access to the repository. The
+matrix in `release.yml` does what is needed here and can be read in one go. If installers are wanted, dist is the way to
+get them; they should not be written by hand.
