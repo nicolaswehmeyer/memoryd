@@ -60,6 +60,9 @@ enum Command {
         /// Run with the settings in this file instead of the defaults of the library.
         #[arg(long)]
         settings: Option<PathBuf>,
+        /// Only the questions of one half. A change to search is compared on the development half.
+        #[arg(long)]
+        half: Option<Split>,
     },
     /// Search the constants on the development half of both benchmarks.
     Tune {
@@ -177,14 +180,13 @@ fn main() -> Result<()> {
             selection,
             untuned,
             settings,
+            half,
         } => {
-            let mut datasets = Vec::new();
-            if selection.only != Some(Benchmark::Locomo) {
-                datasets.push(load_longmemeval(&cli.cache)?);
-            }
-            if selection.only != Some(Benchmark::Longmemeval) {
-                datasets.push(load_locomo(&cli.cache)?);
-            }
+            let datasets = [Benchmark::Longmemeval, Benchmark::Locomo]
+                .into_iter()
+                .filter(|benchmark| selection.only.is_none_or(|only| only == *benchmark))
+                .map(|benchmark| load(&cli.cache, benchmark, half))
+                .collect::<Result<Vec<_>>>()?;
             let embedders = load_embedders(&cli.cache, selection.dense)?;
             let reranker = selection
                 .rerank
