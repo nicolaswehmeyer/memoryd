@@ -351,12 +351,7 @@ impl Probe<'_> {
         let ranked = self.search(question, vector, View::Ranking, self.gates())?;
         let mut metrics = ranking(question, &ranked);
         let start = Instant::now();
-        let asked = self.search(
-            question,
-            vector,
-            View::Delivered(Mode::Ask),
-            Gates::default(),
-        )?;
+        let asked = self.search(question, vector, View::Delivered(Mode::Ask), self.gates())?;
         let elapsed = milliseconds(start);
         metrics.extend(delivered(question, &asked, "ask"));
         let view = View::Delivered(Mode::Inject);
@@ -484,10 +479,18 @@ fn summarize(settings: &str, arm: Arm, mut timing: Timings, rows: &[Row<'_>]) ->
                 split,
                 kind,
                 questions: metrics.len(),
-                means: means(metrics),
+                means: means(metrics)
+                    .into_iter()
+                    .map(|(name, mean)| (name, rounded(mean)))
+                    .collect(),
             })
             .collect(),
     }
+}
+
+/// To six decimals, more than any table shows, so that the file stays small enough for the repository.
+fn rounded(value: f64) -> f64 {
+    (value * 1e6).round() / 1e6
 }
 
 pub fn milliseconds(start: Instant) -> f64 {
@@ -495,7 +498,7 @@ pub fn milliseconds(start: Instant) -> f64 {
 }
 
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let mut text = serde_json::to_string_pretty(value)?;
+    let mut text = serde_json::to_string(value)?;
     text.push('\n');
     fs::write(path, text).with_context(|| format!("writing {}", path.display()))
 }
