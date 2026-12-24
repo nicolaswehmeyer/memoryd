@@ -142,6 +142,18 @@ fn add_refuses_what_would_get_lost() {
 }
 
 #[test]
+fn front_matter_with_any_line_ending_is_not_a_title() {
+    let sandbox = Sandbox::new();
+    let text = "---\n# comment\ntags: a\n---\n# Bread\n\nFlour.\n";
+    sandbox.write("d/lf.md", text);
+    sandbox.write("d/crlf.md", &text.replace('\n', "\r\n"));
+    sandbox.text(&["add", "d"]);
+    for source in sandbox.json(&["sources"]) {
+        assert_eq!(source["title"], "Bread", "{source}");
+    }
+}
+
+#[test]
 fn an_unreadable_file_does_not_stop_the_others() {
     let sandbox = Sandbox::new();
     sandbox.write("d/good.md", "Text.");
@@ -208,7 +220,13 @@ fn a_malformed_line_stores_nothing() {
     let sandbox = Sandbox::new();
     let line = r#"{"conversation":"a","role":"user","text":"b"}"#;
     for (bad, reason) in [
-        ("{", "stdin, line 2"),
+        ("not json", "stdin, line 2: not a JSON object"),
+        ("[1, 2]", "stdin, line 2: not a JSON object"),
+        ("{", "stdin, line 2: not valid JSON: EOF while parsing"),
+        (
+            "{'a'}",
+            "stdin, line 2: not valid JSON: key must be a string at column 2",
+        ),
         (
             r#"{"conversation":"a","role":"user"}"#,
             "missing field `text`",
