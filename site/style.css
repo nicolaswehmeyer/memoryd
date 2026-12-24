@@ -1,0 +1,529 @@
+:root {
+  color-scheme: light;
+  --page: #f9f8f3;
+  --code: #f0eee6;
+  --row: #e9f0ea;
+  --ink: #162629;
+  --muted: #4a595b;
+  --accent: #08665b;
+  --rule: #d8d6cb;
+  --control: #7a8886;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* The same values twice: for the system setting, and for the choice made with the button. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #162629;
+    --code: #0f1c1f;
+    --row: #1e3336;
+    --ink: #f9f8f3;
+    --muted: #b4c0be;
+    --accent: #80d1bc;
+    --rule: #30454a;
+    --control: #7a8d8f;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #162629;
+  --code: #0f1c1f;
+  --row: #1e3336;
+  --ink: #f9f8f3;
+  --muted: #b4c0be;
+  --accent: #80d1bc;
+  --rule: #30454a;
+  --control: #7a8d8f;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 1.0625rem/1.6 var(--sans);
+}
+
+.wrap {
+  width: min(100% - 2.5rem, 68rem);
+  margin-inline: auto;
+}
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  padding: 0.5rem 1rem;
+  background: var(--page);
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Header */
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 2rem;
+  padding-block: 1.5rem;
+}
+
+.logo {
+  display: block;
+  width: 11.5rem;
+  height: auto;
+}
+
+.logo-mark {
+  color: var(--accent);
+}
+
+.logo-word {
+  fill: var(--ink);
+}
+
+.top nav {
+  order: 1;
+  width: 100%;
+}
+
+.top button {
+  margin-left: auto;
+}
+
+@media (min-width: 52rem) {
+  .top nav {
+    order: 0;
+    width: auto;
+    margin-left: auto;
+  }
+
+  .top button {
+    margin-left: 0;
+  }
+}
+
+.top ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem clamp(0.7rem, 3vw, 1.5rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9375rem;
+}
+
+.top nav a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.top nav a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* Text */
+
+h1 {
+  max-width: 17em;
+  margin: 0 0 1.5rem;
+  font-size: clamp(2rem, 1.4rem + 2.6vw, 3rem);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.intro h2 {
+  margin: 2.25rem 0 0.75rem;
+}
+
+p,
+ul,
+ol,
+dl {
+  max-width: 42rem;
+  margin: 0 0 1rem;
+}
+
+ul,
+ol {
+  padding-left: 1.25rem;
+}
+
+li {
+  margin-bottom: 0.4rem;
+}
+
+dt {
+  font-weight: 650;
+}
+
+dd {
+  margin: 0 0 1rem;
+}
+
+.lead {
+  font-size: 1.1875rem;
+  line-height: 1.55;
+}
+
+.note {
+  margin-bottom: 1.75rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+dl {
+  margin-top: 1.75rem;
+}
+
+/* Sections: the heading in a column of its own where there is room. */
+
+.intro {
+  padding-block: 3rem 4rem;
+}
+
+section {
+  padding-block: 3rem;
+  border-top: 1px solid var(--rule);
+}
+
+section > h2 {
+  margin-bottom: 1.25rem;
+}
+
+.body > :first-child {
+  margin-top: 0;
+}
+
+.body > :last-child {
+  margin-bottom: 0;
+}
+
+@media (min-width: 60rem) {
+  section {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    column-gap: 3rem;
+  }
+
+  .intro {
+    padding-block: 4rem 5rem;
+  }
+}
+
+/* Code */
+
+code,
+pre {
+  font-family: var(--mono);
+}
+
+code {
+  font-size: 0.9em;
+  overflow-wrap: break-word;
+}
+
+pre {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+  border-radius: 4px;
+  background: var(--code);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  tab-size: 4;
+}
+
+pre code {
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+.code {
+  margin: 0 0 1.25rem;
+}
+
+.code figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.25rem;
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+/* Commands and the session wrap, programs scroll. */
+.wrapped code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wrapped b {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Tables */
+
+.table {
+  position: relative;
+  margin: 0 0 1.75rem;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+caption {
+  padding-bottom: 0.5rem;
+  font-weight: 650;
+  text-align: left;
+}
+
+/* Stays in place while a wide table scrolls. */
+caption span {
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  max-width: calc(100vw - 2.5rem);
+}
+
+th,
+td {
+  padding: 0.5rem 0 0.5rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+  vertical-align: bottom;
+}
+
+td {
+  white-space: nowrap;
+}
+
+th:first-child {
+  padding-left: 0.5rem;
+  text-align: left;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0.5rem;
+}
+
+thead th {
+  border-bottom-color: var(--control);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+tbody th {
+  font-weight: 400;
+}
+
+td span {
+  white-space: nowrap;
+}
+
+.wide-cells td {
+  white-space: normal;
+}
+
+@media (max-width: 40rem) {
+  table {
+    font-size: 0.875rem;
+  }
+
+  thead th {
+    font-size: 0.75rem;
+  }
+
+  th,
+  td {
+    padding-left: 0.5rem;
+  }
+
+  th:first-child {
+    padding-left: 0.25rem;
+  }
+
+  th:last-child,
+  td:last-child {
+    padding-right: 0.25rem;
+  }
+}
+
+.baseline > * {
+  background: var(--row);
+}
+
+/* Diagram */
+
+.diagram {
+  margin: 0 0 1.75rem;
+}
+
+.diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--sans);
+}
+
+.diagram .wide {
+  display: none;
+}
+
+.diagram .narrow {
+  max-width: 24rem;
+}
+
+@media (min-width: 46rem) {
+  .diagram .wide {
+    display: block;
+  }
+
+  .diagram .narrow {
+    display: none;
+  }
+}
+
+.diagram rect {
+  fill: none;
+  stroke: var(--control);
+  stroke-width: 1.5;
+}
+
+.diagram .main {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.diagram path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.diagram marker path {
+  fill: var(--accent);
+  stroke: none;
+}
+
+.diagram text {
+  fill: var(--muted);
+  font-size: 13px;
+}
+
+.diagram .name {
+  fill: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.diagram .narrow text:not(.name) {
+  font-size: 12px;
+}
+
+.diagram .mono {
+  font-family: var(--mono);
+}
+
+/* Footer */
+
+footer {
+  padding-block: 2rem 3rem;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+footer p {
+  margin: 0;
+}
+
+@media print {
+  .top nav,
+  button {
+    display: none;
+  }
+}
+
+/* Read out by screen readers after copying, not shown. */
+.status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
