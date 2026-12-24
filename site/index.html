@@ -93,16 +93,22 @@
 <div class="intro">
   <h1>Long-term memory for AI&nbsp;agents in one SQLite file</h1>
   <p class="lead">memoryd stores documents, conversations and a temporal knowledge graph, and searches them together. Text is stored word for word, and every fact has a time and can name its source.</p>
-  <p>A search uses SQLite FTS5 and the graph, returns no more characters than its budget, and returns nothing when no item contains enough of the query. Deleting a source also deletes its index entries, its vectors and the facts found in it.</p>
-  <p>memoryd calls no model, needs no vector database and has no network code. The caller states the facts, and can supply vectors for hybrid search. It is a Rust library, a command line tool with an MCP server, and bindings for Node.js and Python.</p>
+  <p>A search returns no more characters than its budget, and nothing when no item contains enough of the query’s words. Deleting a source also deletes its index entries, its vectors and the facts found in it.</p>
+  <p>It is a Rust library, a command line tool with an MCP server, and bindings for Node.js and Python.</p>
   <h2>Measured against plain FTS5</h2>
   <ul>
-    <li>LoCoMo: the first ten turns hold 0.606 of the evidence, against 0.486.</li>
-    <li>LongMemEval: 0.775 against 0.770, which is no measurable difference. Whole sessions are found more often.</li>
-    <li>The knowledge graph and vectors add little on either benchmark.</li>
-    <li>For every unanswerable question of the benchmarks, a search in the default mode still returned something.</li>
+    <li>LoCoMo: the first ten turns hold 0.606 of the evidence against 0.486, a difference of +0.120 (95% interval 0.094 to 0.145).</li>
+    <li>LongMemEval: all sessions with evidence are among the first five for 0.876 of the questions against 0.828, +0.047 (0.013 to 0.082). In the first ten turns there is no measurable difference: 0.775 against 0.770 (−0.024 to 0.036).</li>
+    <li>Speed with a million passages of generated text: the median query of three words takes 35 ms against 307 ms, the p99 330 ms against 517 ms. The cost: storing is 2.4 times slower, 3.6 times in batches, and the file is 23% larger.</li>
   </ul>
-  <p>These are retrieval numbers. They are not question-answering accuracy, and they are not comparable with numbers other projects publish. See the <a href="#benchmarks">tables</a> and the <a href="#limits">weak spots</a>.</p>
+  <h2>What it does not do</h2>
+  <ul>
+    <li>It calls no model and extracts no facts. The caller states them, and can supply vectors for hybrid search.</li>
+    <li>It matches words. A question that shares none with the stored text finds nothing, unless the caller supplies vectors and sets the similarity from which they count.</li>
+    <li>It does not know when it has no answer. For every unanswerable question of both benchmarks, a search in the default mode returned something.</li>
+    <li>It does not sync between devices, and it has no network code. The MCP server speaks over stdin and stdout only; the MCP SDK brings the runtime tokio, which is built without its socket support.</li>
+  </ul>
+  <p>These numbers say whether a search returns the text with the answer. They are not question-answering accuracy, and they are not comparable with numbers other projects publish. See the <a href="#benchmarks">tables</a> and the <a href="#limits">weak spots</a>.</p>
 </div>
 
 <section aria-labelledby="session">
@@ -137,7 +143,7 @@ turn:leak#1  assistant  2026-04-14 19:03
 
 <b>$ memoryd search "What is the capital of Mongolia?"</b></code></pre>
 </figure>
-<p>The last search prints nothing. <code>(cut)</code> marks a hit that was shortened to fit the budget. The conversation files have no name inside, so <code>sed</code> adds one.</p>
+<p>The last search prints nothing. The time of a document is that of its file, so yours will differ. Times are printed in UTC. <code>(cut)</code> marks a hit that was shortened to fit the budget. The conversation files have no name inside, so <code>sed</code> adds one.</p>
   </div>
 </section>
 
@@ -389,7 +395,7 @@ turn:leak#1  assistant  2026-04-14 19:03
     </tbody>
   </table>
 </div>
-<p class="note"><strong>Sessions</strong>: share of the questions for which all sessions with evidence are among the first five. <strong>Evidence</strong>: share of the turns with evidence that comes back. <strong>nDCG@10</strong>: how early they come. The graph has only one kind of fact here, who spoke in which session. LongMemEval names no speakers, so it has no such row. Neither benchmark says what stated facts are worth.</p>
+<p class="note"><strong>Sessions</strong>: share of the questions for which all sessions with evidence are among the first five. <strong>Evidence</strong>: share of the turns with evidence that comes back. <strong>nDCG@10</strong>: how early they come. The graph and vectors change little: with them none of the four measures moves by more than 0.02. The graph has only one kind of fact here, who spoke in which session. LongMemEval names no speakers, so it has no such row. Neither benchmark says what stated facts are worth.</p>
 <div class="table wide-cells" role="group" aria-labelledby="t-diff" tabindex="0">
   <table>
     <caption><span id="t-diff">memoryd with words and recency minus plain FTS5, with the 95% interval</span></caption>
@@ -430,7 +436,7 @@ turn:leak#1  assistant  2026-04-14 19:03
     <thead>
       <tr>
         <th scope="col">Passages, system</th>
-        <th scope="col">Stored passages/s</th>
+        <th scope="col">Stored passages/s, one document per call</th>
         <th scope="col">File, MiB</th>
         <th scope="col">Query of 3&nbsp;words</th>
         <th scope="col">Query of 20&nbsp;words</th>
@@ -482,7 +488,7 @@ turn:leak#1  assistant  2026-04-14 19:03
     </tbody>
   </table>
 </div>
-<p class="note">Generated text, on an Apple M5 Ultra with 30 cores and 96 GiB. memoryd stores more slowly than plain FTS5, and its files are larger. Its queries are faster partly because it drops words that are in more than a quarter of the passages, while the baseline reads them.</p>
+<p class="note">Generated text, on an Apple M5 Ultra with 30 cores and 96 GiB. One document per call, plain FTS5 stores 2.4 to 2.8 times faster than memoryd; in batches it is 3.6 to 4.9 times faster. The queries of memoryd are faster partly because it drops words that are in more than a quarter of the passages, while the baseline reads them. Up to 100,000 passages its slowest short queries (p99) take longer than those of the baseline.</p>
 <figure class="code copy wrapped" data-name="the benchmark commands">
   <figcaption>Repeat the retrieval tables without vectors</figcaption>
   <pre><code>cargo run --release -p memoryd-bench -- fetch longmemeval locomo
@@ -498,7 +504,7 @@ cargo run --release -p memoryd-bench -- run</code></pre>
 <ul>
 <li>Questions that share no words with the answer. Search matches words. Preference questions of LongMemEval have the lowest nDCG@10 there, 0.299.</li>
 <li>Questions that need several pieces. For multi-hop questions of LoCoMo, a third of the evidence is among the first ten turns.</li>
-<li>Saying “I don’t know”. The default mode is lenient: one matching word can be enough. The mode for unasked context is strict and misses most of what the default finds.</li>
+<li>Saying “I don’t know”. The default mode is lenient: one matching word can be enough. It returned something for every unanswerable question of both benchmarks. The mode for unasked context is strict and misses most of what the default finds.</li>
 <li>Long turns. On LongMemEval plain FTS5 puts evidence first slightly more often.</li>
 <li>Common words in large stores. With a million passages the slowest short queries take about ten times the median.</li>
 <li>Evidence for other data. Both benchmarks are English conversations. Search in documents and in other languages has only been checked on small invented texts.</li>
@@ -521,7 +527,7 @@ cargo install --locked --path crates/memoryd-cli</code></pre>
   <pre><code>cargo add memoryd --git https://github.com/nicolaswehmeyer/memoryd</code></pre>
 </figure>
 <p>The bindings are built in their folders: <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/node/README.md#install-from-source">Node.js 22 or later</a>, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/python/README.md#install-from-source">Python 3.11 or later</a>.</p>
-<p>It was tested locally on macOS with Apple silicon, and nothing else. CI tests the library and the command line tool on Linux (x86_64, arm64), macOS (arm64) and Windows (x86_64), and the bindings on Linux, macOS and Windows; <a href="https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml">its current state</a> is on GitHub.</p>
+<p>It was tested locally on macOS with Apple silicon, and the library and the command line tool on Linux (arm64) in a container. The CI workflow is set up for the library and the command line tool on Linux (x86_64, arm64), macOS (arm64) and Windows (x86_64), and for the bindings on Linux, macOS and Windows; <a href="https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml">its state</a> is on GitHub.</p>
   </div>
 </section>
 
