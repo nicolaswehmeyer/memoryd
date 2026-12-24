@@ -18,8 +18,8 @@ The first version.
   - Long turns are scored as a whole, and the turns beside a hit are returned with it.
   - Expressions such as "last week" are resolved without a model. A time and a speaker named in the question are
     preferences.
-  - An evidence threshold with a lenient and a strict mode, a confidence for each hit that a query can set a
-    least value for, and a character budget.
+  - An evidence threshold with a lenient and a strict mode, a confidence for each hit, for which a query can set
+    a least value, and a character budget.
   - Filters by kind, collection, prefix of a collection, metadata and time.
   - Stemming and stop words for ten languages.
 - **A text for a prompt** from the hits, by conversation and day, with speakers and resolved dates.
@@ -28,12 +28,12 @@ The first version.
   write-ahead log.
 - **Redaction** of common secret formats before text is stored, replaceable by a function of the caller.
 - **Backup** while the store is in use, and export and import as JSON Lines.
-- **The command line tool `memoryd`**, with JSON output. The feature `models`, which is off by default, adds local models for
-  search by meaning in English or about a hundred languages, and a reranker.
+- **The command line tool `memoryd`**, with JSON output. The feature `models`, which is off by default, adds local models
+  for search by meaning in English or about a hundred languages, and a reranker.
 - **An MCP server** over stdin and stdout, with six tools and a read-only mode.
 - **Packages** for Python 3.11 or later and Node.js 22 or later.
-- **Interfaces of other libraries**: mem0 in Python and Node.js, a store for LangGraph, a retriever and a chat history for
-  LangChain, a retriever for LlamaIndex, a session for the OpenAI Agents SDK, and Anthropic's memory tool.
+- **Interfaces of other libraries**: mem0 in Python and Node.js, a store for LangGraph, a retriever and a chat history
+  for LangChain, a retriever for LlamaIndex, a session for the OpenAI Agents SDK, and Anthropic's memory tool.
 - **A benchmark harness** for LongMemEval, LoCoMo and speed, adapters for other memory systems, and the results.
 
 ### Experimental

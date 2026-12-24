@@ -317,7 +317,8 @@ and 96 GiB. The time to embed the question is not included.
 | memoryd with a vector and the reranker | 255 | 358 |
 
 Plain FTS5 stores more than twice as fast: 24,300 passages per second against 10,300 for documents and 9,100 for
-conversations. [docs/benchmarks.md](docs/benchmarks.md) has other sizes, the metrics and the tuning,
+conversations. Its file is smaller, 979 MiB against 1,204, and it searches faster in the small stores of the two
+benchmarks. [docs/benchmarks.md](docs/benchmarks.md) has other sizes, the metrics and the tuning,
 [docs/comparison.md](docs/comparison.md) every system and question type.
 
 ## Where it is weak
