@@ -27,6 +27,8 @@ use data::Dataset;
 use embed::{Embedder, Model};
 use memory::Settings;
 
+const FIXTURES: &str = "tests/fixtures";
+
 /// Retrieval and speed benchmarks for memoryd. Run from the root of the repository.
 #[derive(Parser)]
 struct Cli {
@@ -69,6 +71,14 @@ enum Command {
         /// Threads.
         #[arg(long)]
         jobs: Option<usize>,
+    },
+    /// Compare other settings with the defaults on the fixtures of the repository, also with vectors.
+    Fixtures {
+        #[arg(long)]
+        untuned: PathBuf,
+        /// Settings to look at instead of the defaults of the library.
+        #[arg(long)]
+        settings: Option<PathBuf>,
     },
     /// Measure ingest, search and file size on generated text.
     Speed {
@@ -148,7 +158,7 @@ fn main() -> Result<()> {
             let tuned = tune::Tuner {
                 longmemeval: &load_longmemeval(&cli.cache)?,
                 locomo: &load_locomo(&cli.cache)?,
-                fixtures: Path::new("tests/fixtures"),
+                fixtures: Path::new(FIXTURES),
                 embedders: &embedders,
                 jobs: jobs
                     .map_or_else(|| std::thread::available_parallelism().map(usize::from), Ok)?,
@@ -159,6 +169,20 @@ fn main() -> Result<()> {
             run::write_json(&folder.join("tuning.json"), &tuned)?;
             run::write_json(&folder.join("tuned-settings.json"), &tuned.result)?;
             println!("{}", serde_json::to_string_pretty(&tuned.result)?);
+            Ok(())
+        }
+        Command::Fixtures { untuned, settings } => {
+            let embedders = load_embedders(&cli.cache, true)?;
+            let comparison = fixture::compare(
+                Path::new(FIXTURES),
+                &read_settings(Some(untuned))?,
+                &read_settings(settings)?,
+                &embedders,
+            )?;
+            let folder = cli.output.join(comparison.provenance.folder());
+            fs::create_dir_all(&folder)?;
+            run::write_json(&folder.join("fixtures.json"), &comparison)?;
+            println!("results in {}", folder.display());
             Ok(())
         }
         Command::Speed { passages } => {

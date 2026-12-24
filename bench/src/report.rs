@@ -10,6 +10,7 @@ use memoryd::Mode;
 use crate::arm::Arm;
 use crate::data::Split;
 use crate::embed::Model;
+use crate::fixture::Comparison;
 use crate::memory::Settings;
 use crate::provenance::Provenance;
 use crate::run::{ANSWERABLE, ArmSummary, DatasetSummary, Summary, UNTUNED};
@@ -92,6 +93,9 @@ pub fn all(folder: &Path) -> Result<String> {
     }
     if let Ok(json) = fs::read_to_string(folder.join("tuning.json")) {
         text += &tuning(&serde_json::from_str(&json)?);
+    }
+    if let Ok(json) = fs::read_to_string(folder.join("fixtures.json")) {
+        text += &fixtures(&serde_json::from_str(&json)?);
     }
     if let Ok(json) = fs::read_to_string(folder.join("speed.json")) {
         text += &speed(&serde_json::from_str(&json)?);
@@ -358,6 +362,42 @@ fn tuning(tuned: &Tuned) -> String {
                 threshold.mode
             ),
         );
+    }
+    text
+}
+
+fn fixtures(comparison: &Comparison) -> String {
+    let mut text = String::from("\n### Fixtures\n\n");
+    origin(&mut text, &comparison.provenance);
+    text.push_str(
+        "\n| corpus | vectors | settings | ask recall@5 | ask first | documents recall@5 | documents first | \
+         ask nothing | inject recall@5 | inject nothing |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|\n",
+    );
+    for row in &comparison.rows {
+        push(
+            &mut text,
+            format_args!(
+                "| {} | {} | {} |",
+                row.corpus,
+                row.vectors.map_or("none", Model::name),
+                row.settings
+            ),
+        );
+        for (metrics, name) in [
+            (&row.ask, "recall@5"),
+            (&row.ask, "first"),
+            (&row.ask, "documents.recall@5"),
+            (&row.ask, "documents.first"),
+            (&row.ask, "nothing"),
+            (&row.inject, "recall@5"),
+            (&row.inject, "nothing"),
+        ] {
+            match metrics.get(name) {
+                Some(value) => push(&mut text, format_args!(" {value:.3} |")),
+                None => text.push_str(" - |"),
+            }
+        }
+        text.push('\n');
     }
     text
 }
