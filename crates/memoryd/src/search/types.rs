@@ -11,8 +11,8 @@ pub enum Mode {
     /// The agent or the user asked. Lenient: a good part of what the query says is enough.
     #[default]
     Ask,
-    /// Context nobody asked for, added to a prompt. Strict: two words in common that make up most of the query, or of
-    /// its rarest words when it is long.
+    /// Context nobody asked for, added to a prompt. Strict: the hit must contain most of what the query says, or most
+    /// of its rarest words when the query is long.
     Inject,
 }
 
