@@ -54,6 +54,8 @@ pub struct Measured {
     /// The same text as turns of conversations, where a search also looks at the turns beside a hit.
     pub turns_short: Latency,
     pub turns_long: Latency,
+    /// Seconds to store them, a transaction for each conversation.
+    pub turns_ingest_seconds: f64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,10 +145,13 @@ fn fill(directory: &Path, words: &Words, passages: u64, batch: usize) -> Result<
 }
 
 /// The text as conversations of ten turns, two people taking turns, one conversation a minute.
-fn as_turns(words: &Words, passages: u64) -> Result<(TempDir, Store)> {
+///
+/// Also returns the seconds storing it took.
+fn as_turns(words: &Words, passages: u64) -> Result<(TempDir, Store, f64)> {
     let directory = tempfile::tempdir()?;
     let store = Store::open(directory.path().join("turns.db"), Options::default())?;
     let mut random = Random::new(7);
+    let mut seconds = 0.0;
     for number in 0..passages.div_ceil(PARAGRAPHS_PER_DOCUMENT as u64) {
         let time = Timestamp::from_millis(1_700_000_000_000 + number as i64 * 60_000)?;
         let turns: Vec<Turn> = paragraphs(words, &mut random)
@@ -157,9 +162,11 @@ fn as_turns(words: &Words, passages: u64) -> Result<(TempDir, Store)> {
                 Turn::new("user", text).author(author).time(time)
             })
             .collect();
+        let start = Instant::now();
         store.put_turns(format!("conversation-{number}"), &turns)?;
+        seconds += start.elapsed().as_secs_f64();
     }
-    Ok((directory, store))
+    Ok((directory, store, seconds))
 }
 
 fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
@@ -280,6 +287,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         reranked_short,
         turns_short,
         turns_long,
+        turns_ingest_seconds: turns.2,
         dense: latency(&queries[1..], search)?,
     })
 }

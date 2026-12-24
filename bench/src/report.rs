@@ -659,14 +659,15 @@ fn speed(speed: &Speed) -> String {
     }
     text.push_str(
         "\nThe same text as turns of conversations, words only.\n\n\
-         | turns | short query | long query |\n|---:|---:|---:|\n",
+         | turns | stored/s | short query | long query |\n|---:|---:|---:|---:|\n",
     );
     for size in &speed.sizes {
         push(
             &mut text,
             format_args!(
-                "| {} | {} | {} |\n",
+                "| {} | {:.0} | {} | {} |\n",
                 size.passages,
+                size.passages as f64 / size.turns_ingest_seconds,
                 percentiles(&size.turns_short),
                 percentiles(&size.turns_long)
             ),
