@@ -1,0 +1,449 @@
+//! Python objects as arguments of the library.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use memoryd::{
+    ChannelWeights, Channels, ColumnWeights, Conversation, Document, Entity, Error, Filter, Fusion,
+    ItemKind, Language, Mode, NeighborQuery, Object, Observation, Options, Origin, PassageSizes,
+    PassageVector, Query, Redaction, Reference, RelationKind, RelationSpec, Timestamp, Tuning,
+    Turn,
+};
+use pyo3::buffer::PyBuffer;
+use pyo3::exceptions::{PyOverflowError, PyTypeError};
+use pyo3::prelude::*;
+use pyo3::types::PyString;
+use serde_json::Value;
+
+use crate::error::{exception, invalid};
+use crate::redactor::PyRedactor;
+use crate::time;
+
+pub trait FromPython: Sized {
+    /// `name` is the path of the argument or attribute, as in [`Error::InvalidInput`].
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self>;
+}
+
+/// The value of an attribute, given by its path. A wrong type is reported with the path.
+fn get<T: FromPython>(object: &Bound<'_, PyAny>, path: &'static str) -> PyResult<T> {
+    let py = object.py();
+    let attribute = path.rsplit('.').next().unwrap_or(path);
+    T::from_python(&object.getattr(attribute)?, path).map_err(|error| {
+        if error.get_type(py).is(py.get_type::<PyTypeError>()) {
+            PyTypeError::new_err(format!("{path}: {}", error.value(py)))
+        } else {
+            error
+        }
+    })
+}
+
+fn is(value: &Bound<'_, PyAny>, class: &str) -> PyResult<bool> {
+    value.is_instance(&value.py().import("memoryd._types")?.getattr(class)?)
+}
+
+fn wrong_type(value: &Bound<'_, PyAny>, expected: &str) -> PyErr {
+    match value.get_type().name() {
+        Ok(name) => PyTypeError::new_err(format!("expected {expected}, got {name}")),
+        Err(error) => error,
+    }
+}
+
+fn expect(value: &Bound<'_, PyAny>, class: &str) -> PyResult<()> {
+    if is(value, class)? {
+        Ok(())
+    } else {
+        Err(wrong_type(value, class))
+    }
+}
+
+macro_rules! extracted {
+    ($($type:ty),*) => {$(
+        impl FromPython for $type {
+            fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+                value.extract().map_err(Into::into)
+            }
+        }
+    )*};
+}
+extracted!(String, bool, f64);
+
+macro_rules! whole {
+    ($($type:ty),*) => {$(
+        impl FromPython for $type {
+            fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+                let py = value.py();
+                value.extract().map_err(|error: PyErr| {
+                    if error.is_instance_of::<PyOverflowError>(py) {
+                        invalid(py, name, format!("{value} is negative or too large"))
+                    } else {
+                        error
+                    }
+                })
+            }
+        }
+    )*};
+}
+whole!(usize, u64, u32);
+
+/// Enumerations are strings in Python as they are in JSON.
+macro_rules! named {
+    ($($type:ty),*) => {$(
+        impl FromPython for $type {
+            fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+                let text = value.extract::<String>()?;
+                serde_json::from_value(Value::String(text))
+                    .map_err(|error| invalid(value.py(), name, error.to_string()))
+            }
+        }
+    )*};
+}
+named!(ItemKind, Language, Mode, RelationKind);
+
+impl<T: FromPython> FromPython for Option<T> {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        if value.is_none() {
+            Ok(None)
+        } else {
+            T::from_python(value, name).map(Some)
+        }
+    }
+}
+
+impl<T: FromPython> FromPython for Vec<T> {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        // A string is a sequence of strings too, but never meant as one.
+        if value.is_instance_of::<PyString>() {
+            return Err(wrong_type(value, "a sequence"));
+        }
+        value
+            .try_iter()?
+            .map(|item| T::from_python(&item?, name))
+            .collect()
+    }
+}
+
+impl FromPython for Timestamp {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        time::from_python(value)
+    }
+}
+
+impl FromPython for Reference {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        let text: String = value.extract()?;
+        text.parse()
+            .map_err(|error: Error| exception(value.py(), error))
+    }
+}
+
+/// JSON data, by way of the `json` module, so that the same values are accepted and the same exceptions raised.
+impl FromPython for Value {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        let py = value.py();
+        let text: String = py
+            .import("json")?
+            .call_method1("dumps", (value,))?
+            .extract()?;
+        serde_json::from_str(&text).map_err(|error| invalid(py, name, error.to_string()))
+    }
+}
+
+/// The numbers of a buffer, copied because the library takes ownership of vectors.
+struct Vec32(Vec<f32>);
+
+impl FromPython for Vec32 {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        let py = value.py();
+        let buffer = PyBuffer::<f32>::get(value).map_err(|error| {
+            PyTypeError::new_err(format!(
+                "expected a buffer of 32-bit floats: {}",
+                error.value(py)
+            ))
+        })?;
+        if buffer.dimensions() != 1 {
+            return Err(invalid(
+                py,
+                name,
+                format!("must have one axis, not {}", buffer.dimensions()),
+            ));
+        }
+        Ok(Self(buffer.to_vec(py)?))
+    }
+}
+
+impl FromPython for Options {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Options")?;
+        let timeout = Duration::try_from_secs_f64(get(value, "busy_timeout")?)
+            .map_err(|error| invalid(value.py(), "busy_timeout", error.to_string()))?;
+        Ok(Self::default()
+            .languages(get::<Vec<Language>>(value, "languages")?)
+            .redaction(get(value, "redaction")?)
+            .busy_timeout(timeout)
+            .tuning(get(value, "tuning")?))
+    }
+}
+
+impl FromPython for Redaction {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        if value.is_callable() {
+            return Ok(Self::Custom(Arc::new(PyRedactor(value.clone().unbind()))));
+        }
+        match value.extract::<String>()?.as_str() {
+            "default" => Ok(Self::Default),
+            "off" => Ok(Self::Off),
+            other => Err(invalid(
+                value.py(),
+                name,
+                format!("{other:?} is neither \"default\" nor \"off\" nor a function"),
+            )),
+        }
+    }
+}
+
+impl FromPython for Tuning {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Tuning")?;
+        let mut tuning = Self::default();
+        tuning.passages = get(value, "tuning.passages")?;
+        tuning.columns = get(value, "tuning.columns")?;
+        tuning.saturation = get(value, "tuning.saturation")?;
+        tuning.length_penalty = get(value, "tuning.length_penalty")?;
+        tuning.common_term_share = get(value, "tuning.common_term_share")?;
+        tuning.max_query_terms = get(value, "tuning.max_query_terms")?;
+        tuning.max_matches = get(value, "tuning.max_matches")?;
+        tuning.min_prefix_chars = get(value, "tuning.min_prefix_chars")?;
+        tuning.prefix_weight = get(value, "tuning.prefix_weight")?;
+        tuning.min_collection = get(value, "tuning.min_collection")?;
+        tuning.evidence_terms = get(value, "tuning.evidence_terms")?;
+        tuning.ask_gate = get(value, "tuning.ask_gate")?;
+        tuning.inject_gate = get(value, "tuning.inject_gate")?;
+        tuning.inject_min_terms = get(value, "tuning.inject_min_terms")?;
+        tuning.ask_similarity = get(value, "tuning.ask_similarity")?;
+        tuning.inject_similarity = get(value, "tuning.inject_similarity")?;
+        tuning.candidates = get(value, "tuning.candidates")?;
+        tuning.candidates_per_source = get(value, "tuning.candidates_per_source")?;
+        tuning.graph_edges = get(value, "tuning.graph_edges")?;
+        Ok(tuning)
+    }
+}
+
+impl FromPython for PassageSizes {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "PassageSizes")?;
+        Ok(Self {
+            tail: get(value, "tuning.passages.tail")?,
+            target_min: get(value, "tuning.passages.target_min")?,
+            target_max: get(value, "tuning.passages.target_max")?,
+            max: get(value, "tuning.passages.max")?,
+        })
+    }
+}
+
+impl FromPython for ColumnWeights {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "ColumnWeights")?;
+        Ok(Self {
+            title: get(value, "tuning.columns.title")?,
+            heading: get(value, "tuning.columns.heading")?,
+            body: get(value, "tuning.columns.body")?,
+            exact: get(value, "tuning.columns.exact")?,
+            author: get(value, "tuning.columns.author")?,
+        })
+    }
+}
+
+impl FromPython for Document {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Document")?;
+        let mut document = Self::new(
+            get::<String>(value, "document.id")?,
+            get::<String>(value, "document.text")?,
+        );
+        document.title = get(value, "document.title")?;
+        document.collection = get(value, "document.collection")?;
+        document.time = get(value, "document.time")?;
+        document.meta = get(value, "document.meta")?;
+        Ok(document)
+    }
+}
+
+/// A string stands for a conversation with that id.
+impl FromPython for Conversation {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        if let Ok(id) = value.extract::<String>() {
+            return Ok(id.into());
+        }
+        expect(value, "Conversation")?;
+        let mut conversation = Self::new(get::<String>(value, "conversation.id")?);
+        conversation.title = get(value, "conversation.title")?;
+        conversation.collection = get(value, "conversation.collection")?;
+        conversation.meta = get(value, "conversation.meta")?;
+        Ok(conversation)
+    }
+}
+
+impl FromPython for Turn {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Turn")?;
+        let mut turn = Self::new(
+            get::<String>(value, "turn.role")?,
+            get::<String>(value, "turn.text")?,
+        );
+        turn.author = get(value, "turn.author")?;
+        turn.time = get(value, "turn.time")?;
+        Ok(turn)
+    }
+}
+
+impl FromPython for Filter {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Filter")?;
+        Ok(Self {
+            kinds: get(value, "filter.kinds")?,
+            collections: get(value, "filter.collections")?,
+            after: get(value, "filter.after")?,
+            before: get(value, "filter.before")?,
+            exclude_sources: get(value, "filter.exclude_sources")?,
+        })
+    }
+}
+
+impl FromPython for Channels {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Channels")?;
+        Ok(Self {
+            lexical: get(value, "query.channels.lexical")?,
+            dense: get(value, "query.channels.dense")?,
+            graph: get(value, "query.channels.graph")?,
+            recency: get(value, "query.channels.recency")?,
+        })
+    }
+}
+
+impl FromPython for ChannelWeights {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "ChannelWeights")?;
+        Ok(Self {
+            lexical: get(value, "query.fusion.weights.lexical")?,
+            dense: get(value, "query.fusion.weights.dense")?,
+            graph: get(value, "query.fusion.weights.graph")?,
+            recency: get(value, "query.fusion.weights.recency")?,
+        })
+    }
+}
+
+impl FromPython for Fusion {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        let fusion = if is(value, "RrfFusion")? {
+            Self::rrf().k(get(value, "query.fusion.k")?)
+        } else if is(value, "WeightedFusion")? {
+            Self::weighted()
+        } else {
+            return Err(wrong_type(value, "RrfFusion or WeightedFusion"));
+        };
+        Ok(fusion.weights(get(value, "query.fusion.weights")?))
+    }
+}
+
+impl FromPython for Query {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Query")?;
+        let mut query = Self::new(get::<String>(value, "query.text")?);
+        query.vector = get::<Option<Vec32>>(value, "query.vector")?.map(|vector| vector.0);
+        query.mode = get(value, "query.mode")?;
+        query.budget = get(value, "query.budget")?;
+        query.limit = get(value, "query.limit")?;
+        query.per_source = get(value, "query.per_source")?;
+        query.filter = get(value, "query.filter")?;
+        query.recent = get(value, "query.recent")?;
+        query.channels = get(value, "query.channels")?;
+        query.fusion = get(value, "query.fusion")?;
+        query.min_evidence = get(value, "query.min_evidence")?;
+        query.min_similarity = get(value, "query.min_similarity")?;
+        query.now = get(value, "query.now")?;
+        Ok(query)
+    }
+}
+
+impl FromPython for PassageVector {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "PassageVector")?;
+        let vector = get::<Vec32>(value, "vector.vector")?.0;
+        Ok(Self::new(get(value, "vector.reference")?, vector).part(get(value, "vector.part")?))
+    }
+}
+
+impl FromPython for Entity {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Entity")?;
+        let mut entity = Self::new(
+            get::<String>(value, "entity.id")?,
+            get::<String>(value, "entity.name")?,
+        );
+        entity.kind = get(value, "entity.kind")?;
+        entity.aliases = get(value, "entity.aliases")?;
+        entity.attrs = get(value, "entity.attrs")?;
+        Ok(entity)
+    }
+}
+
+impl FromPython for Object {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        if is(value, "EntityObject")? {
+            get(value, "observation.object.id").map(Self::Entity)
+        } else if is(value, "ValueObject")? {
+            get(value, "observation.object.value").map(Self::Value)
+        } else {
+            Err(wrong_type(value, "EntityObject or ValueObject"))
+        }
+    }
+}
+
+impl FromPython for Origin {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        if is(value, "ItemOrigin")? {
+            get(value, "observation.source.reference").map(Self::Item)
+        } else if is(value, "SourceOrigin")? {
+            get(value, "observation.source.id").map(Self::Source)
+        } else {
+            Err(wrong_type(value, "ItemOrigin or SourceOrigin"))
+        }
+    }
+}
+
+impl FromPython for Observation {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Observation")?;
+        let mut observation = Self::new(
+            get::<String>(value, "observation.subject")?,
+            get::<String>(value, "observation.relation")?,
+            get(value, "observation.object")?,
+        );
+        observation.at = get(value, "observation.at")?;
+        observation.weight = get(value, "observation.weight")?;
+        observation.source = get(value, "observation.source")?;
+        Ok(observation)
+    }
+}
+
+impl FromPython for RelationSpec {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "RelationSpec")?;
+        let mut spec = Self::state(get::<String>(value, "relation.name")?);
+        spec.kind = get(value, "relation.kind")?;
+        spec.half_life_days = get(value, "relation.half_life_days")?;
+        Ok(spec)
+    }
+}
+
+impl FromPython for NeighborQuery {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "NeighborQuery")?;
+        Ok(Self {
+            relation: get(value, "query.relation")?,
+            at: get(value, "query.at")?,
+            limit: get(value, "query.limit")?,
+        })
+    }
+}

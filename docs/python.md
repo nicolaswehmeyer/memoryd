@@ -1,0 +1,522 @@
+# Python API
+
+The package `memoryd` mirrors the Rust library: the same methods, options and types. Everything is typed and documented
+in the package, so an editor or `help(memoryd.Store)` shows this reference too. Installation and a quickstart are in
+[bindings/python](../bindings/python/README.md).
+
+## Conventions
+
+- **Arguments and results** are frozen dataclasses. They compare by value, have a readable `repr`, work with
+  `dataclasses.asdict` and `match`, and can be pickled. The defaults come from the library; `memoryd.Options()` shows
+  them.
+- **Threads.** A `Store` can be shared between threads. Other Python threads run while a call works, reads run side by
+  side and writes wait for each other.
+- **asyncio.** All calls block. In a coroutine use `await asyncio.to_thread(store.search, query)`.
+- **Times** are `datetime` objects. Arguments need a time zone, results are in UTC with millisecond precision. An
+  argument without a time zone is refused instead of guessed.
+- **References** are strings: `doc:<source>#<n>`, `turn:<source>#<n>`, `entity:<id>`.
+- **Vectors** are one-dimensional buffers of 32-bit floats: a NumPy array with `dtype=numpy.float32`,
+  `array.array("f")`, a `memoryview`. They are copied once. NumPy is not required, and a list or an array of 64-bit
+  floats is a `TypeError`.
+- **JSON data** (`meta`, `attrs`) is what the module `json` can write.
+- **Sizes** such as `budget` count characters, like `len`.
+- Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label
+  it as such.
+
+## Opening and closing
+
+| Method | Result | |
+|---|---|---|
+| `Store.open(path, options=None)` | `Store` | Opens a store, creating or upgrading the file. |
+| `Store.import_(path, file, options=None)` | `Store` | Creates a store from an export, read from a binary file object. |
+| `export(file)` | | Writes everything as JSON Lines to a binary file object. |
+| `close()` | | Closes the store and reports what goes wrong. Waits for calls that are still running in other threads. |
+| `backup(path)` | | Writes a complete copy to a new file while the store is in use. Never overwrites one. |
+| `purge()` | `bool` | Empties the write-ahead log after a deletion with `purged=False`. False when a reader still kept it. |
+| `stats()` | `Stats` | Counts and sizes. |
+| `set_languages(languages)` | | Changes the languages and builds the text index again if they differ. |
+| `set_passage_sizes(sizes)` | | Changes the sizes text is split into from now on. |
+
+`import_` ends with an underscore because `import` is a keyword. A store is a context manager:
+
+```python
+with Store.open("memory.db") as store, open("backup.jsonl", "wb") as file:
+    store.export(file)
+```
+
+```python
+Options(
+    *,
+    languages: Sequence[Language] = ("en",),
+    redaction: Literal["default", "off"] | Callable[[str], str] = "default",
+    busy_timeout: float = 10.0,
+    tuning: Tuning = Tuning(),
+)
+Tuning(
+    *,
+    passages: PassageSizes = PassageSizes(),
+    columns: ColumnWeights = ColumnWeights(),
+    saturation: float = 1.2,
+    length_penalty: float = 0.75,
+    common_term_share: float = 0.25,
+    max_query_terms: int = 12,
+    max_matches: int = 200000,
+    min_prefix_chars: int | None = 4,
+    prefix_weight: float = 0.5,
+    min_collection: int = 100,
+    evidence_terms: int = 3,
+    ask_gate: float = 0.25,
+    inject_gate: float = 0.6,
+    inject_min_terms: int = 2,
+    ask_similarity: float | None = None,
+    inject_similarity: float | None = None,
+    candidates: int = 100,
+    candidates_per_source: int = 10,
+    graph_edges: int = 8,
+)
+PassageSizes(
+    *,
+    tail: int = 200,
+    target_min: int = 400,
+    target_max: int = 900,
+    max: int = 1300,
+)
+ColumnWeights(
+    *,
+    title: float = 4.0,
+    heading: float = 3.0,
+    body: float = 1.0,
+    exact: float = 2.0,
+    author: float = 1.0,
+)
+Language = Literal["da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
+Stats(
+    *,
+    documents: int,
+    conversations: int,
+    turns: int,
+    passages: int,
+    entities: int,
+    observations: int,
+    edges: int,
+    vectors: int,
+    vector_model: str | None,
+    vector_dimension: int | None,
+    languages: list[Language],
+    passage_sizes: PassageSizes,
+    schema_version: int,
+    file_bytes: int,
+)
+```
+
+`Tuning`, `PassageSizes` and `ColumnWeights` are experimental and can change in any release. The passage sizes belong to
+the store: the option is used when the file is created, `set_passage_sizes` changes them later. `min_prefix_chars=None`
+turns prefixes off, `ask_similarity=None` means that a vector alone is never enough.
+
+A **redaction function** gets every text before it is stored and returns what to store. When it raises, nothing is
+stored and the exception reaches the caller of the write unchanged. When it returns something else than a string, the
+write raises `RedactionError`. It must not write to the same store or close it, because the write waits for it.
+
+## The file of an open store
+
+- **Copying.** While a store is open, its last writes are in a second file next to it with the suffix `-wal`. `backup`
+  makes a complete copy at any time. After the last close the store is a single file that can be copied and moved.
+- **One SQLite per process.** Within a process, use the file of an open store only through this package. A second copy
+  of SQLite, such as the module `sqlite3`, cancels the file locks of the first when it closes the same file, and the
+  store can be corrupted. So does code that opens and closes the file itself, for example to copy it. This is documented
+  behaviour of SQLite: [How To Corrupt An SQLite Database
+  File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
+  processes may read the file with any SQLite.
+- **Permissions.** On Unix a new store can only be read and written by its owner. On Windows it gets the permissions of
+  its folder.
+
+## Methods
+
+### Documents and conversations
+
+| Method | Result | |
+|---|---|---|
+| `put_document(document)` | `Stored` | Stores a document, replacing the one with the same id. Unchanged passages keep their reference, vector and observations. |
+| `put_documents(documents)` | `list[Stored]` | Stores several documents in one transaction, all or none. Faster than one call for each. |
+| `put_turns(conversation, turns)` | `Stored` | Adds turns to a conversation, given by id or as a `Conversation`. A turn with a `time` that is already stored is not added again. |
+| `delete_source(id)` | `Deleted` | Deletes a document or conversation and everything derived from it. |
+| `document(id)` | `Document` | A whole document as it is stored. Storing it again changes nothing. |
+| `turns(conversation)` | `list[StoredTurn]` | Every turn of a conversation in order. |
+| `source(id)` | `SourceInfo` | The document or conversation with this id. |
+| `sources(filter, limit)` | `list[SourceInfo]` | Sources that pass the filter, most recently updated first. `Filter()` lets all through. |
+
+### Search
+
+| Method | Result | |
+|---|---|---|
+| `search(query)` | `list[Hit]` | The best hits first, never more text than `budget`, and nothing when nothing is good enough. |
+| `open_item(reference)` | `Item` | The item with this reference and its neighbours. |
+
+### Vectors
+
+| Method | Result | |
+|---|---|---|
+| `pending_vectors(limit)` | `list[PendingVector]` | Passages without a vector, oldest first. |
+| `put_vectors(model, vectors)` | | Stores vectors. The first call decides model and dimension. |
+| `clear_vectors()` | `int` | Removes all vectors and returns how many there were. |
+
+### Knowledge graph
+
+| Method | Result | |
+|---|---|---|
+| `declare_relation(spec)` | | Declares what a relation means. Undeclared relations are events with a half-life of one year. |
+| `relations()` | `list[RelationSpec]` | The declared relations by name. |
+| `observe(observations)` | `Observed` | Stores facts, all or none. |
+| `put_entity(entity)` | | Stores an entity, replacing the one with the same id. |
+| `entity(id)` | `EntityInfo` | The entity, or the one it was merged into. |
+| `entities(after, limit)` | `list[EntityInfo]` | Entities by id, starting behind the id `after`. `None` for the first page. |
+| `find_entities(query, limit)` | `list[EntityInfo]` | Entities with a name or alias that has a word starting with the query. |
+| `link(text)` | `list[Mention]` | Entities named in a text. |
+| `neighbors(entity, query=None)` | `list[Edge]` | The facts about an entity that hold at a time, strongest first. |
+| `history(subject, relation)` | `list[HistoryEntry]` | Everything a relation went through, oldest first. |
+| `merge(keep, duplicate)` | | Declares two entities to be the same. |
+| `unmerge(duplicate)` | | Takes a merge back. |
+| `delete_entity(id)` | `Deleted` | Deletes an entity, everything merged into it and every observation about them. |
+
+## Types
+
+`Buffer` stands for `collections.abc.Buffer`. Arguments after `*` are given by name.
+
+### Sources
+
+```python
+Document(
+    id: str,
+    text: str,
+    *,
+    title: str | None = None,
+    collection: str | None = None,
+    time: datetime | None = None,
+    meta: Any = None,
+)
+Conversation(
+    id: str,
+    *,
+    title: str | None = None,
+    collection: str | None = None,
+    meta: Any = None,
+)
+Turn(
+    role: str,
+    text: str,
+    *,
+    author: str | None = None,
+    time: datetime | None = None,
+)
+Stored(
+    *,
+    source: str,
+    created: bool,
+    references: list[str],
+    added: int,
+    unchanged: int,
+    removed: int,
+    observations_removed: int,
+    metadata_changed: bool,
+    redacted: int,
+)
+Deleted(
+    *,
+    passages: int,
+    turns: int,
+    vectors: int,
+    observations: int,
+    entities: int,
+    purged: bool,
+)
+SourceInfo(
+    *,
+    id: str,
+    kind: SourceKind,
+    title: str | None,
+    collection: str | None,
+    created: datetime,
+    updated: datetime,
+    meta: Any,
+)
+SourceKind = Literal["document", "conversation"]
+Filter(
+    *,
+    kinds: Sequence[ItemKind] = (),
+    collections: Sequence[str] = (),
+    after: datetime | None = None,
+    before: datetime | None = None,
+    exclude_sources: Sequence[str] = (),
+)
+ItemKind = Literal["document", "turn", "entity"]
+```
+
+### Search
+
+```python
+Query(
+    text: str,
+    *,
+    vector: Buffer | None = None,
+    mode: Mode = "ask",
+    budget: int = 4000,
+    limit: int = 10,
+    per_source: int = 2,
+    filter: Filter = Filter(),
+    recent: int = 0,
+    channels: Channels = Channels(),
+    fusion: Fusion = RrfFusion(),
+    min_evidence: float | None = None,
+    min_similarity: float | None = None,
+    now: datetime | None = None,
+)
+Mode = Literal["ask", "inject"]
+Channels(
+    *,
+    lexical: bool = True,
+    dense: bool = True,
+    graph: bool = True,
+    recency: bool = True,
+)
+ChannelWeights(
+    *,
+    lexical: float = 1.0,
+    dense: float = 1.0,
+    graph: float = 0.5,
+    recency: float = 0.05,
+)
+Fusion = RrfFusion | WeightedFusion
+RrfFusion(
+    *,
+    k: float = 60.0,
+    weights: ChannelWeights = ChannelWeights(),
+)
+WeightedFusion(*, weights: ChannelWeights = ChannelWeights())
+Hit(
+    *,
+    reference: str,
+    merged: list[str],
+    kind: ItemKind,
+    source: str | None,
+    title: str | None,
+    heading: str | None,
+    collection: str | None,
+    time: datetime | None,
+    role: str | None,
+    author: str | None,
+    text: str,
+    truncated: bool,
+    channels: list[Channel],
+    scores: Scores,
+)
+Channel = Literal["lexical", "dense", "graph", "recency"]
+Scores(
+    *,
+    fused: float,
+    evidence: float | None,
+    similarity: float | None,
+)
+Item = PassageItem | TurnItem | EntityItem
+PassageItem(
+    *,
+    source: SourceInfo,
+    passage: Passage,
+    before: Passage | None,
+    after: Passage | None,
+)
+Passage(
+    *,
+    reference: str,
+    heading: str | None,
+    text: str,
+)
+TurnItem(
+    *,
+    source: SourceInfo,
+    turn: StoredTurn,
+    before: StoredTurn | None,
+    after: StoredTurn | None,
+)
+StoredTurn(
+    *,
+    reference: str,
+    role: str,
+    author: str | None,
+    time: datetime | None,
+    text: str,
+)
+EntityItem(
+    *,
+    entity: EntityInfo,
+    edges: list[Edge],
+)
+```
+
+`open_item` returns one of three types:
+
+```python
+match store.open_item(reference):
+    case PassageItem(passage=passage):
+        print(passage.text)
+    case TurnItem(turn=turn):
+        print(turn.role, turn.text)
+    case EntityItem(entity=entity, edges=edges):
+        print(entity.name, len(edges))
+```
+
+- **Evidence.** `scores.evidence` says how much of the query a passage contains, from 0 to 1. Mode `ask` wants 0.25,
+  mode `inject` 0.6 and two different words. `min_evidence` replaces both.
+- **Vectors.** A vector by itself only changes the order of what words and the graph find. To also find passages without
+  a common word, set `min_similarity`. The right value depends on the embedding model: look at the similarity of texts
+  that have nothing to do with each other and stay above it. A query vector of zeros is an error.
+- **Order.** Passages come in the order of `scores.fused`. An entity comes before them when the query asks for nothing
+  else, and after them otherwise.
+
+### Vectors
+
+```python
+PassageVector(
+    reference: str,
+    vector: Buffer,
+    *,
+    part: int = 0,
+)
+PendingVector(
+    *,
+    reference: str,
+    part: int,
+    title: str | None,
+    heading: str,
+    text: str,
+)
+```
+
+A passage vector of zeros is stored and says that the model has nothing to say about the passage. It is never found by
+similarity and no longer pending.
+
+Embedding everything that has no vector yet:
+
+```python
+while pending := store.pending_vectors(100):
+    vectors = embed([passage.text for passage in pending])  # a float32 array with one row per text
+    store.put_vectors(
+        "my-model",
+        [PassageVector(p.reference, vector, part=p.part) for p, vector in zip(pending, vectors)],
+    )
+```
+
+### Knowledge graph
+
+```python
+Observation(
+    subject: str,
+    relation: str,
+    object: Object,
+    *,
+    at: datetime | None = None,
+    weight: float = 1.0,
+    source: Origin | None = None,
+)
+Object = EntityObject | ValueObject
+EntityObject(id: str)
+ValueObject(value: str)
+Origin = ItemOrigin | SourceOrigin
+ItemOrigin(reference: str)
+SourceOrigin(id: str)
+Observed(
+    *,
+    added: int,
+    unchanged: int,
+    entities_created: list[str],
+    redacted: int,
+)
+RelationSpec(
+    name: str,
+    kind: RelationKind,
+    *,
+    half_life_days: float | None = None,
+)
+RelationKind = Literal["state", "event"]
+Entity(
+    id: str,
+    name: str,
+    *,
+    kind: str | None = None,
+    aliases: Sequence[str] = (),
+    attrs: Any = None,
+)
+EntityInfo(
+    *,
+    id: str,
+    kind: str | None,
+    name: str,
+    aliases: list[str],
+    attrs: Any,
+    merged: list[str],
+)
+Edge(
+    *,
+    subject: str,
+    subject_name: str,
+    relation: str,
+    object: Object,
+    object_name: str | None,
+    count: int,
+    weight: float,
+    valid_from: datetime,
+    last_seen: datetime,
+    valid_to: datetime | None,
+)
+HistoryEntry(
+    *,
+    edge: Edge,
+    observations: list[Observation],
+)
+NeighborQuery(
+    *,
+    relation: str | None = None,
+    at: datetime | None = None,
+    limit: int = 20,
+)
+Mention(
+    *,
+    entity: str,
+    name: str,
+    text: str,
+    start: int,
+    end: int,
+)
+```
+
+## Exceptions
+
+Every failure of the library is a subclass of `MemorydError`.
+
+| Exception | Attributes | |
+|---|---|---|
+| `NotFoundError` | `kind`, `id`, `reference`, `part` | The source, passage, turn or entity does not exist, or no longer exists. Also a `LookupError`. |
+| `InvalidInputError` | `field`, `reason` | An argument was rejected before anything was written. Also a `ValueError`. |
+| `InvalidReferenceError` | `reference` | A string is not a reference. Also a `ValueError`. |
+| `SourceKindMismatchError` | `id`, `expected`, `actual` | The source id is taken by a source of the other kind. |
+| `ModelMismatchError` | `stored`, `given` | A vector comes from another model than the stored ones. |
+| `DimensionMismatchError` | `expected`, `given` | A vector has the wrong number of dimensions. |
+| `RedactionError` | | The redaction function returned something else than a string. |
+| `NotAStoreError` | `path` | The file is not a memoryd store. |
+| `NewerSchemaError` | `found`, `supported` | The file was written by a newer version. |
+| `NotEmptyError` | `path` | An import needs an empty store. |
+| `ImportFailedError` | `line`, `reason` | A line of an import is damaged. Nothing was imported. |
+| `BusyError` | | Another writer held the store for longer than `busy_timeout`. |
+| `TransferError` | | Reading an import, writing an export or creating a file failed without an exception of a file object. |
+| `StorageError` | `kind`, `path` | The database file could not be read or written. `kind` is `full`, `read_only`, `cannot_open`, `corrupt`, `io` or `other`; `path` is `None` where it is not known. |
+| `ClosedError` | | The store was closed. |
+
+`ImportFailedError` and `TransferError` are called `Import` and `Io` in Rust; the obvious names would hide exceptions of
+Python. What a file object or a redaction function raises is passed on unchanged. An argument of the wrong type is a
+`TypeError`.
+
+`kind` of a `NotFoundError` is `source` or `entity` with `id`, `item` with `reference`, or `part` with `reference` and
+`part`. `field` of an `InvalidInputError` is a path such as `document.id` or `query.min_evidence`. The paths are part of
+the API and the same as in Rust.
+
+Limits: a text, title, literal value or JSON value has at most 16 MiB of UTF-8, an id or label at most 1024 bytes, a
+weight is at most 1e12, and a literal value is not empty.

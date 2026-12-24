@@ -1,0 +1,34 @@
+[package]
+name = "memoryd-python"
+description = "Python bindings of memoryd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nicolaswehmeyer/memoryd"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# There is no Rust code to test here; a test binary would have to link against libpython.
+test = false
+doctest = false
+
+[dependencies]
+memoryd = { path = "../../crates/memoryd" }
+# One extension for Python 3.11 and every later version. 3.11 is the first whose stable ABI has the buffer protocol.
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = true
+strip = "symbols"
