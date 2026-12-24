@@ -1,0 +1,33 @@
+# memoryd-cli
+
+The command `memoryd`: long-term memory for AI agents in one SQLite file, on the command line and as an MCP server. It is
+a front end of the library [memoryd](https://github.com/nicolaswehmeyer/memoryd).
+
+```sh
+cargo install --locked --git https://github.com/nicolaswehmeyer/memoryd memoryd-cli
+```
+
+Building it needs Rust 1.89 or later and a C compiler.
+
+```console
+$ echo '{"conversation": "standup-12", "role": "user", "text": "Mira lives in Quillhaven now.", "time": "2026-03-02T09:00:00Z"}' | memoryd import-chat -
+added      standup-12  1 turn
+
+$ memoryd search "Where does Mira live?"
+turn:standup-12#0  user  2026-03-02 09:00
+  Mira lives in Quillhaven now.
+```
+
+`memoryd add <paths>` stores Markdown and text files, `memoryd observe` states facts, and `memoryd delete <source>` deletes a
+source with the facts found in it. The store is `./memory.db` unless `--store` or `MEMORYD_STORE` names another file.
+
+As an MCP server for Claude Code:
+
+```sh
+claude mcp add --scope user --transport stdio memoryd -- memoryd --store /absolute/path/memory.db mcp
+```
+
+- [All commands](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/cli.md)
+- [The MCP server and other clients](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/mcp.md)
+
+Licensed under MIT or Apache-2.0, at your option.
