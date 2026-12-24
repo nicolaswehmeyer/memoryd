@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), with the exceptions the documentation of the crate names.
 
-## [0.1.0] - Unreleased
+## 0.1.0 - Unreleased
 
 The first version.
 
@@ -27,5 +27,3 @@ The first version.
 ### Experimental
 
 - `Tuning`, `PassageSizes` and `ColumnWeights` can change in any release.
-
-[0.1.0]: https://github.com/nicolaswehmeyer/memoryd/releases/tag/v0.1.0
