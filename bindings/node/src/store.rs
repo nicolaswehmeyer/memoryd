@@ -42,8 +42,7 @@ use crate::value::Json;
 #[napi]
 pub struct Store {
     store: RefCell<Option<Open>>,
-    /// The redaction is a JavaScript function. A write waits for it while it holds the write lock, so nothing on the
-    /// JavaScript thread may wait for that lock.
+    /// The redaction is a JavaScript function, which cannot run while a call blocks the JavaScript thread.
     redacts_in_js: bool,
 }
 
@@ -152,7 +151,7 @@ impl Store {
         promise(move || work(&*store?))
     }
 
-    fn read<T>(
+    fn blocking<T>(
         &self,
         env: &Env,
         work: impl FnOnce(&memoryd::Store) -> memoryd::Result<T>,
@@ -160,7 +159,8 @@ impl Store {
         now(env, || work(&*self.call()?))
     }
 
-    fn write<T>(
+    /// For the calls that redact.
+    fn blocking_redaction<T>(
         &self,
         env: &Env,
         work: impl FnOnce(&memoryd::Store) -> memoryd::Result<T>,
@@ -168,7 +168,7 @@ impl Store {
         if self.redacts_in_js {
             return now(env, || Err(would_deadlock()));
         }
-        self.read(env, work)
+        self.blocking(env, work)
     }
 }
 
@@ -184,7 +184,7 @@ impl Store {
     /// Like `stats`, but blocks the event loop.
     #[napi]
     pub fn stats_sync(&self, env: Env) -> napi::Result<Stats> {
-        self.read(&env, |store| Ok(store.stats()?.into()))
+        self.blocking(&env, |store| Ok(store.stats()?.into()))
     }
 
     /// Changes the languages whose stemming and stop words apply, and builds the text index again if they differ.
@@ -203,7 +203,7 @@ impl Store {
         env: Env,
         #[napi(ts_arg_type = "Array<Language>")] languages: Vec<String>,
     ) -> napi::Result<()> {
-        self.write(&env, |store| {
+        self.blocking(&env, |store| {
             store.set_languages(&options::languages(languages)?)
         })
     }
@@ -218,7 +218,7 @@ impl Store {
     /// Like `setPassageSizes`, but blocks the event loop.
     #[napi]
     pub fn set_passage_sizes_sync(&self, env: Env, sizes: PassageSizes) -> napi::Result<()> {
-        self.write(&env, |store| store.set_passage_sizes(&sizes.try_into()?))
+        self.blocking(&env, |store| store.set_passage_sizes(&sizes.try_into()?))
     }
 
     /// Writes a copy of the store as it is now to a new file, which `Store.open` opens like any other. Reads and writes
@@ -233,7 +233,7 @@ impl Store {
     /// Like `backup`, but blocks the event loop.
     #[napi]
     pub fn backup_sync(&self, env: Env, path: String) -> napi::Result<()> {
-        self.read(&env, |store| store.backup(path))
+        self.blocking(&env, |store| store.backup(path))
     }
 
     /// Empties the write-ahead log, so that text deleted before is in none of the store's files. Needed only after a
@@ -247,7 +247,7 @@ impl Store {
     /// Like `purge`, but blocks the event loop.
     #[napi]
     pub fn purge_sync(&self, env: Env) -> napi::Result<bool> {
-        self.write(&env, |store| store.purge())
+        self.blocking(&env, |store| store.purge())
     }
 
     /// Writes everything as JSON Lines to a new file, from one consistent snapshot. `Store.import` reads it back. Fails
@@ -260,7 +260,7 @@ impl Store {
     /// Like `export`, but blocks the event loop.
     #[napi]
     pub fn export_sync(&self, env: Env, file: String) -> napi::Result<()> {
-        self.read(&env, |store| export(store, &file))
+        self.blocking(&env, |store| export(store, &file))
     }
 }
 
@@ -282,7 +282,7 @@ impl Store {
     /// Like `putDocument`, but blocks the event loop.
     #[napi]
     pub fn put_document_sync(&self, env: Env, document: Document) -> napi::Result<Stored> {
-        self.write(&env, |store| {
+        self.blocking_redaction(&env, |store| {
             Ok(store.put_document(&document.try_into()?)?.into())
         })
     }
@@ -301,7 +301,7 @@ impl Store {
         env: Env,
         documents: Vec<Document>,
     ) -> napi::Result<Vec<Stored>> {
-        self.write(&env, |store| {
+        self.blocking_redaction(&env, |store| {
             Ok(all(store.put_documents(&try_all(documents)?)?))
         })
     }
@@ -329,7 +329,7 @@ impl Store {
         conversation: Either<String, Conversation>,
         turns: Vec<Turn>,
     ) -> napi::Result<Stored> {
-        self.write(&env, |store| put_turns(store, conversation, turns))
+        self.blocking_redaction(&env, |store| put_turns(store, conversation, turns))
     }
 
     /// Deletes a document or conversation and everything derived from it: text, index entries, vectors, the
@@ -342,7 +342,7 @@ impl Store {
     /// Like `deleteSource`, but blocks the event loop.
     #[napi]
     pub fn delete_source_sync(&self, env: Env, id: String) -> napi::Result<Deleted> {
-        self.write(&env, |store| Ok(store.delete_source(&id)?.into()))
+        self.blocking(&env, |store| Ok(store.delete_source(&id)?.into()))
     }
 
     /// Deletes a single turn with everything derived from it, as `deleteSource` does for a whole conversation. The
@@ -356,7 +356,7 @@ impl Store {
     /// Like `deleteTurn`, but blocks the event loop.
     #[napi]
     pub fn delete_turn_sync(&self, env: Env, reference: String) -> napi::Result<Deleted> {
-        self.write(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(store.delete_turn(&reference.parse()?)?.into())
         })
     }
@@ -370,7 +370,7 @@ impl Store {
     /// Like `document`, but blocks the event loop.
     #[napi]
     pub fn document_sync(&self, env: Env, id: String) -> napi::Result<Document> {
-        self.read(&env, |store| Ok(store.document(&id)?.into()))
+        self.blocking(&env, |store| Ok(store.document(&id)?.into()))
     }
 
     /// Every turn of a conversation in order.
@@ -382,7 +382,7 @@ impl Store {
     /// Like `turns`, but blocks the event loop.
     #[napi]
     pub fn turns_sync(&self, env: Env, conversation: String) -> napi::Result<Vec<StoredTurn>> {
-        self.read(&env, |store| Ok(all(store.turns(&conversation)?)))
+        self.blocking(&env, |store| Ok(all(store.turns(&conversation)?)))
     }
 
     /// The document or conversation with this id.
@@ -394,7 +394,7 @@ impl Store {
     /// Like `source`, but blocks the event loop.
     #[napi]
     pub fn source_sync(&self, env: Env, id: String) -> napi::Result<SourceInfo> {
-        self.read(&env, |store| Ok(store.source(&id)?.into()))
+        self.blocking(&env, |store| Ok(store.source(&id)?.into()))
     }
 
     /// The collections in use and how many documents and conversations each has, by name.
@@ -406,7 +406,7 @@ impl Store {
     /// Like `collections`, but blocks the event loop.
     #[napi]
     pub fn collections_sync(&self, env: Env, filter: Filter) -> napi::Result<Vec<CollectionInfo>> {
-        self.read(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(all(store.collections(&filter.try_into()?)?))
         })
     }
@@ -430,7 +430,7 @@ impl Store {
         filter: Filter,
         limit: f64,
     ) -> napi::Result<Vec<SourceInfo>> {
-        self.read(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(all(
                 store.sources(&filter.try_into()?, types::limit(limit)?)?
             ))
@@ -453,7 +453,7 @@ impl Store {
     /// Like `search`, but blocks the event loop.
     #[napi]
     pub fn search_sync(&self, env: Env, query: Either<String, Query>) -> napi::Result<Vec<Hit>> {
-        self.read(&env, |store| Ok(all(store.search(to_query(query)?)?)))
+        self.blocking(&env, |store| Ok(all(store.search(to_query(query)?)?)))
     }
 
     /// Like `search`, with a model that puts the best passages into a new order.
@@ -496,7 +496,7 @@ impl Store {
     /// Like `context`, but blocks the event loop.
     #[napi]
     pub fn context_sync(&self, env: Env, query: Either<String, Query>) -> napi::Result<Context> {
-        self.read(&env, |store| Ok(store.context(to_query(query)?)?.into()))
+        self.blocking(&env, |store| Ok(store.context(to_query(query)?)?.into()))
     }
 
     /// Writes hits as text for a prompt.
@@ -525,7 +525,7 @@ impl Store {
         #[napi(ts_arg_type = "Array<Hit>")] hits: Vec<Json>,
         rendering: Option<Rendering>,
     ) -> napi::Result<Context> {
-        self.read(&env, |store| render(store, hits, rendering))
+        self.blocking(&env, |store| render(store, hits, rendering))
     }
 
     /// The item with this reference and its neighbours.
@@ -537,7 +537,7 @@ impl Store {
     /// Like `openItem`, but blocks the event loop.
     #[napi]
     pub fn open_item_sync(&self, env: Env, reference: String) -> napi::Result<Item> {
-        self.read(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(store.open_item(&reference.parse()?)?.into())
         })
     }
@@ -563,7 +563,7 @@ impl Store {
         model: String,
         vectors: Vec<PassageVector>,
     ) -> napi::Result<()> {
-        self.write(&env, |store| store.put_vectors(&model, &try_all(vectors)?))
+        self.blocking(&env, |store| store.put_vectors(&model, &try_all(vectors)?))
     }
 
     /// The model the stored vectors come from; `null` while there are none.
@@ -575,7 +575,7 @@ impl Store {
     /// Like `vectorModel`, but blocks the event loop.
     #[napi]
     pub fn vector_model_sync(&self, env: Env) -> napi::Result<Option<String>> {
-        self.read(&env, |store| store.vector_model())
+        self.blocking(&env, |store| store.vector_model())
     }
 
     /// Records the cosine similarity from which a vector alone is enough in mode `'inject'`, for queries that do not
@@ -599,7 +599,7 @@ impl Store {
         env: Env,
         #[napi(ts_arg_type = "number | null")] similarity: Option<f64>,
     ) -> napi::Result<()> {
-        self.write(&env, |store| store.set_min_similarity(similarity))
+        self.blocking(&env, |store| store.set_min_similarity(similarity))
     }
 
     /// Gives every passage without a vector one, and returns how many there were.
@@ -628,7 +628,7 @@ impl Store {
     /// Like `pendingVectors`, but blocks the event loop.
     #[napi]
     pub fn pending_vectors_sync(&self, env: Env, limit: f64) -> napi::Result<Vec<PendingVector>> {
-        self.read(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(all(store.pending_vectors(types::limit(limit)?)?))
         })
     }
@@ -642,7 +642,7 @@ impl Store {
     /// Like `clearVectors`, but blocks the event loop.
     #[napi]
     pub fn clear_vectors_sync(&self, env: Env) -> napi::Result<f64> {
-        self.write(&env, |store| Ok(store.clear_vectors()? as f64))
+        self.blocking(&env, |store| Ok(store.clear_vectors()? as f64))
     }
 }
 
@@ -658,7 +658,7 @@ impl Store {
     /// Like `putEntity`, but blocks the event loop.
     #[napi]
     pub fn put_entity_sync(&self, env: Env, entity: Entity) -> napi::Result<()> {
-        self.write(&env, |store| store.put_entity(&entity.into()))
+        self.blocking_redaction(&env, |store| store.put_entity(&entity.into()))
     }
 
     /// Stores observations and updates the edges that follow from them. All or none are stored.
@@ -670,7 +670,7 @@ impl Store {
     /// Like `observe`, but blocks the event loop.
     #[napi]
     pub fn observe_sync(&self, env: Env, observations: Vec<Observation>) -> napi::Result<Observed> {
-        self.write(&env, |store| {
+        self.blocking_redaction(&env, |store| {
             Ok(store.observe(&try_all(observations)?)?.into())
         })
     }
@@ -685,7 +685,7 @@ impl Store {
     /// Like `declareRelation`, but blocks the event loop.
     #[napi]
     pub fn declare_relation_sync(&self, env: Env, spec: RelationSpec) -> napi::Result<()> {
-        self.write(&env, |store| store.declare_relation(&spec.try_into()?))
+        self.blocking(&env, |store| store.declare_relation(&spec.try_into()?))
     }
 
     /// The declared relations by name.
@@ -697,7 +697,7 @@ impl Store {
     /// Like `relations`, but blocks the event loop.
     #[napi]
     pub fn relations_sync(&self, env: Env) -> napi::Result<Vec<RelationSpec>> {
-        self.read(&env, |store| Ok(all(store.relations()?)))
+        self.blocking(&env, |store| Ok(all(store.relations()?)))
     }
 
     /// The entity with this id, or the one it was merged into.
@@ -709,7 +709,7 @@ impl Store {
     /// Like `entity`, but blocks the event loop.
     #[napi]
     pub fn entity_sync(&self, env: Env, id: String) -> napi::Result<EntityInfo> {
-        self.read(&env, |store| Ok(store.entity(&id)?.into()))
+        self.blocking(&env, |store| Ok(store.entity(&id)?.into()))
     }
 
     /// Entities in the order of their ids, starting behind the id `after`; `null` for the first page. For the next page
@@ -727,7 +727,7 @@ impl Store {
         after: Option<String>,
         limit: f64,
     ) -> napi::Result<Vec<EntityInfo>> {
-        self.read(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(all(store.entities(after.as_deref(), types::limit(limit)?)?))
         })
     }
@@ -746,7 +746,7 @@ impl Store {
         query: String,
         limit: f64,
     ) -> napi::Result<Vec<EntityInfo>> {
-        self.read(&env, |store| {
+        self.blocking(&env, |store| {
             Ok(all(store.find_entities(&query, types::limit(limit)?)?))
         })
     }
@@ -760,7 +760,7 @@ impl Store {
     /// Like `link`, but blocks the event loop.
     #[napi]
     pub fn link_sync(&self, env: Env, text: String) -> napi::Result<Vec<Mention>> {
-        self.read(&env, |store| Ok(all(store.link(&text)?)))
+        self.blocking(&env, |store| Ok(all(store.link(&text)?)))
     }
 
     /// The facts about an entity, as subject or object, that hold at a time. The strongest come first.
@@ -777,7 +777,7 @@ impl Store {
         entity: String,
         query: Option<NeighborQuery>,
     ) -> napi::Result<Vec<Edge>> {
-        self.read(&env, |store| neighbors(store, &entity, query))
+        self.blocking(&env, |store| neighbors(store, &entity, query))
     }
 
     /// Everything a relation of an entity went through, oldest first, with the observations behind it.
@@ -794,7 +794,7 @@ impl Store {
         subject: String,
         relation: String,
     ) -> napi::Result<Vec<HistoryEntry>> {
-        self.read(&env, |store| Ok(all(store.history(&subject, &relation)?)))
+        self.blocking(&env, |store| Ok(all(store.history(&subject, &relation)?)))
     }
 
     /// Declares two entities to be the same. `duplicate` lives on in `keep`: its names link to it and its facts count
@@ -807,7 +807,7 @@ impl Store {
     /// Like `merge`, but blocks the event loop.
     #[napi]
     pub fn merge_sync(&self, env: Env, keep: String, duplicate: String) -> napi::Result<()> {
-        self.write(&env, |store| store.merge(&keep, &duplicate))
+        self.blocking(&env, |store| store.merge(&keep, &duplicate))
     }
 
     /// Makes a merged entity independent again, with the facts that were observed for it.
@@ -819,7 +819,7 @@ impl Store {
     /// Like `unmerge`, but blocks the event loop.
     #[napi]
     pub fn unmerge_sync(&self, env: Env, duplicate: String) -> napi::Result<()> {
-        self.write(&env, |store| store.unmerge(&duplicate))
+        self.blocking(&env, |store| store.unmerge(&duplicate))
     }
 
     /// Deletes one observation, and with it the entities that only existed because of it. What the others say about the
@@ -838,7 +838,7 @@ impl Store {
         env: Env,
         observation: Observation,
     ) -> napi::Result<Deleted> {
-        self.write(&env, |store| {
+        self.blocking_redaction(&env, |store| {
             Ok(store.delete_observation(&observation.try_into()?)?.into())
         })
     }
@@ -853,7 +853,7 @@ impl Store {
     /// Like `deleteEntity`, but blocks the event loop.
     #[napi]
     pub fn delete_entity_sync(&self, env: Env, id: String) -> napi::Result<Deleted> {
-        self.write(&env, |store| Ok(store.delete_entity(&id)?.into()))
+        self.blocking(&env, |store| Ok(store.delete_entity(&id)?.into()))
     }
 }
 

@@ -32,6 +32,7 @@ from memoryd import (
     NeighborQuery,
     Observation,
     Observed,
+    Options,
     PassageItem,
     PassageSizes,
     PassageVector,
@@ -229,7 +230,34 @@ def test_hits_become_text_for_a_prompt(store: Store) -> None:
     short = store.render(hits, Rendering(budget=100))
     assert len(short.text) <= 100 and len(short.hits) == 1
     assert store.render(hits, Rendering(budget=None)).text == context.text
-    assert store.render([]) == Context(text="", hits=[])
+    assert context.confidence == max(hit.scores.confidence or 0 for hit in hits)
+    assert store.render([]) == Context(text="", hits=[], confidence=None)
+
+
+def test_a_query_can_ask_for_a_least_confidence(store: Store) -> None:
+    store.put_turns("chat", [Turn("user", "Which heron nests first?"), Turn("assistant", "The grey one.")])
+    query = Query("heron volcano basalt")
+    [hit, beside] = store.search(query)
+    assert hit.scores.confidence and beside.scores.confidence is None
+    assert [sure.reference for sure in store.search(replace(query, min_confidence=hit.scores.confidence))] == [
+        hit.reference
+    ]
+    assert store.search(replace(query, min_confidence=hit.scores.confidence + 0.01)) == []
+    assert store.context(replace(query, min_confidence=0.5001)) == Context(text="", hits=[], confidence=None)
+    with pytest.raises(memoryd.InvalidInputError, match=r"^invalid query\.min_confidence: "):
+        store.search(replace(query, min_confidence=float("nan")))
+
+
+@pytest.mark.parametrize(("tuning", "weaker"), [(Tuning(), True), (Tuning(other_speakers=1), False)])
+def test_a_turn_of_somebody_else_counts_less_when_the_query_names_a_speaker(
+    path: Path, tuning: Tuning, weaker: bool
+) -> None:
+    with Store.open(path, Options(tuning=tuning)) as store:
+        said = "I painted the fence."
+        store.put_turns("chat", [Turn("user", said, author="Mira"), Turn("user", said, author="Olin")])
+        query = Query("What did Mira paint, the fence?", channels=Channels(neighbours=False))
+        fused = {hit.author: hit.scores.fused for hit in store.search(query)}
+        assert (fused["Olin"] < 0.5 * fused["Mira"]) == weaker
 
 
 def test_a_query_for_a_context_has_no_budget_and_a_limit_that_fills_it() -> None:

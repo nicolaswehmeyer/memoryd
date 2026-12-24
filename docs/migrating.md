@@ -97,7 +97,7 @@ filters; `threshold`, `top_k` and expiration dates. A test runs the same calls a
 | `Memory(config)` and `from_config` choose models and databases. | Both take `path`, `extractor`, `embedder` and `options`. A setting of mem0 is an `UnsupportedError`. | There is nothing to choose, and ignoring a setting would hide that. |
 | `prompt`, `memory_type="procedural_memory"` | `UnsupportedError` | They instruct a model. |
 | `rerank=True` uses the configured reranker. | Changes nothing, as in mem0 without a reranker. | There is none. |
-| `explain=True` adds the scores of mem0. | Adds `fused`, `evidence` and `similarity`. | The ranking works differently. |
+| `explain=True` adds the scores of mem0. | Adds `fused`, `evidence`, `similarity` and `confidence`. | The ranking works differently. |
 | A missing field and `ne`, `nin` or `"*"`: depends on the vector store. | A condition on a field that a memory does not have is false. | One rule, the one of the pgvector store of mem0. |
 | `Mem0ValidationError` for some wrong arguments. | `ValueError`; in Node.js an `Error`, as in mem0. | mem0 does not have to be installed. |
 | Unknown arguments of `search` and `get_all` are ignored. | `TypeError` (Python). | Finds `limit`, which is `top_k` since 2.0. |
@@ -157,10 +157,11 @@ with Memory("meaning.db", embedder=Embedder()) as m:
 The door is crimson 1.0
 ```
 
-A memory is found if its words or its vector reach the `threshold`. With real models unrelated texts have a similarity
-of 0.1 to 0.7, so choose a threshold for yours. Every `add` and `update` gives whatever has no vector yet one, also what
-else is in the store. If the embedder fails the call does too; the memory is stored, and gets its vector with the next
-one.
+A memory is found if its words or its vector reach the `threshold`. That is a limit for the `score`, as in mem0, and not
+for how sure memoryd is of a result: `explain=True` shows that as `confidence`, which has a scale of its own up to 0.5,
+so 0.1 means far more there. With real models unrelated texts have a similarity of 0.1 to 0.7, so choose a threshold for
+yours. Every `add` and `update` gives whatever has no vector yet one, also what else is in the store. If the embedder
+fails the call does too; the memory is stored, and gets its vector with the next one.
 
 **You gain** a single file, no calls to a model or an embedding service when adding or searching, the original words,
 and the rest of memoryd through `m.store`. **You lose** the consolidation of what was said into facts, unless your
@@ -230,7 +231,8 @@ doc:retries.md#0 | Retry policy | Payments are retried three times.
 ```
 
 `to_query` makes the query from the text, so a limit, a filter, a budget or a vector go there. The metadata has where a
-hit comes from, its `evidence`, `similarity` and `confidence`.
+hit comes from, its `evidence`, `similarity` and `confidence`. For results only when memoryd is sure enough, use
+`Query(text, min_confidence=0.01)`.
 
 `MemorydChatMessageHistory(session_id, store)` keeps the messages of a session as the turns of a conversation, with
 their tool calls. LangChain has deprecated the base class and `RunnableWithMessageHistory` in favour of the

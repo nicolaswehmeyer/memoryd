@@ -325,7 +325,7 @@ def test_limits_and_scores(memory: Memory) -> None:
     assert memory.search("quartz", filters=NOOR, top_k=0) == {"results": []}
     [best] = memory.search("quartz feldspar", filters=NOOR, threshold=0.9, explain=True)["results"]
     assert best["memory"] == "Quartz and feldspar"
-    assert best["score_details"].keys() == {"fused", "evidence", "similarity"}
+    assert best["score_details"].keys() == {"fused", "evidence", "similarity", "confidence"}
     for wrong in (-1, 2.5, True):
         with pytest.raises(ValueError, match="top_k"):
             memory.search("x", filters=NOOR, top_k=wrong)  # type: ignore[arg-type]

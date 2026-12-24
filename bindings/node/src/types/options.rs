@@ -22,7 +22,8 @@ pub struct Options {
     /// importing an export runs it again.
     ///
     /// A function runs on the event loop while the write waits for it, so a store opened with one refuses the `Sync`
-    /// form of every write. What the function throws rejects the promise of the write, and nothing is stored.
+    /// form of every write that has something to redact. It can use the store itself, and what it writes is passed to
+    /// it as well. What it throws rejects the promise of the write, and nothing is stored.
     #[napi(ts_type = "'default' | 'off' | ((text: string) => string)")]
     pub redaction: Option<Either<String, RedactFunction>>,
     /// How long a call waits for another process that is writing, in milliseconds.
@@ -122,6 +123,9 @@ pub struct Tuning {
     pub ask_similarity: Option<f64>,
     /// The same for mode `'inject'`. Without it the value of `setMinSimilarity`, and never if there is none.
     pub inject_similarity: Option<f64>,
+    /// What a turn counts, compared with one of the author the query names, when it is by somebody else, from 0 to 1.
+    /// Applies when the query names exactly one author of what was found. 1 makes no difference.
+    pub other_speakers: Option<f64>,
     /// How many candidates each channel hands to the fusion, or as many as `Query.limit` if that is more.
     pub candidates: Option<f64>,
     /// How many candidates of one channel may come from the same source, or as many as `Query.perSource` if that is
@@ -185,6 +189,7 @@ impl TryFrom<Tuning> for memoryd::Tuning {
         set(&mut t.inject_gate, tuning.inject_gate);
         t.ask_similarity = tuning.ask_similarity;
         t.inject_similarity = tuning.inject_similarity;
+        set(&mut t.other_speakers, tuning.other_speakers);
         set_whole(&mut t.candidates, "tuning.candidates", tuning.candidates)?;
         set_whole(
             &mut t.candidates_per_source,

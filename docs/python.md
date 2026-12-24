@@ -85,6 +85,7 @@ Tuning(
     inject_min_terms: int = ...,
     ask_similarity: float | None = ...,
     inject_similarity: float | None = ...,
+    other_speakers: float = ...,
     candidates: int = ...,
     candidates_per_source: int = ...,
     graph_edges: int = ...,
@@ -131,8 +132,13 @@ turns prefixes off.
 
 A **redaction function** gets every text before it is stored and returns what to store. When it raises, nothing is
 stored and the exception reaches the caller of the write unchanged. When it returns something else than a string, the
-write raises `RedactionError`. It must not write to the same store: some writes hold it while they redact, and both
-would wait forever.
+write raises `RedactionError`.
+
+A redaction function, an embedder and a reranker can read from the store that has called them and write to it. A write
+redacts everything before it begins, so a redaction function sees the store without the write it is called for; what it
+stores itself is passed to it as well, and it has to end that recursion. What a reranker writes is not part of the
+search that has called it. The exception is `Store.import_`, which redacts within its transaction: a function that has
+opened the same file on its own can read it, and gets a `BusyError` when it writes.
 
 ## The file of an open store
 
@@ -305,6 +311,7 @@ Query(
     fusion: Fusion = WeightedFusion(),
     min_evidence: float | None = None,
     min_similarity: float | None = None,
+    min_confidence: float | None = None,
     now: datetime | None = None,
 )
 Mode = Literal["ask", "inject"]
@@ -399,7 +406,12 @@ Rendering(
     budget: int | None = ...,
     references: bool = False,
 )
-Context(*, text: str, hits: list[Hit])
+Context(
+    *,
+    text: str,
+    hits: list[Hit],
+    confidence: float | None,
+)
 Reranker = Callable[[str, list[str]], Iterable[float]]
 ```
 
@@ -427,12 +439,16 @@ match store.open_item(reference):
   nothing to do with each other and stay above it. A query vector of zeros is an error.
 - **Dates.** A time the query names, such as `in March 2026` or `two weeks ago`, prefers passages from then. `now` decides
   what it means.
-- **Confidence.** `scores.confidence` estimates how likely a hit holds what was asked for, on a scale that does not
-  depend on the size of the store or on the model. The highest one of a result says how well the store knows the
-  subject.
+- **Confidence.** `scores.confidence`, up to 0.5, estimates how likely a hit holds what was asked for, on a scale that
+  does not depend on the size of the store or on the model. The highest one of a result says how well the store knows
+  the subject; `context` returns it. `Query.min_confidence` leaves out what does not reach it, down to an empty result,
+  for a caller who would rather hear nothing than something beside the point. It is off by default, because every value
+  also loses answers: [design.md](design.md) has a table. With vectors 0.01 is a good first value.
+- **Speakers.** When the query names exactly one author of what was found, the turns of others count less and have a
+  lower confidence, because people mostly speak of themselves. `Tuning.other_speakers` changes that.
 - **Neighbours.** An answer often shares no word with the question that asks for it. So mode `ask` also returns the turn
-  before or after a hit, with the channel `neighbours` and `scores.evidence` `None`, unless the query has `min_evidence`
-  or `min_similarity`. Switch the channel `neighbours` off to get none.
+  before or after a hit, with the channel `neighbours` and `scores.evidence` `None`, unless the query has
+  `min_evidence`, `min_similarity` or `min_confidence`. Switch the channel `neighbours` off to get none.
 - **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
   before them when the query asks for nothing else, and after them otherwise.
 

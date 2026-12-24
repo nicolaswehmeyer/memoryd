@@ -233,6 +233,10 @@ The layers map names and errors and contain no ranking. Decisions with alternati
 - **`score` is `scores.evidence`, not `scores.fused`.** mem0 and LangGraph users compare scores with a threshold from 0
   to 1. Only the evidence is such a number. With an embedder the score is the similarity if that is higher, and the
   threshold is the limit for both, so an item is found exactly if its score reaches it. The order still follows `fused`.
+- **`threshold` is not `min_confidence`.** mem0 compares its `threshold` with the `score` it returns, so the layer does
+  the same. The confidence is another number on another scale: in the benchmarks a limit of 0.05 already lost 14 to 35%
+  of the evidence, and 0.1 is the default of mem0. The search of LangGraph has no threshold. The retrievers take any
+  query through `to_query`.
 - **mem0 without an embedder falls back to the latest memories.** Its quickstart asks "What do you know about me?", and
   code written for it takes some answer for granted. An empty one would be right for memoryd and useless there. The
   alternatives were an error, which breaks the quickstart, and a made-up score, which would hide that nothing matched.

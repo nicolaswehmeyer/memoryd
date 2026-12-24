@@ -235,6 +235,7 @@ impl FromPython for Tuning {
         tuning.inject_min_terms = get(value, "tuning.inject_min_terms")?;
         tuning.ask_similarity = get(value, "tuning.ask_similarity")?;
         tuning.inject_similarity = get(value, "tuning.inject_similarity")?;
+        tuning.other_speakers = get(value, "tuning.other_speakers")?;
         tuning.candidates = get(value, "tuning.candidates")?;
         tuning.candidates_per_source = get(value, "tuning.candidates_per_source")?;
         tuning.graph_edges = get(value, "tuning.graph_edges")?;
@@ -386,6 +387,7 @@ impl FromPython for Query {
         query.fusion = get(value, "query.fusion")?;
         query.min_evidence = get(value, "query.min_evidence")?;
         query.min_similarity = get(value, "query.min_similarity")?;
+        query.min_confidence = get(value, "query.min_confidence")?;
         query.now = get(value, "query.now")?;
         Ok(query)
     }

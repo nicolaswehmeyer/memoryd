@@ -48,7 +48,7 @@ export interface MemoryItem {
   agent_id?: string
   run_id?: string
   /** The scores of memoryd, with `explain`. */
-  score_details?: { fused: number; evidence?: number; similarity?: number }
+  score_details?: { fused: number; evidence?: number; similarity?: number; confidence?: number }
 }
 
 export interface SearchResult {

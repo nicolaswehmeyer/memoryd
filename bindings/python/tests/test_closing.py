@@ -221,3 +221,52 @@ def test_an_embedder_cannot_close_its_memory(tmp_path: Path) -> None:
         """,
     )
     assert seen == ["CloseInCallError"] * 3
+
+
+def test_a_redaction_function_can_read_and_write_in_every_write(tmp_path: Path) -> None:
+    seen = run(
+        tmp_path,
+        """
+        seen = []
+
+        def redact(text):
+            if text != "go":
+                return text
+            # The store does not have yet what this is called for.
+            seen.append(store.stats().documents)
+            store.put_document(Document(f"log{len(seen)}", "x"))
+            return "gone"
+
+        with Store.open(path, Options(redaction=redact)) as store:
+            store.observe([Observation("a", "b", ValueObject("go"))])
+            store.put_entity(Entity("e", "go"))
+            store.put_document(Document("d", "go"))
+            store.put_turns("t", [Turn("user", "go")])
+            seen += [store.entity("e").name, store.stats().documents]
+        print(json.dumps(seen))
+        """,
+    )
+    assert seen == [0, 1, 2, 4, "gone", 5]
+
+
+def test_during_an_import_a_write_to_the_same_file_is_busy(tmp_path: Path) -> None:
+    seen = run(
+        tmp_path,
+        """
+        seen = []
+        exported = io.BytesIO()
+        with Store.open(path + ".source") as source:
+            source.put_document(heron)
+            source.export(exported)
+        exported.seek(0)
+
+        def redact(text):
+            seen.append([name(lambda: other.put_document(Document("b", "x"))), other.stats().documents])
+            return text
+
+        with Store.open(path, Options(busy_timeout=0.02)) as other:
+            with Store.import_(path, exported, Options(redaction=redact)) as imported:
+                print(json.dumps([seen[0], imported.stats().documents]))
+        """,
+    )
+    assert seen == [["BusyError", 0], 1]

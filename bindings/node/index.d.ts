@@ -460,7 +460,8 @@ export interface Channels {
   dates?: boolean
   /**
    * The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
-   * mode `'ask'` also finds turns of its own, unless the query has `minEvidence` or `minSimilarity`.
+   * mode `'ask'` also finds turns of its own, unless the query has `minEvidence`, `minSimilarity` or
+   * `minConfidence`.
    */
   neighbours?: boolean
 }
@@ -518,6 +519,11 @@ export interface Context {
   text: string
   /** The hits that are in the text, best first. The text of the last one is cut where it was cut there. */
   hits: Array<Hit>
+  /**
+   * The highest confidence of these hits: how sure it is that the text has what was asked for. When it is very low,
+   * say so to whoever reads the text, or leave it out. Missing when no hit has one.
+   */
+  confidence?: number
 }
 
 /** The conversation turns are added to. Fields that are left out do not change what is stored. */
@@ -545,8 +551,9 @@ export interface Deleted {
   /** Entities, including those that only existed because of a removed observation. */
   entities: number
   /**
-   * True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when a
-   * reader prevented it. Call `purge` later then; the next deletion and the last close do it as well.
+   * True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when
+   * something prevented it, usually a reader. The deletion has happened all the same. Call `purge` later then, which
+   * also reports trouble with the file; the next deletion and the last close do it as well.
    */
   purged: boolean
 }
@@ -802,7 +809,8 @@ export interface Options {
    * importing an export runs it again.
    *
    * A function runs on the event loop while the write waits for it, so a store opened with one refuses the `Sync`
-   * form of every write. What the function throws rejects the promise of the write, and nothing is stored.
+   * form of every write that has something to redact. It can use the store itself, and what it writes is passed to
+   * it as well. What it throws rejects the promise of the write, and nothing is stored.
    */
   redaction?: 'default' | 'off' | ((text: string) => string)
   /** How long a call waits for another process that is writing, in milliseconds. */
@@ -929,6 +937,13 @@ export interface Query {
    */
   minSimilarity?: number
   /**
+   * The confidence a hit must have on top of everything else, see `Scores.confidence`. For a caller who would rather
+   * hear nothing than something beside the point: the result is empty when nothing reaches it. Hits without a
+   * confidence are left out, which are entities and the turns beside a hit; those of `recent` stay. Every value also
+   * loses answers, see [docs/design.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/design.md).
+   */
+  minConfidence?: number
+  /**
    * The time that decides which facts hold, how far they have faded, and what `last month` in the query means; now
    * by default.
    */
@@ -972,10 +987,11 @@ export interface Scores {
   /** Cosine similarity, if it is among the nearest passages. */
   similarity?: number
   /**
-   * How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. A scale
-   * that does not depend on the size of the store or on the model: the highest confidence of a result says how well
-   * the store knows the subject. Similarity counts only after `setMinSimilarity`. Missing for an entity and for a
-   * source that was only added by `recent`.
+   * How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. A scale that
+   * does not depend on the size of the store or on the model: the highest confidence of a result says how well the
+   * store knows the subject. Similarity counts only after `setMinSimilarity`. It is lower for a turn of somebody
+   * else when the query names one author. Missing for an entity, for a turn beside a hit and for a source that was
+   * only added by `recent`.
    */
   confidence?: number
   /** The score of the reranker, for the passages it was given. Orders them instead of `fused`. */
@@ -1135,6 +1151,11 @@ export interface Tuning {
   askSimilarity?: number
   /** The same for mode `'inject'`. Without it the value of `setMinSimilarity`, and never if there is none. */
   injectSimilarity?: number
+  /**
+   * What a turn counts, compared with one of the author the query names, when it is by somebody else, from 0 to 1.
+   * Applies when the query names exactly one author of what was found. 1 makes no difference.
+   */
+  otherSpeakers?: number
   /** How many candidates each channel hands to the fusion, or as many as `Query.limit` if that is more. */
   candidates?: number
   /**

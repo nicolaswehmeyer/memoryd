@@ -166,3 +166,63 @@ test('a mem0 memory closes after what it embeds, and its embedder cannot close i
   )
   assert.deepEqual(result, ['CLOSE_IN_CALL', 'CLOSE_IN_CALL', 1])
 })
+
+test('a redaction function can read and write in every write', (t) => {
+  const result = run(
+    t,
+    `await store.close()
+     const seen = []
+     const redaction = (text) => {
+       if (text !== 'go') return text
+       // The store does not have yet what this is called for.
+       seen.push(redacting.statsSync().documents, redacting.deleteSourceSync('old').passages)
+       written.push(redacting.putDocument({ id: 'log' + written.length, text: 'x' }))
+       return 'gone'
+     }
+     const written = []
+     const redacting = await Store.open(path, { redaction })
+     const fact = { subject: 'a', relation: 'b', object: { kind: 'value', value: 'go' } }
+     for (const write of [
+       () => redacting.observe([fact]),
+       () => redacting.putEntity({ id: 'e', name: 'go' }),
+       () => redacting.putDocument({ id: 'd', text: 'go' }),
+       () => redacting.putTurns('t', [{ role: 'user', text: 'go' }]),
+     ]) {
+       await redacting.putDocument({ id: 'old', text: 'x' })
+       await write()
+       await Promise.all(written)
+     }
+     seen.push((await redacting.entity('e')).name, (await redacting.stats()).documents)
+     await redacting.close()
+     return seen`,
+  )
+  assert.deepEqual(result, [2, 1, 3, 1, 4, 1, 6, 1, 'gone', 6])
+})
+
+test('during an import a write to the same file is busy', (t) => {
+  const result = run(
+    t,
+    `await store.close()
+     const exported = path + '.jsonl'
+     const source = await Store.open(path)
+     await source.export(exported)
+     await source.close()
+     const target = path + '.target'
+     const other = await Store.open(target, { busyTimeout: 20 })
+     const seen = []
+     const redaction = (text) => {
+       try {
+         other.putDocumentSync({ id: 'b', text: 'x' })
+       } catch (error) {
+         seen.push([error.code, other.statsSync().documents])
+       }
+       return text
+     }
+     const imported = await Store.import(target, exported, { redaction })
+     const { documents } = await imported.stats()
+     await imported.close()
+     await other.close()
+     return [seen[0], documents]`,
+  )
+  assert.deepEqual(result, [['BUSY', 0], 1])
+})

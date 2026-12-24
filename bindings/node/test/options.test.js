@@ -53,11 +53,12 @@ test('a store with a function refuses writes that block the event loop', async (
   const check = (error) => error.code === 'INVALID_INPUT' && error.details.field === 'redaction'
   const running = store.putDocument({ id: 'a', text: 'x' })
   assert.throws(() => store.putDocumentSync({ id: 'b', text: 'x' }), check)
-  assert.throws(() => store.deleteSourceSync('a'), check)
   assert.throws(() => store.putDocumentsSync([]), check)
   assert.throws(() => Store.importSync(join(directory, 'b.db'), 'export.jsonl', { redaction }), check)
   assert.equal(store.searchSync({ text: 'nothing' }).length, 0)
   await running
+  // What has nothing to redact needs no function.
+  assert.equal(store.deleteSourceSync('a').passages, 1)
 })
 
 test('an open store with a function does not keep the process running', (t) => {
@@ -98,6 +99,7 @@ test('the tuning reaches the library', async (t) => {
     injectMinTerms: 1,
     askSimilarity: 0,
     injectSimilarity: 0,
+    otherSpeakers: 1,
     candidates: 10,
     candidatesPerSource: 5,
     graphEdges: 2,

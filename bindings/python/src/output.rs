@@ -69,7 +69,7 @@ macro_rules! dataclass {
     )*};
 }
 dataclass! {
-    Context { text, hits }
+    Context { text, hits, confidence }
     CollectionInfo { name, sources }
     Stored { source, created, references, added, unchanged, removed, observations_removed,
         metadata_changed, redacted }

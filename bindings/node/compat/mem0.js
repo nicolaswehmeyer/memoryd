@@ -134,8 +134,13 @@ class Memory {
     }
     const results = await Promise.all(
       hits.map(({ hit, source }) => {
-        const { fused, evidence, similarity } = hit.scores
-        return result(source, Math.max(evidence ?? 0, similarity ?? 0), { fused, evidence, similarity })
+        const { fused, evidence, similarity, confidence } = hit.scores
+        return result(source, Math.max(evidence ?? 0, similarity ?? 0), {
+          fused,
+          evidence,
+          similarity,
+          confidence,
+        })
       }),
     )
     if (results.some(defined) || vector !== undefined || threshold > THRESHOLD) {

@@ -118,8 +118,42 @@ test('hits become text for a prompt', async (t) => {
   const short = await store.render(hits, { budget: 100 })
   assert.ok(short.text.length <= 100 && short.hits.length === 1)
   assert.equal((await store.render(hits, { budget: null })).text, text)
+  assert.equal(context.confidence, Math.max(...hits.map((hit) => hit.scores.confidence ?? 0)))
   assert.deepEqual(await store.render([]), { text: '', hits: [] })
   await assert.rejects(store.render([{ text: 'x' }]), { code: 'INVALID_INPUT', message: /^invalid hits: / })
+})
+
+test('a query can ask for a least confidence', async (t) => {
+  const { store } = await open(t)
+  await store.putTurns('chat', [
+    { role: 'user', text: 'Which heron nests first?' },
+    { role: 'assistant', text: 'The grey one.' },
+  ])
+  const query = { text: 'heron volcano basalt', recent: 0 }
+  const [hit, beside] = await store.search(query)
+  assert.ok(hit.scores.confidence > 0 && beside.scores.confidence === undefined)
+  const sure = await store.search({ ...query, minConfidence: hit.scores.confidence })
+  assert.deepEqual(sure.map(({ reference }) => reference), [hit.reference])
+  assert.deepEqual(await store.search({ ...query, minConfidence: hit.scores.confidence + 0.01 }), [])
+  assert.deepEqual(await store.context({ ...query, minConfidence: 0.5001 }), { text: '', hits: [] })
+  await assert.rejects(store.search({ ...query, minConfidence: NaN }), { message: /^invalid query\.minConfidence: / })
+})
+
+test('a turn of somebody else counts less when the query names a speaker', async (t) => {
+  const scores = async (otherSpeakers) => {
+    const { store } = await open(t, { tuning: { otherSpeakers } })
+    await store.putTurns('chat', [
+      { role: 'user', author: 'Mira', text: 'I painted the fence.' },
+      { role: 'user', author: 'Olin', text: 'I painted the fence.' },
+    ])
+    const hits = await store.search({ text: 'What did Mira paint, the fence?', channels: { neighbours: false } })
+    return hits.map((hit) => [hit.author, hit.scores.fused])
+  }
+  const [[first, best], [, other]] = await scores(undefined)
+  assert.equal(first, 'Mira')
+  assert.ok(other < best)
+  const equal = await scores(1)
+  assert.ok(equal[1][1] / equal[0][1] > other / best)
 })
 
 test('a query for a context has no budget and a limit that fills it', () => {

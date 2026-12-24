@@ -112,6 +112,7 @@ def test_every_option_is_accepted(path: Path) -> None:
         inject_min_terms=1,
         ask_similarity=0,
         inject_similarity=0,
+        other_speakers=1,
         candidates=10,
         candidates_per_source=5,
         graph_edges=2,

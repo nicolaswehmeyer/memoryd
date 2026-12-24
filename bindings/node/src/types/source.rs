@@ -162,8 +162,9 @@ pub struct Deleted {
     pub observations: f64,
     /// Entities, including those that only existed because of a removed observation.
     pub entities: f64,
-    /// True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when a
-    /// reader prevented it. Call `purge` later then; the next deletion and the last close do it as well.
+    /// True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when
+    /// something prevented it, usually a reader. The deletion has happened all the same. Call `purge` later then, which
+    /// also reports trouble with the file; the next deletion and the last close do it as well.
     pub purged: bool,
 }
 

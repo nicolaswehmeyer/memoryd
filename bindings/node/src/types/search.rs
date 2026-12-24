@@ -21,7 +21,8 @@ pub struct Channels {
     /// never adds a hit.
     pub dates: Option<bool>,
     /// The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
-    /// mode `'ask'` also finds turns of its own, unless the query has `minEvidence` or `minSimilarity`.
+    /// mode `'ask'` also finds turns of its own, unless the query has `minEvidence`, `minSimilarity` or
+    /// `minConfidence`.
     pub neighbours: Option<bool>,
 }
 
@@ -200,6 +201,11 @@ pub struct Query {
     /// Without it every similarity is enough in mode `'ask'`, as the best hits come first anyway. Mode `'inject'` takes
     /// the value of `setMinSimilarity`, and without one a vector alone is never enough.
     pub min_similarity: Option<f64>,
+    /// The confidence a hit must have on top of everything else, see `Scores.confidence`. For a caller who would rather
+    /// hear nothing than something beside the point: the result is empty when nothing reaches it. Hits without a
+    /// confidence are left out, which are entities and the turns beside a hit; those of `recent` stay. Every value also
+    /// loses answers, see [docs/design.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/design.md).
+    pub min_confidence: Option<f64>,
     /// The time that decides which facts hold, how far they have faded, and what `last month` in the query means; now
     /// by default.
     #[napi(ts_type = "Date")]
@@ -232,6 +238,7 @@ impl TryFrom<Query> for memoryd::Query {
         set(&mut q.fusion, query.fusion.map(Into::into));
         q.min_evidence = query.min_evidence;
         q.min_similarity = query.min_similarity;
+        q.min_confidence = query.min_confidence;
         q.now = query.now.map(TryInto::try_into).transpose()?;
         Ok(q)
     }
@@ -248,10 +255,11 @@ pub struct Scores {
     pub evidence: Option<f64>,
     /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
-    /// How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. A scale
-    /// that does not depend on the size of the store or on the model: the highest confidence of a result says how well
-    /// the store knows the subject. Similarity counts only after `setMinSimilarity`. Missing for an entity and for a
-    /// source that was only added by `recent`.
+    /// How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. A scale that
+    /// does not depend on the size of the store or on the model: the highest confidence of a result says how well the
+    /// store knows the subject. Similarity counts only after `setMinSimilarity`. It is lower for a turn of somebody
+    /// else when the query names one author. Missing for an entity, for a turn beside a hit and for a source that was
+    /// only added by `recent`.
     pub confidence: Option<f64>,
     /// The score of the reranker, for the passages it was given. Orders them instead of `fused`.
     pub reranked: Option<f64>,
@@ -358,6 +366,9 @@ pub struct Context {
     pub text: String,
     /// The hits that are in the text, best first. The text of the last one is cut where it was cut there.
     pub hits: Vec<Hit>,
+    /// The highest confidence of these hits: how sure it is that the text has what was asked for. When it is very low,
+    /// say so to whoever reads the text, or leave it out. Missing when no hit has one.
+    pub confidence: Option<f64>,
 }
 
 impl From<memoryd::Context> for Context {
@@ -365,6 +376,7 @@ impl From<memoryd::Context> for Context {
         Self {
             text: context.text,
             hits: all(context.hits),
+            confidence: context.confidence,
         }
     }
 }

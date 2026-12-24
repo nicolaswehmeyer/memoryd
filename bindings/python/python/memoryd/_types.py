@@ -165,6 +165,9 @@ class Tuning:
     inject_similarity: float | None = _TUNING["inject_similarity"]
     """The same for mode ``"inject"``. ``None``: the value of :meth:`Store.set_min_similarity`, and never if there is
     none."""
+    other_speakers: float = _TUNING["other_speakers"]
+    """What a turn counts, compared with one of the author the query names, when it is by somebody else, from 0 to 1.
+    Applies when the query names exactly one author of what was found. 1 makes no difference."""
     candidates: int = _TUNING["candidates"]
     """How many candidates each channel hands to the fusion, or as many as :attr:`Query.limit` if that is more."""
     candidates_per_source: int = _TUNING["candidates_per_source"]
@@ -186,11 +189,11 @@ class Options:
     redaction: Literal["default", "off"] | Callable[[str], str] = "default"
     """What happens to secrets in text before it is stored.
 
-    ``"default"`` replaces common secret formats: provider key prefixes, private key blocks, JSON Web Tokens, bearer
-    tokens, credentials in URLs and values after names like ``api_key``. ``"off"`` stores text as given. A function
-    returns the text to store and should be idempotent, because importing an export runs it again. When it raises,
-    nothing is stored and the exception reaches the caller of the write. It must not write to the same store: some
-    writes hold it while they redact, and both would wait forever."""
+    ``"default"`` replaces common secret formats: provider key prefixes, private key blocks, JSON Web Tokens,
+    bearer tokens, credentials in URLs and values after names like ``api_key``. ``"off"`` stores text as given. A
+    function returns the text to store and should be idempotent, because importing an export runs it again. When
+    it raises, nothing is stored and the exception reaches the caller of the write. It can use the store itself,
+    and what it writes is passed to it as well."""
     busy_timeout: float = _DEFAULTS["busy_timeout"]
     """How long a call waits for another process that is writing, in seconds."""
     tuning: Tuning = Tuning()
@@ -296,8 +299,9 @@ class Deleted:
     entities: int
     """Entities, including those that only existed because of a removed observation."""
     purged: bool
-    """True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when a
-    reader prevented it. Call :meth:`Store.purge` later then; the next deletion and the last close do it as well."""
+    """True when the write-ahead log was emptied, so the deleted text is in none of the store's files. False when
+    something prevented it, usually a reader. The deletion has happened all the same. Call :meth:`Store.purge`
+    later then, which also reports trouble with the file; the next deletion and the last close do it as well."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -413,8 +417,9 @@ class Channels:
     """From a time the query names, such as ``in March 2026`` or ``two weeks ago``. Orders what other channels found and
     never adds a hit."""
     neighbours: bool = True
-    """The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
-    mode ``"ask"`` also finds turns of its own, unless the query has ``min_evidence`` or ``min_similarity``."""
+    """The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and
+    in mode ``"ask"`` also finds turns of its own, unless the query has ``min_evidence``, ``min_similarity`` or
+    ``min_confidence``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -506,6 +511,11 @@ class Query:
 
     Without it every similarity is enough in mode ``"ask"``, as the best hits come first anyway. Mode ``"inject"``
     takes the value of :meth:`Store.set_min_similarity`, and without one a vector alone is never enough."""
+    min_confidence: float | None = None
+    """The confidence a hit must have on top of everything else, see :attr:`Scores.confidence`. For a caller who
+    would rather hear nothing than something beside the point: the result is empty when nothing reaches it. Hits
+    without a confidence are left out, which are entities and the turns beside a hit; those of ``recent`` stay.
+    Every value also loses answers; ``docs/design.md`` in the repository has a table of how many."""
     now: datetime | None = None
     """The time that decides which facts hold, how far they have faded, and what ``last month`` in the query means;
     now by default."""
@@ -535,10 +545,11 @@ class Scores:
     similarity: float | None
     """Cosine similarity, if it is among the nearest passages."""
     confidence: float | None
-    """How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. A
-    scale that does not depend on the size of the store or on the model: the highest confidence of a result says
-    how well the store knows the subject. Similarity counts only after :meth:`Store.set_min_similarity`. ``None``
-    for an entity and for a source that was only added by ``Query.recent``."""
+    """How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. A scale that
+    does not depend on the size of the store or on the model: the highest confidence of a result says how well the
+    store knows the subject. Similarity counts only after :meth:`Store.set_min_similarity`. It is lower for a turn
+    of somebody else when the query names one author. ``None`` for an entity, for a turn beside a hit and for a
+    source that was only added by ``Query.recent``."""
     reranked: float | None
     """The score of the reranker, for the passages it was given. Orders them instead of ``fused``."""
 
@@ -607,6 +618,9 @@ class Context:
     """The hits by conversation and day or by document, in the order of their times."""
     hits: list[Hit]
     """The hits that are in the text, best first. The text of the last one is cut where it was cut there."""
+    confidence: float | None
+    """The highest confidence of these hits: how sure it is that the text has what was asked for. When it is very
+    low, say so to whoever reads the text, or leave it out. ``None`` when no hit has one."""
 
 
 @dataclass(frozen=True, slots=True)

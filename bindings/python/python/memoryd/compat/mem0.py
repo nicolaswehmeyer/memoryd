@@ -588,13 +588,18 @@ class _Engine:
         results = []
         for hit, info in hits:
             scores = hit.scores
-            details = {"fused": scores.fused, "evidence": scores.evidence, "similarity": scores.similarity}
+            details = {
+                "fused": scores.fused,
+                "evidence": scores.evidence,
+                "similarity": scores.similarity,
+                "confidence": scores.confidence,
+            }
             result = self._result(info, max(scores.evidence or 0.0, scores.similarity or 0.0), details, search.explain)
             if result is not None:
                 results.append(result)
         if results or vector is not None or search.threshold > _THRESHOLD:
             return {"results": results}
-        nothing = {"fused": 0.0, "evidence": None, "similarity": None}
+        nothing = {"fused": 0.0, "evidence": None, "similarity": None, "confidence": None}
         recent = (self._result(info, 0.0, nothing, search.explain) for info in self._select(selection)[: search.top_k])
         return {"results": [result for result in recent if result is not None]}
 
