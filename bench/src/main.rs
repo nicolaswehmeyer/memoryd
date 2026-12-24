@@ -148,6 +148,9 @@ struct Selection {
     /// Include the arms with vectors.
     #[arg(long)]
     dense: bool,
+    /// Include the arm with a reranker, which takes much longer than all others.
+    #[arg(long, requires = "dense")]
+    rerank: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -184,7 +187,7 @@ fn main() -> Result<()> {
             }
             let embedders = load_embedders(&cli.cache, selection.dense)?;
             let reranker = selection
-                .dense
+                .rerank
                 .then(|| Reranker::load(&cli.cache))
                 .transpose()?;
             let mut all = BTreeMap::from([(run::CURRENT.to_owned(), read_settings(settings)?)]);

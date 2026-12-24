@@ -282,6 +282,9 @@ impl Run<'_> {
             store.clear_vectors()?;
             let storing = embedder.embed_store(&store)?;
             for &arm in Arm::of_model(embedder.model) {
+                if arm == Arm::BgeReranked && self.reranker.is_none() {
+                    continue;
+                }
                 measure(arm, storing, Some(embedder))?;
             }
         }
