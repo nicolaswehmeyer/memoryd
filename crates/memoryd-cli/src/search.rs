@@ -1,0 +1,121 @@
+use clap::Args;
+use memoryd::{Filter, ItemKind, Mode, Query, Reference, SourceKind, Timestamp};
+
+use crate::failure::Failure;
+use crate::input;
+use crate::output::Output;
+use crate::render;
+use crate::store::Location;
+
+/// Search documents, conversations and the graph
+///
+/// Prints the best hits first, and nothing when nothing is good enough.
+#[derive(Args)]
+pub struct Search {
+    /// A question or keywords
+    query: String,
+    /// ask: a good part of the query is enough; inject: most of it, for context nobody asked for
+    #[arg(long, default_value = "ask", value_parser = input::one_of::<Mode>(&["ask", "inject"]), hide_possible_values = true)]
+    mode: Mode,
+    /// Most characters of text to return, all hits together
+    #[arg(long, value_name = "CHARS", default_value_t = Query::DEFAULT_BUDGET)]
+    budget: usize,
+    /// Most hits to return
+    #[arg(long, value_name = "N", default_value_t = Query::DEFAULT_LIMIT)]
+    limit: usize,
+    /// Most passages of the same source
+    #[arg(long, value_name = "N", default_value_t = Query::DEFAULT_PER_SOURCE)]
+    per_source: usize,
+    /// How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
+    #[arg(long, value_name = "SHARE")]
+    min_evidence: Option<f64>,
+    /// Only this kind; can be repeated
+    #[arg(long = "kind", value_name = "KIND", value_parser = input::one_of::<ItemKind>(&["document", "turn", "entity"]))]
+    kinds: Vec<ItemKind>,
+    /// Only this collection; can be repeated
+    #[arg(long = "collection", value_name = "NAME")]
+    collections: Vec<String>,
+    /// Only items from this time on: a date or an RFC 3339 time
+    #[arg(long, value_name = "TIME", value_parser = input::time)]
+    after: Option<Timestamp>,
+    /// Only items from before this time
+    #[arg(long, value_name = "TIME", value_parser = input::time)]
+    before: Option<Timestamp>,
+    /// Add up to N of the most recently updated sources, whatever they are about
+    #[arg(long, value_name = "N", default_value_t = 0, hide_default_value = true)]
+    recent: usize,
+}
+
+impl Search {
+    pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
+        let query = Query {
+            mode: self.mode,
+            budget: self.budget,
+            limit: self.limit,
+            per_source: self.per_source,
+            min_evidence: self.min_evidence,
+            recent: self.recent,
+            filter: Filter {
+                kinds: self.kinds,
+                collections: self.collections,
+                after: self.after,
+                before: self.before,
+                ..Filter::default()
+            },
+            ..Query::new(self.query)
+        };
+        location.with(|store| output.list(&store.search(&query)?, render::hits))
+    }
+}
+
+/// Show an item with what surrounds it
+#[derive(Args)]
+pub struct Open {
+    /// doc:<source>#<n>, turn:<source>#<n> or entity:<id>, as search prints it
+    #[arg(value_name = "REF", value_parser = input::reference)]
+    reference: Reference,
+}
+
+impl Open {
+    pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
+        location.with(|store| output.one(&store.open_item(&self.reference)?, render::item))
+    }
+}
+
+/// Print a whole document or conversation
+///
+/// A document is printed as its text and nothing else. With --json it is one document with its title, collection and
+/// time, and a conversation is one line per turn.
+#[derive(Args)]
+pub struct Show {
+    /// Id of the source, as `memoryd sources` lists it
+    source: String,
+}
+
+impl Show {
+    pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
+        location.with(|store| {
+            let source = store.source(&self.source)?;
+            if source.kind == SourceKind::Document {
+                output.one(&store.document(&self.source)?, render::document)
+            } else {
+                output.list(&store.turns(&self.source)?, |turns| {
+                    render::conversation(&source, turns)
+                })
+            }
+        })
+    }
+}
+
+/// Find the entities a text names
+#[derive(Args)]
+pub struct Link {
+    /// The text to look for names in
+    text: String,
+}
+
+impl Link {
+    pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
+        location.with(|store| output.list(&store.link(&self.text)?, render::mentions))
+    }
+}

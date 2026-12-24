@@ -1,0 +1,136 @@
+//! Finding, listing and measuring the store.
+
+use std::path::PathBuf;
+
+use clap::Args;
+use memoryd::{Filter, Options, Store};
+use serde::Serialize;
+
+use crate::failure::Failure;
+use crate::output::Output;
+use crate::render;
+
+#[derive(Args)]
+pub struct Location {
+    /// The store file
+    #[arg(
+        long = "store",
+        global = true,
+        value_name = "FILE",
+        env = "MEMORYD_STORE",
+        hide_env_values = true,
+        default_value = "./memory.db",
+        display_order = 100
+    )]
+    path: PathBuf,
+}
+
+impl Location {
+    /// Opens a store that has to exist, so that a mistyped path is an error and not an empty store.
+    pub fn open(&self) -> Result<Store, Failure> {
+        if !self.path.exists() {
+            return Err(Failure::Failed(format!(
+                "no store at {}; name one with --store or MEMORYD_STORE, or create it with `memoryd add`",
+                self.path.display()
+            )));
+        }
+        self.open_or_create()
+    }
+
+    pub fn open_or_create(&self) -> Result<Store, Failure> {
+        Ok(Store::open(&self.path, Options::default())?)
+    }
+
+    pub fn import(&self, reader: impl std::io::BufRead) -> Result<Store, Failure> {
+        Ok(Store::import(&self.path, reader, Options::default())?)
+    }
+
+    /// Runs `work` on an existing store.
+    pub fn with<T>(&self, work: impl FnOnce(&Store) -> Result<T, Failure>) -> Result<T, Failure> {
+        let store = self.open()?;
+        let result = work(&store);
+        close(store, result)
+    }
+
+    /// Runs `work` on a store that is created if there is none.
+    pub fn create_with<T>(
+        &self,
+        work: impl FnOnce(&Store) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let store = self.open_or_create()?;
+        let result = work(&store);
+        close(store, result)
+    }
+
+    /// The path as seen from anywhere, for messages.
+    pub fn absolute(&self) -> PathBuf {
+        std::path::absolute(&self.path).unwrap_or_else(|_| self.path.clone())
+    }
+}
+
+/// Closes the store after `result` was worked out with it. Its own error matters more than one from closing.
+pub fn close<T>(store: Store, result: Result<T, Failure>) -> Result<T, Failure> {
+    let closed = store.close();
+    match result {
+        Err(failure @ (Failure::Usage(_) | Failure::Failed(_))) => Err(failure),
+        result => {
+            closed?;
+            result
+        }
+    }
+}
+
+/// Delete a document or conversation and every fact found in it
+#[derive(Args)]
+pub struct Delete {
+    /// Id of the source, as `memoryd sources` lists it
+    source: String,
+}
+
+impl Delete {
+    pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
+        location.with(|store| output.one(&store.delete_source(&self.source)?, render::deleted))
+    }
+}
+
+/// List documents and conversations, most recently updated first
+#[derive(Args)]
+pub struct Sources {
+    /// Only this collection; can be repeated
+    #[arg(long = "collection", value_name = "NAME")]
+    collections: Vec<String>,
+    /// At most this many; all without it
+    #[arg(long, value_name = "N")]
+    limit: Option<usize>,
+}
+
+impl Sources {
+    pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
+        let filter = Filter::default().collections(self.collections);
+        let limit = self.limit.unwrap_or(usize::MAX);
+        location.with(|store| output.list(&store.sources(&filter, limit)?, render::sources))
+    }
+}
+
+pub fn stats(location: &Location, output: Output) -> Result<(), Failure> {
+    location.with(|store| output.one(&store.stats()?, render::stats))
+}
+
+#[derive(Serialize)]
+struct Purged {
+    purged: bool,
+}
+
+pub fn purge(location: &Location, output: Output) -> Result<(), Failure> {
+    location.with(|store| {
+        if !store.purge()? {
+            return Err(Failure::Failed(
+                "another process is still reading the store; purge again when it has finished"
+                    .to_owned(),
+            ));
+        }
+        output.one(&Purged { purged: true }, |_| {
+            "deleted text is in none of the store's files\n".to_owned()
+        })
+    })
+}
