@@ -14,7 +14,8 @@ use crate::store::Location;
 pub struct Search {
     /// A question or keywords
     query: String,
-    /// ask: a good part of the query is enough; inject: most of it, for context nobody asked for
+    /// ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody
+    /// asked for
     #[arg(long, default_value = "ask", value_parser = input::one_of::<Mode>(&["ask", "inject"]), hide_possible_values = true)]
     mode: Mode,
     /// Most characters of text to return, all hits together
@@ -48,7 +49,12 @@ pub struct Search {
 
 impl Search {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
-        let query = Query {
+        let query = self.into_query();
+        location.with(|store| output.list(&store.search(&query)?, render::hits))
+    }
+
+    fn into_query(self) -> Query {
+        Query {
             mode: self.mode,
             budget: self.budget,
             limit: self.limit,
@@ -63,8 +69,7 @@ impl Search {
                 ..Filter::default()
             },
             ..Query::new(self.query)
-        };
-        location.with(|store| output.list(&store.search(&query)?, render::hits))
+        }
     }
 }
 
@@ -117,5 +122,24 @@ pub struct Link {
 impl Link {
     pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
         location.with(|store| output.list(&store.link(&self.text)?, render::mentions))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Arguments {
+        #[command(flatten)]
+        search: Search,
+    }
+
+    #[test]
+    fn the_defaults_are_those_of_the_library() {
+        let arguments = Arguments::parse_from(["search", "heron"]);
+        assert_eq!(arguments.search.into_query(), Query::new("heron"));
     }
 }

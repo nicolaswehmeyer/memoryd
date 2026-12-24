@@ -118,7 +118,7 @@ a hit.
 | `collections` | array of string | `[]` | Only these collections. All collections when empty. |
 | `kinds` | array of `"document"` or `"turn"` or `"entity"` | `[]` | Only these kinds of items. All kinds when empty. |
 | `limit` | integer | `10` | Most hits to return. |
-| `mode` | `"ask"` or `"inject"` | `"ask"` | "ask" answers a question and is lenient. "inject" is strict, for context nobody asked for. |
+| `mode` | `"ask"` or `"inject"` | `"ask"` | "ask" is lenient, for a question somebody asked: a hit needs a good part of what the query says. "inject" is strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words when it is long. |
 | `recent` | integer | `0` | Add up to this many of the most recently updated sources, whatever they are about. |
 
 `Fact` has these fields:
