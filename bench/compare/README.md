@@ -26,4 +26,11 @@ An environment is made with `uv venv --python 3.12 bench/compare/.venv-<name>` a
 `/tmp/memoryd-compare`, so they do not touch files of the user. `--sample 150` (for Node.js the second argument) takes a
 fixed random sample of the histories; smaller samples are part of larger ones. An interrupted run continues.
 
-`answers.py` has a local model answer the questions from what the systems returned, and judge the answers.
+For times, start with an empty home directory: Basic Memory keeps every history in one database there.
+
+`answers.py` has a hosted model answer the questions from what the systems returned, and judge the answers. It and
+`mem0_adapter.py` need an API key of OpenAI in `OPENAI_API_KEY`. mem0 costs about 2 dollars for LoCoMo and 12 for 100
+histories of LongMemEval, the answers about 0.50 for each system on LoCoMo. Nothing more is sent once the ledger in the
+cache reaches `SPENDING_LIMIT`, 38 dollars unless it is set.
+
+`answers_report.py` prints accuracies and intervals, and `tables.py` writes all tables of `docs/comparison.md`.

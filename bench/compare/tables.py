@@ -14,17 +14,21 @@ from pathlib import Path
 from common import CACHE, ROOT
 
 DOCUMENT = ROOT.parent / "docs" / "comparison.md"
-REFERENCE = "final-bge"
+REFERENCE = "release-bge"
 NAMES = {
-    "final": "memoryd, words only",
-    "final-bge": "memoryd + bge-small",
-    "final-bge-reranked": "memoryd + bge-small + reranker",
-    "final:library": "memoryd, words only",
-    "final-bge:library": "memoryd + bge-small",
-    "final-bge-reranked:library": "memoryd + bge-small + reranker",
-    "reworked": "first run: words only",
-    "reworked-bge": "first run: + bge-small",
-    "reworked-bge-reranked": "first run: + bge-small + reranker",
+    "release": "memoryd, words only",
+    "release-bge": "memoryd + bge-small",
+    "release-bge-reranked": "memoryd + bge-small + reranker",
+    "release-bge:library": "memoryd + bge-small (release)",
+    "final": "second version, words only",
+    "final-bge": "second version + bge-small",
+    "final-bge-reranked": "second version + bge-small + reranker",
+    "final:library": "second version, words only",
+    "final-bge:library": "second version + bge-small",
+    "final-bge-reranked:library": "second version + bge-small + reranker",
+    "reworked": "first version, words only",
+    "reworked-bge": "first version + bge-small",
+    "reworked-bge-reranked": "first version + bge-small + reranker",
     "memoryd": "memoryd before the rework",
     "memoryd:default": "memoryd before the rework, ten hits",
     "memoryd-bge": "memoryd before the rework + bge-small",
@@ -107,7 +111,7 @@ def retrieval(scored, split, wanted):
     full = max(system["questions"] for system in scored["systems"])
     rows, by_kind = [], []
     for system in scored["systems"]:
-        if (system["questions"] == full) != wanted or system["label"].startswith("reworked"):
+        if (system["questions"] == full) != wanted or system["label"].startswith(("reworked", "final")):
             continue
         groups = {group["kind"]: group for group in system["groups"] if group["split"] == split}
         group = groups[ALL]
@@ -127,25 +131,21 @@ def retrieval(scored, split, wanted):
     return text
 
 
-def two_runs(scored):
+def runs(scored):
     systems = {system["label"]: system for system in scored["systems"]}
     rows = []
-    for label in ("final", "final-bge", "final-bge-reranked"):
-        cells = [NAMES[label]]
-        groups = []
-        for version in (label.replace("final", "reworked"), label):
-            groups.append(
-                next(g for g in systems[version]["groups"] if g["split"] == "test" and g["kind"] == ALL)["means"]
-            )
-        cells += [f"{groups[0][metric]:.3f} / {groups[1][metric]:.3f}" for metric in METRICS]
-        rows.append(cells)
-    return table(["first run / final code", *METRICS.values()], rows)
+    for label in ("release", "release-bge", "release-bge-reranked"):
+        for version, commit in (("reworked", "6b650f8"), ("final", "ce62a62"), ("release", "33b8894")):
+            groups = systems[label.replace("release", version)]["groups"]
+            means = next(g for g in groups if g["split"] == "test" and g["kind"] == ALL)["means"]
+            rows.append([NAMES[label], f"`{commit}`", *(f"{means[metric]:.3f}" for metric in METRICS)])
+    return table(["", "commit", *METRICS.values()], rows)
 
 
 def cost(scored):
     rows = []
     for system in scored["systems"]:
-        if system["label"].startswith(("reworked", "memoryd-reranked")):
+        if system["label"].startswith(("reworked", "final", "memoryd-reranked")):
             continue
         rows.append(
             [
@@ -170,7 +170,7 @@ def answers(report):
     rows = []
     for row in report["rows"]:
         label = name(row["id"])
-        if row["id"].startswith("final") and ":" not in row["id"]:
+        if row["id"].startswith(("final", "reworked")) and ":" not in row["id"]:
             label += ", common format"
         cells = [label, interval(row["accuracy"])]
         cells.append("-" if row["id"] == "mem0" else interval(row["difference"], sign=True))
@@ -233,7 +233,7 @@ def main():
     for dataset, scored in scores.items():
         parts[f"{dataset}-test"] = retrieval(scored, "test", True)
         parts[f"{dataset}-development"] = retrieval(scored, "development", True)
-        parts[f"{dataset}-runs"] = two_runs(scored)
+        parts[f"{dataset}-runs"] = runs(scored)
         parts[f"{dataset}-answers"] = answers(reports[dataset])
     parts["longmemeval-sample"] = retrieval(scores["longmemeval"], "test", False)
     parts["cost"] = cost(scores["locomo"])
