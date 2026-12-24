@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use memoryd::{Conversation, Document, Mode, Options, Query, Store, Turn};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::embed::{Embedder, Model};
 use crate::memory::{Gates, Settings};
 use crate::metrics::{Metrics, flag, means};
+use crate::provenance::Provenance;
 
 #[derive(Clone, Copy)]
 pub struct Corpus {
@@ -38,12 +40,14 @@ struct Question {
     gold: Vec<String>,
 }
 
-/// Measures recall among the first five hits (`recall@5`) of the questions the corpus answers and how often a search for
-/// one of the others returns nothing (`nothing`).
+/// Measures recall among the first five hits (`recall@5`) and in first place (`first`) of the questions the corpus answers,
+/// the same for those answered by a document (`documents.`), and how often a search for one of the others returns nothing
+/// (`nothing`).
 pub fn measure(
     root: &Path,
     corpus: Corpus,
     settings: &Settings,
+    embedder: Option<&Embedder>,
     mode: Mode,
     gates: Gates,
 ) -> Result<Metrics> {
@@ -54,10 +58,17 @@ pub fn measure(
     for collection in corpus.collections {
         fill(&store, &root, collection)?;
     }
+    if let Some(embedder) = embedder {
+        embedder.embed_store(&store)?;
+    }
     let mut measured = Vec::new();
     for line in fs::read_to_string(root.join("questions.jsonl"))?.lines() {
         let question: Question = serde_json::from_str(line)?;
+        let vector = embedder
+            .map(|embedder| embedder.embed(&question.question))
+            .transpose()?;
         let hits = store.search(&Query {
+            vector,
             mode,
             limit: 5,
             budget: 10_000,
@@ -71,15 +82,81 @@ pub fn measure(
         if question.gold.is_empty() {
             metrics.insert("nothing".to_owned(), flag(hits.is_empty()));
         } else {
-            let found = hits
-                .iter()
-                .flat_map(|hit| std::iter::once(&hit.reference).chain(&hit.merged))
-                .any(|reference| question.gold.contains(&reference.to_string()));
-            metrics.insert("recall@5".to_owned(), flag(found));
+            let place = hits.iter().position(|hit| {
+                std::iter::once(&hit.reference)
+                    .chain(&hit.merged)
+                    .any(|reference| question.gold.contains(&reference.to_string()))
+            });
+            let is_document = question.gold.iter().any(|gold| gold.starts_with("doc:"));
+            for prefix in ["", "documents."].iter().take(1 + usize::from(is_document)) {
+                metrics.insert(format!("{prefix}recall@5"), flag(place.is_some()));
+                metrics.insert(format!("{prefix}first"), flag(place == Some(0)));
+            }
         }
         measured.push(metrics);
     }
     Ok(means(&measured))
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Comparison {
+    pub provenance: Provenance,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Row {
+    pub corpus: String,
+    pub settings: String,
+    pub vectors: Option<Model>,
+    pub ask: Metrics,
+    pub inject: Metrics,
+}
+
+/// The old defaults, the new ones, and the new ones with single constants set back.
+pub fn compare(
+    root: &Path,
+    old: &Settings,
+    new: &Settings,
+    embedders: &[Embedder],
+) -> Result<Comparison> {
+    let mut back = [new.clone(), new.clone(), new.clone(), new.clone()];
+    back[0].per_source = old.per_source;
+    back[1].rrf_k = old.rrf_k;
+    back[2].weights.dense = old.weights.dense;
+    back[3].rrf_k = old.rrf_k;
+    back[3].weights.dense = old.weights.dense;
+    let variants = [
+        ("untuned".to_owned(), old),
+        ("current".to_owned(), new),
+        (format!("current, per_source {}", old.per_source), &back[0]),
+        (format!("current, k {}", old.rrf_k), &back[1]),
+        (format!("current, dense {}", old.weights.dense), &back[2]),
+        (
+            format!("current, k {}, dense {}", old.rrf_k, old.weights.dense),
+            &back[3],
+        ),
+    ];
+    let mut rows = Vec::new();
+    for corpus in CORPORA {
+        for embedder in std::iter::once(None).chain(embedders.iter().map(Some)) {
+            for (name, settings) in &variants {
+                let measure =
+                    |mode| measure(root, corpus, settings, embedder, mode, Gates::default());
+                rows.push(Row {
+                    corpus: corpus.name.to_owned(),
+                    settings: name.clone(),
+                    vectors: embedder.map(|embedder| embedder.model),
+                    ask: measure(Mode::Ask)?,
+                    inject: measure(Mode::Inject)?,
+                });
+            }
+        }
+    }
+    Ok(Comparison {
+        provenance: Provenance::collect()?,
+        rows,
+    })
 }
 
 fn fill(store: &Store, root: &Path, collection: &str) -> Result<()> {

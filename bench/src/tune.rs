@@ -32,6 +32,7 @@ const MIN_GAIN: f64 = 0.002;
 const MAX_LOSS: f64 = 0.002;
 /// One of the answerable questions of each corpus in [`CORPORA`], of which there are 80 and 22.
 const FIXTURE_LOSS: [f64; 2] = [1.0 / 80.0 + 1e-9, 1.0 / 22.0 + 1e-9];
+const NO_PREFIXES: f64 = 100.0;
 const MAX_PASSES: usize = 4;
 /// Values this close to the best one count as equal, and the one with the fewest steps on the grid from the current value is
 /// taken. The benchmarks cannot tell them apart, so there is no reason to go further.
@@ -85,12 +86,14 @@ const RANKING: [Parameter; 9] = [
         get: |s| s.tuning.max_query_terms as f64,
         set: |s, value| s.tuning.max_query_terms = value as usize,
     },
-    // 0 stands for no prefixes.
+    // The last value stands for no prefixes at all.
     Parameter {
         name: "min_prefix_chars",
-        grid: &[0.0, 3.0, 4.0, 5.0, 6.0],
-        get: |s| s.tuning.min_prefix_chars.unwrap_or(0) as f64,
-        set: |s, value| s.tuning.min_prefix_chars = Some(value as usize).filter(|&n| n > 0),
+        grid: &[3.0, 4.0, 5.0, 6.0, NO_PREFIXES],
+        get: |s| s.tuning.min_prefix_chars.map_or(NO_PREFIXES, |n| n as f64),
+        set: |s, value| {
+            s.tuning.min_prefix_chars = (value < NO_PREFIXES).then_some(value as usize);
+        },
     },
     Parameter {
         name: "prefix_weight",
@@ -344,7 +347,8 @@ impl<'a> Tuner<'a> {
 
         let current = best.tuning.evidence_terms;
         let mut balances = Vec::new();
-        for terms in [2, 3, 4, 5, 6, 8] {
+        // Not more than 6, so that three rare words are enough for a pasted page, which neither benchmark has.
+        for terms in 2..=6 {
             let sweep = self.sweep(series(Mode::Ask, terms, 1), &steps, best, stores)?;
             balances.push((terms, most_balanced(&sweep.points)?.balance()));
             sweeps.push(sweep);
@@ -551,8 +555,14 @@ impl<'a> Tuner<'a> {
         };
         let mut fixtures = [0.0; 2];
         for (recall, corpus) in fixtures.iter_mut().zip(CORPORA) {
-            let measured =
-                fixture::measure(self.fixtures, corpus, settings, Mode::Ask, Gates::OPEN)?;
+            let measured = fixture::measure(
+                self.fixtures,
+                corpus,
+                settings,
+                None,
+                Mode::Ask,
+                Gates::OPEN,
+            )?;
             *recall = measured["recall@5"];
         }
         Ok(Score {
@@ -618,8 +628,14 @@ impl<'a> Tuner<'a> {
             // The fixtures have no vectors here.
             if series.model.is_none() {
                 for corpus in CORPORA {
-                    let measured =
-                        fixture::measure(self.fixtures, corpus, &settings, series.mode, gates)?;
+                    let measured = fixture::measure(
+                        self.fixtures,
+                        corpus,
+                        &settings,
+                        None,
+                        series.mode,
+                        gates,
+                    )?;
                     corpora.push(GateCorpus {
                         name: corpus.name.to_owned(),
                         found: measured["recall@5"],
