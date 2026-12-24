@@ -12,7 +12,6 @@ fn packages(features: &[&str]) -> Vec<String> {
             "--format",
             "{p}",
             "--locked",
-            "--offline",
         ])
         .args(features)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
