@@ -1,7 +1,7 @@
 # Adapters
 
 Each adapter runs one other system on the exported benchmarks and writes what it returned; `memoryd-bench score` scores
-all of them, and memoryd, with the same code. Run everything from the root of the repository.
+all of them, and memoryd, with the same code. Run everything from the top folder of the repository.
 
 ```console
 $ alias bench='cargo run --release -p memoryd-bench --features dense --'

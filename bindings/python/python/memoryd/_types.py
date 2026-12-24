@@ -539,14 +539,14 @@ class Scores:
     fused: float
     """The fused score that orders the passages. Only comparable within one search."""
     evidence: float | None
-    """How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to
+    """How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with
     the weight of the query's rarest words. ``None`` when no word matched, or only the name of the turn's author,
     so also for a turn that was found beside another hit."""
     similarity: float | None
     """Cosine similarity, if it is among the nearest passages."""
     confidence: float | None
     """How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. A scale that
-    does not depend on the size of the store or on the model: the highest confidence of a result says how well the
+    does not depend on the store's size or on the model: the highest confidence of a result says how well the
     store knows the subject. Similarity counts only after :meth:`Store.set_min_similarity`. It is lower for a turn
     of somebody else when the query names one author. ``None`` for an entity, for a turn beside a hit and for a
     source that was only added by ``Query.recent``."""

@@ -1,10 +1,11 @@
 //! Long-term memory for AI agents in one local file.
 //!
 //! A [`Store`] keeps documents, conversations and a temporal knowledge graph and searches them together. Text is stored
-//! verbatim and nothing calls a model. A search returns at most as much text as asked for, and nothing at all when no item
-//! contains enough of the query's words. The default threshold is lenient: one matching word can be enough. [`Mode`] and
-//! [`Query::min_evidence`] choose a stricter one. With [vectors](Store::embed_pending) a search also finds what shares no
-//! word with the query, and then returns the nearest passages to every question unless it is strict.
+//! word for word, apart from keys and tokens, which [`Redaction::Default`] replaces, and nothing calls a model. A
+//! search returns at most as much text as asked for, and nothing at all when no item contains enough of the query's
+//! words. The default threshold is lenient: one matching word can be enough. [`Mode`] and [`Query::min_evidence`]
+//! choose a stricter one. With [vectors](Store::embed_pending) a search also finds what shares no word with the query,
+//! and then returns the nearest passages to every question unless it is strict.
 //!
 //! ```
 //! use memoryd::{Document, Object, Observation, Options, Origin, Query, Store};
@@ -48,7 +49,8 @@
 //!
 //! This crate follows semantic versioning with these rules:
 //!
-//! - Types that calls return, and enums, are marked `#[non_exhaustive]` and can grow in a minor release.
+//! - Types that calls return, and enums, are marked `#[non_exhaustive]` and can gain fields or variants in a minor
+//!   release.
 //! - Types that calls take ([`Document`], [`Conversation`], [`Turn`], [`Entity`], [`Observation`], [`RelationSpec`],
 //!   [`PassageVector`], [`Query`], [`Filter`], [`NeighborQuery`], [`Channels`], [`ChannelWeights`], [`Options`]) can get
 //!   new fields in a minor release too. Build them with their constructor and the methods named like the fields. A

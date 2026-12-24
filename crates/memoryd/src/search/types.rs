@@ -487,7 +487,7 @@ impl From<&Self> for Query {
 pub struct Scores {
     /// The fused score that orders the passages. Only comparable within one search.
     pub fused: f64,
-    /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
+    /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with the
     /// weight of the query's rarest words. Neither the length of the passage nor how often a word occurs matters.
     /// `None` when no word matched, or only the name of the turn's author.
     pub evidence: Option<f64>,
@@ -496,7 +496,7 @@ pub struct Scores {
     /// How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. It is lower for a turn
     /// of somebody else when the query names one author. Of the hits
     /// with a confidence around 0.3, about a third held it in the two public benchmarks of this repository. That is a
-    /// statement about those; read it as a scale that does not depend on the size of the store or on the model.
+    /// statement about those; read it as a scale that does not depend on the store's size or on the model.
     ///
     /// The highest confidence of a result says how well the store knows the subject. It tells questions about something
     /// else apart, but much less well those that are nearly about something in the store. Similarity counts only when

@@ -249,7 +249,7 @@ The layers map names and errors and contain no ranking. Decisions with alternati
 
 Tests run the same calls against the original and the layer, and compare shapes or answers: `mem0ai` with a stubbed
 model, `InMemoryStore`, `SQLiteSession` and the file system tools of the Anthropic SDKs. The pinned versions are in the
-dependency group `integrations` of `bindings/python/pyproject.toml` and at the top of the tests of `bindings/node`.
+dependency group `integrations` of `bindings/python/pyproject.toml` and in the first lines of the tests of `bindings/node`.
 
 ## What the API of memoryd took from this
 

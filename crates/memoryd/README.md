@@ -1,7 +1,8 @@
 # memoryd
 
 Long-term memory for AI agents in one local file: documents, conversations and a temporal knowledge graph, searched
-together. Text is stored word for word, nothing calls a language model, and the crate has no network code.
+together. Text is stored word for word, apart from keys and tokens, which are replaced. Nothing calls a language model,
+and the crate has no network code.
 
 ```rust,no_run
 use memoryd::{Document, Options, Query, Store, Timestamp, Turn};
@@ -30,7 +31,7 @@ model behind the trait `Embedder`; `Reranker` is the hook for a second model tha
 contains no model. It bundles SQLite, so building it needs a C compiler, and Rust 1.89 or later.
 
 The default threshold is lenient: one matching word can be enough, and with vectors a search returns the nearest
-passages to every question. The [weak spots](https://github.com/nicolaswehmeyer/memoryd#where-it-is-weak) have the
+passages to every question. See the [limitations](https://github.com/nicolaswehmeyer/memoryd#limitations) for
 measurements.
 
 Within one process, use the file of an open store only through this library: a second copy of SQLite can corrupt it. The

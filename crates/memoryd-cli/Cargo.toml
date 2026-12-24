@@ -10,7 +10,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-# The tests read the fixtures of the repository, which are not part of the package.
+# The tests read the fixtures of the repository, which the package does not contain.
 exclude = ["/tests"]
 
 [[bin]]

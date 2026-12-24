@@ -142,7 +142,7 @@ fn the_strict_gate_wants_more_than_one_word() {
 /// One word asks for one word, whether it is in one passage or in many, in a small store or a large one, in a short turn
 /// or in a long note.
 #[test]
-fn evidence_does_not_depend_on_the_size_of_the_store_or_the_passage() {
+fn evidence_is_the_same_for_every_size_of_store_and_passage() {
     for (count, every) in [(40, 40), (400, 20), (3000, 20), (3000, 5)] {
         let fixture = store();
         let documents: Vec<_> = (0..count)

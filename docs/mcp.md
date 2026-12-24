@@ -56,7 +56,7 @@ fact.
 ### memory_entity
 
 Look up people, projects and other entities of the knowledge graph and the facts about them. Start with "find" if you
-only know a name; it returns ids. Then "neighbors" lists the facts that hold now or at a given time, and "history" shows
+have only a name; it returns ids. Then "neighbors" lists the facts that hold now or at a given time, and "history" shows
 how one relation changed over time and where each fact was found.
 
 | Parameter | Type | Default | Description |

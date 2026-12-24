@@ -370,8 +370,7 @@ const NO_PASSAGE: i64 = -1;
 #[derive(Default)]
 pub(crate) struct VectorCache {
     current: Mutex<Arc<Matrix>>,
-    /// Where the vector of each passage is in the current matrix. Held for as long as it takes to bring the matrix up
-    /// to date; searches that can use the current one do not wait for it.
+    /// Where the vector of each passage is in the current matrix. Held while the matrix is brought up to date; searches that can use the current one do not wait for it.
     slots: Mutex<HashMap<i64, usize>>,
 }
 

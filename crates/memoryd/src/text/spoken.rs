@@ -286,7 +286,7 @@ impl Language {
                     &["dodici"],
                 ],
             },
-            // The days of the week have two words, one of which is also a number.
+            // Weekdays have two words, one of which is also a number.
             Self::Portuguese => Phrases {
                 days: &[("anteontem", -2), ("ontem", -1)],
                 last: &["passada", "passado"],

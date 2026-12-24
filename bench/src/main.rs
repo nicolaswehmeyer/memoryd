@@ -30,7 +30,7 @@ use memory::Settings;
 
 const FIXTURES: &str = "tests/fixtures";
 
-/// Retrieval and speed benchmarks for memoryd. Run from the root of the repository.
+/// Retrieval and speed benchmarks for memoryd. Run from the top folder of the repository.
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]

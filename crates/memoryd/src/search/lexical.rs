@@ -24,8 +24,8 @@
 //!
 //! # Evidence
 //!
-//! The score says which passage is better, not whether it is good. It depends on the length of the passage compared
-//! with the others in the store, and on the size of the store. Evidence therefore leaves out how often and in how long a
+//! The score says which passage is better, not whether it is good. It depends on how long the passage is compared
+//! with the others in the store, and on the store's size. Evidence therefore leaves out how often and in how long a
 //! text a term occurs, and compares what the passage contains with what the query asks for:
 //!
 //! ```text

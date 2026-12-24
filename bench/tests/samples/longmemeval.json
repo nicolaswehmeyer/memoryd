@@ -11,7 +11,7 @@
     "haystack_sessions": [
       [
         {"role": "user", "content": "I started cello lessons last week. How often should I practise?", "has_answer": true},
-        {"role": "assistant", "content": "Twenty minutes a day is a good start.", "has_answer": false}
+        {"role": "assistant", "content": "Start with twenty minutes a day.", "has_answer": false}
       ],
       [
         {"role": "user", "content": "How do I descale a kettle?"},

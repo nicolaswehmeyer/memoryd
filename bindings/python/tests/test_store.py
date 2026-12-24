@@ -222,7 +222,7 @@ def test_hits_become_text_for_a_prompt(store: Store) -> None:
 
     hits = store.search(Query(question).for_context())
     assert store.render(hits) == context
-    assert "\nNate (turn:c-7#1): " in store.render(iter(hits), Rendering(references=True)).text
+    assert "\nMira (turn:c-7#1): " in store.render(iter(hits), Rendering(references=True)).text
     [beside] = [hit for hit in hits if hit.author == "Olin"]
     assert beside.channels == ["neighbours"] and beside.scores.evidence is None
     assert len(store.search(Query(question, channels=Channels(neighbours=False)))) == 1

@@ -127,8 +127,8 @@ pub struct Tuning {
     /// matched in its larger part, a pasted page only in a few rare words.
     pub evidence_terms: usize,
     /// Evidence from 0 to 1 a hit needs in [`Mode::Ask`](crate::Mode::Ask): the weight of the query terms the passage
-    /// contains, relative to the weight of the [`evidence_terms`](Self::evidence_terms) rarest terms of the query.
-    /// A query of one term gives 1, whatever the size of the store and the length of the passage.
+    /// contains, compared with the weight of the [`evidence_terms`](Self::evidence_terms) rarest terms of the query.
+    /// A query of one term gives 1, however large the store and however long the passage.
     pub ask_gate: f64,
     /// The same threshold for [`Mode::Inject`](crate::Mode::Inject).
     pub inject_gate: f64,

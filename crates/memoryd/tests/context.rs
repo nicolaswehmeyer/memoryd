@@ -18,7 +18,7 @@ fn hits_stand_below_what_they_come_from_in_the_order_of_time() {
     ];
     s.put_turns(Conversation::new("late").title("Plans"), &late)
         .unwrap();
-    let early = [turn("user", day(5), "I signed up for the regatta yesterday.").author("Bram")];
+    let early = [turn("user", day(5), "I entered the regatta yesterday.").author("Bram")];
     s.put_turns("early", &early).unwrap();
     let text = "# Regatta\n\n## Rules\n\nThe regatta starts at nine, as decided last week.";
     s.put_document(&document("rules", "Regatta", text)).unwrap();
@@ -34,7 +34,7 @@ fn hits_stand_below_what_they_come_from_in_the_order_of_time() {
          ## Facts about regatta\n\
          regatta starts nine (2026-01-03)\n\n\
          ## Conversation, Monday, 2026-01-05\n\
-         Bram: I signed up for the regatta yesterday [2026-01-04].\n\n\
+         Bram: I entered the regatta yesterday [2026-01-04].\n\n\
          ## Plans, Friday, 2026-01-09\n\
          Mira: The regatta was moved.\n\
          assistant: Noted.\n\
