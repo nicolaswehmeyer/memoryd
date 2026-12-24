@@ -67,6 +67,7 @@ struct Readme;
 mod db;
 mod error;
 mod graph;
+mod hooks;
 mod item;
 mod model;
 mod options;
@@ -86,6 +87,7 @@ pub use graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Object, Observation, Observed,
     Origin, RelationKind, RelationSpec,
 };
+pub use hooks::{Embedder, ModelError, Reranker};
 pub use item::{EntityItem, Item, Passage, PassageItem, StoredTurn, TurnItem};
 pub use model::{
     Conversation, Deleted, Document, Filter, ItemKind, SourceInfo, SourceKind, Stats, Stored, Turn,

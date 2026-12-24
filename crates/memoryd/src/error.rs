@@ -34,10 +34,10 @@ pub enum Error {
         /// | [`Observation`](crate::Observation) | `observation.subject`, `observation.relation`, `observation.object`, `observation.weight` |
         /// | [`RelationSpec`](crate::RelationSpec) | `relation.name`, `relation.half_life_days` |
         /// | [`PassageVector`](crate::PassageVector) | `vector.vector`, `vector.model` |
-        /// | [`Query`](crate::Query) | `query.vector`, `query.fusion`, `query.min_evidence`, `query.min_similarity` |
+        /// | [`Query`](crate::Query) | `query.vector`, `query.limit`, `query.fusion`, `query.min_evidence`, `query.min_similarity` |
         /// | [`Tuning`](crate::Tuning) | `tuning` or `tuning.<field>` |
         /// | the arguments of [`merge`](crate::Store::merge) and [`unmerge`](crate::Store::unmerge) | `merge.duplicate` |
-        /// | any other single argument | `path`, `reference`, `timestamp`, `source` |
+        /// | any other single argument | `path`, `reference`, `timestamp`, `source`, `similarity` |
         field: Cow<'static, str>,
         /// What is wrong with it.
         reason: String,
@@ -79,6 +79,10 @@ pub enum Error {
     /// The caller's [`Redactor`](crate::Redactor) failed. Nothing was stored.
     #[error("the redaction hook failed: {0}")]
     Redaction(#[source] Box<dyn std::error::Error + Send + Sync>),
+
+    /// The caller's [`Embedder`](crate::Embedder) or [`Reranker`](crate::Reranker) failed.
+    #[error("the model failed: {0}")]
+    Model(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// The file is a database, but not one written by memoryd, or it is not a database at all.
     #[error("{} is not a memoryd store", .0.display())]

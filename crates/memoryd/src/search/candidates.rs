@@ -73,6 +73,12 @@ impl Candidate {
         self.kind.item(&self.source, self.n)
     }
 
+    pub(super) fn text(&self, connection: &Connection) -> Result<String> {
+        Ok(connection
+            .prepare_cached("SELECT text FROM passages WHERE id = ?1")?
+            .query_row([self.id], |row| row.get(0))?)
+    }
+
     pub(super) fn item_kind(&self) -> ItemKind {
         match self.kind {
             SourceKind::Document => ItemKind::Document,

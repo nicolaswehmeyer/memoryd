@@ -1,7 +1,7 @@
 mod common;
 
 use common::{document, paragraph, store, turn};
-use memoryd::{Channels, Document, Error, Missing, PassageVector, Query};
+use memoryd::{Channels, Document, Embedder, Error, Missing, ModelError, PassageVector, Query};
 
 fn vector(reference: &str, part: u32, vector: &[f32]) -> PassageVector {
     PassageVector {
@@ -261,4 +261,66 @@ fn the_threshold_belongs_to_the_model() {
     fixture.store.clear_vectors().unwrap();
     put("n");
     assert_eq!(recorded(), None);
+}
+
+/// Looks for a word; the vector says whether it is there.
+struct Spotter;
+
+impl Embedder for Spotter {
+    fn model(&self) -> &str {
+        "spotter"
+    }
+
+    fn embed_passages(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
+        texts.iter().map(|text| self.embed_query(text)).collect()
+    }
+
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>, ModelError> {
+        let found = |word| f32::from(u8::from(text.contains(word)));
+        Ok(vec![found("Mira"), found("heron"), 0.5])
+    }
+}
+
+#[test]
+fn an_embedder_gives_every_passage_a_vector() {
+    let fixture = store();
+    let turns: Vec<_> = (0..300)
+        .map(|n| turn("user", common::day(1), &format!("Line {n}.")).author("Bram"))
+        .collect();
+    fixture.store.put_turns("log", &turns).unwrap();
+    let turns = [turn("user", common::day(2), "I moved.").author("Mira")];
+    fixture.store.put_turns("chat", &turns).unwrap();
+    assert_eq!(fixture.store.embed_pending(&Spotter).unwrap(), 301);
+    assert_eq!(fixture.store.embed_pending(&Spotter).unwrap(), 0);
+    let vector = Spotter.embed_query("Mira").unwrap();
+    let hits = fixture.store.search(Query::new("").vector(vector)).unwrap();
+    assert_eq!(hits[0].reference.to_string(), "turn:chat#0");
+}
+
+#[test]
+fn an_embedder_can_fail() {
+    struct Broken(bool);
+    impl Embedder for Broken {
+        fn model(&self) -> &str {
+            "broken"
+        }
+        fn embed_passages(&self, _: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
+            if self.0 {
+                Ok(Vec::new())
+            } else {
+                Err("no such file".into())
+            }
+        }
+        fn embed_query(&self, _: &str) -> Result<Vec<f32>, ModelError> {
+            Err("no such file".into())
+        }
+    }
+    let fixture = store();
+    assert_eq!(fixture.store.embed_pending(&Broken(false)).unwrap(), 0);
+    fixture.store.put_document(&document("a", "", "a")).unwrap();
+    for broken in [Broken(false), Broken(true)] {
+        let failed = fixture.store.embed_pending(&broken);
+        assert!(matches!(failed, Err(Error::Model(_))));
+    }
+    assert_eq!(fixture.store.stats().unwrap().vectors, 0);
 }

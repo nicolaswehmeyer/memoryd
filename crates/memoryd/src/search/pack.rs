@@ -169,7 +169,7 @@ impl<'a> Packer<'a> {
 
     /// Adds a passage to a hit, unless the hit then does not fit any more.
     fn extend(&mut self, group: usize, candidate: &Rc<Candidate>) -> Result<()> {
-        let text = self.text_of(candidate)?;
+        let text = candidate.text(self.connection)?;
         let group = &mut self.groups[group];
         let place = group
             .passages
@@ -193,7 +193,9 @@ impl<'a> Packer<'a> {
             return Ok(());
         }
         let passages = match &found.item {
-            Item::Passage(candidate) => vec![(Rc::clone(candidate), self.text_of(candidate)?)],
+            Item::Passage(candidate) => {
+                vec![(Rc::clone(candidate), candidate.text(self.connection)?)]
+            }
             Item::Entity(_) => Vec::new(),
         };
         let mut text = match &found.item {
@@ -223,12 +225,5 @@ impl<'a> Packer<'a> {
             truncated,
         });
         Ok(())
-    }
-
-    fn text_of(&self, candidate: &Candidate) -> Result<String> {
-        Ok(self
-            .connection
-            .prepare_cached("SELECT text FROM passages WHERE id = ?1")?
-            .query_row([candidate.id], |row| row.get(0))?)
     }
 }

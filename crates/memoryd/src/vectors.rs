@@ -78,14 +78,29 @@ impl PendingVector {
     ///
     /// Models that want an instruction in front of a passage get it before this text.
     pub fn text_to_embed(&self) -> String {
-        let text = self.text.trim();
-        if let Some(author) = &self.author {
-            return format!("{author}: {text}");
-        }
-        let heading = Some(self.heading.as_str()).filter(|heading| !heading.is_empty());
-        let above = self.title.as_deref().into_iter().chain(heading);
-        above.chain([text]).collect::<Vec<_>>().join("\n")
+        with_context(
+            self.author.as_deref(),
+            self.title.as_deref(),
+            &self.heading,
+            &self.text,
+        )
     }
+}
+
+/// A passage as a model should see it, see [`PendingVector::text_to_embed`].
+pub(crate) fn with_context(
+    author: Option<&str>,
+    title: Option<&str>,
+    heading: &str,
+    text: &str,
+) -> String {
+    let text = text.trim();
+    if let Some(author) = author {
+        return format!("{author}: {text}");
+    }
+    let heading = Some(heading).filter(|heading| !heading.is_empty());
+    let above = title.into_iter().chain(heading);
+    above.chain([text]).collect::<Vec<_>>().join("\n")
 }
 
 pub(crate) fn put(connection: &Connection, model: &str, vectors: &[PassageVector]) -> Result<()> {

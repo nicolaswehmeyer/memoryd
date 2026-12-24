@@ -2,8 +2,8 @@ mod common;
 
 use common::{Fixture, day, document, paragraph, references, store, turn};
 use memoryd::{
-    Channel, Channels, Document, Entity, Error, Filter, Fusion, ItemKind, Language, Mode, Object,
-    Observation, Options, Origin, PassageVector, Query, Tuning, Turn,
+    Channel, Channels, Document, Entity, Error, Filter, Fusion, ItemKind, Language, Mode,
+    ModelError, Object, Observation, Options, Origin, PassageVector, Query, Reranker, Tuning, Turn,
 };
 
 fn small_store() -> Fixture {
@@ -867,4 +867,71 @@ fn a_query_in_json_may_be_partial_but_not_misspelt() {
     ] {
         assert!(parse(wrong).is_err(), "{wrong}");
     }
+}
+
+/// Scores by the number of words, and remembers what it was asked.
+#[derive(Default)]
+struct Longest(std::cell::RefCell<Vec<String>>);
+
+impl Reranker for Longest {
+    fn score(&self, _: &str, passages: &[String]) -> Result<Vec<f64>, ModelError> {
+        self.0.borrow_mut().extend_from_slice(passages);
+        let words = |text: &String| text.split_whitespace().count() as f64;
+        Ok(passages.iter().map(words).collect())
+    }
+}
+
+#[test]
+fn a_reranker_orders_the_first_passages_and_adds_none() {
+    let fixture = store();
+    let texts = [
+        "Heron.",
+        "A heron nests.",
+        "The heron is by the pond again.",
+        "Nothing about birds.",
+    ];
+    let turns = texts.map(|text| turn("user", common::day(1), text).author("Mira"));
+    fixture.store.put_turns("pond", &turns).unwrap();
+    let plain = references(&fixture.search("heron"));
+    assert_eq!(plain.len(), 3);
+    let reranked = |depth, budget| {
+        let model = Longest::default();
+        let query = Query::new("heron").budget(budget);
+        let hits = fixture.store.search_reranked(query, &model, depth).unwrap();
+        (hits, model.0.into_inner())
+    };
+    let (hits, seen) = reranked(10, 4000);
+    assert_eq!(
+        references(&hits),
+        ["turn:pond#2", "turn:pond#1", "turn:pond#0"]
+    );
+    assert_eq!(hits[0].scores.reranked, Some(8.0));
+    assert!(seen.contains(&"Mira: A heron nests.".to_owned()));
+    // The new order decides what gets into the budget.
+    assert_eq!(references(&reranked(10, 31).0), ["turn:pond#2"]);
+    // What it was not given stays behind, in its old order.
+    let (hits, seen) = reranked(1, 4000);
+    assert_eq!((references(&hits), seen.len()), (plain.clone(), 1));
+    assert_eq!(hits[1].scores.reranked, None);
+    assert_eq!(references(&reranked(0, 4000).0), plain);
+}
+
+#[test]
+fn a_reranker_has_to_score_everything() {
+    struct Fixed(Vec<f64>);
+    impl Reranker for Fixed {
+        fn score(&self, _: &str, _: &[String]) -> Result<Vec<f64>, ModelError> {
+            Ok(self.0.clone())
+        }
+    }
+    let fixture = small_store();
+    for scores in [vec![], vec![f64::NAN; fixture.search("trellis").len()]] {
+        let failed = fixture.store.search_reranked("trellis", &Fixed(scores), 50);
+        assert!(matches!(failed, Err(Error::Model(_))));
+    }
+    // It is not asked about nothing.
+    let nothing = fixture
+        .store
+        .search_reranked("zeppelin", &Fixed(vec![1.0]), 50);
+    assert!(nothing.unwrap().is_empty());
 }

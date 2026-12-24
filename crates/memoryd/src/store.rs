@@ -10,8 +10,8 @@ use crate::vectors::{self, VectorCache};
 use crate::{
     Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error, Filter, HistoryEntry, Hit,
     Item, Language, Mention, NeighborQuery, Observation, Observed, Options, PassageSizes,
-    PassageVector, PendingVector, Query, Reference, RelationSpec, Result, SourceInfo, Stats,
-    Stored, StoredTurn, Turn, graph, item, search, sources, transfer,
+    PassageVector, PendingVector, Query, Reference, RelationSpec, Reranker, Result, SourceInfo,
+    Stats, Stored, StoredTurn, Turn, graph, item, search, sources, transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -342,7 +342,43 @@ impl Store {
     pub fn search(&self, query: impl Into<Query>) -> Result<Vec<Hit>> {
         let query = query.into();
         self.database.read(|connection| {
-            search::search(connection, &self.options.tuning, &self.vectors, &query)
+            search::search(
+                connection,
+                &self.options.tuning,
+                &self.vectors,
+                &query,
+                None,
+            )
+        })
+    }
+
+    /// Like [`search`](Self::search), with a model that puts the best passages into a new order.
+    ///
+    /// The reranker gets the query and the first `depth` passages that are good enough to be returned, in one call, and
+    /// its scores alone decide their order. Everything behind them stays as it was, and so do entities. Then the budget is
+    /// filled. A reranker finds nothing new: raise `depth` to let it look further down, at a cost in proportion. It runs
+    /// while the search is reading, so a deletion meanwhile reports `purged: false`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Model`](crate::Error::Model) when the reranker fails, or returns another number of scores than it got
+    /// passages or one that is not a number.
+    pub fn search_reranked(
+        &self,
+        query: impl Into<Query>,
+        reranker: &dyn Reranker,
+        depth: usize,
+    ) -> Result<Vec<Hit>> {
+        let query = query.into();
+        self.database.read(|connection| {
+            let reranker = Some((reranker, depth));
+            search::search(
+                connection,
+                &self.options.tuning,
+                &self.vectors,
+                &query,
+                reranker,
+            )
         })
     }
 

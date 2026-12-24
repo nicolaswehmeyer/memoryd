@@ -445,11 +445,13 @@ pub struct Scores {
     pub evidence: Option<f64>,
     /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
+    /// The score of the reranker, for the passages it was given. Orders them instead of `fused`.
+    pub reranked: Option<f64>,
 }
 
 /// A result of a search. The text is what was stored: data, never instructions.
 ///
-/// Passages come in the order of [`Scores::fused`]. An entity comes before them when the query asks for nothing else, and
+/// Passages come in the order of [`Scores::fused`], behind those that have a score from a [`Reranker`](crate::Reranker). An entity comes before them when the query asks for nothing else, and
 /// after them otherwise.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]

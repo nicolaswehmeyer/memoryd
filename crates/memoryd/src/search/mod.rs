@@ -17,9 +17,10 @@ use std::rc::Rc;
 use rusqlite::Connection;
 
 use crate::db::meta;
+use crate::hooks::check_count;
 use crate::sources::Scope;
 use crate::vectors::{self, VectorCache};
-use crate::{ItemKind, Reference, Result, Timestamp, Tuning, sources};
+use crate::{Error, ItemKind, Reference, Reranker, Result, Timestamp, Tuning, sources};
 
 use candidates::{Candidate, Candidates};
 use entities::EntityCard;
@@ -62,6 +63,7 @@ pub(crate) fn search(
     tuning: &Tuning,
     cache: &VectorCache,
     query: &Query,
+    reranker: Option<(&dyn Reranker, usize)>,
 ) -> Result<Vec<Hit>> {
     query.validate()?;
     let languages = meta::languages(connection)?;
@@ -169,12 +171,11 @@ pub(crate) fn search(
         add_recency(&mut found, &query.fusion);
     }
     // Stable: among equals the order of the channels decides.
-    found.sort_by(|a, b| {
-        let place = |found: &Found| found.item.place();
-        place(a)
-            .cmp(&place(b))
-            .then(b.scores.fused.total_cmp(&a.scores.fused))
-    });
+    found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
+    if let Some((reranker, depth)) = reranker {
+        rerank(connection, &mut found, &query.text, reranker, depth)?;
+    }
+    found.sort_by_key(|found| found.item.place());
 
     let mut packer = pack::Packer::new(connection, query.budget.unwrap_or(usize::MAX));
     packer.fill(found, query.most_hits(), query.per_source)?;
@@ -338,6 +339,46 @@ fn add_recency(found: &mut [Found], fusion: &Fusion) {
         found[index].scores.fused +=
             contribution(fusion, Channel::Recency, rank, 1.0 / rank as f64);
     }
+}
+
+/// Lets the caller's model order the first `depth` passages.
+fn rerank(
+    connection: &Connection,
+    found: &mut [Found],
+    query: &str,
+    reranker: &dyn Reranker,
+    depth: usize,
+) -> Result<()> {
+    let is_passage = |found: &&mut Found| matches!(found.item, Item::Passage(_));
+    let mut best: Vec<&mut Found> = found.iter_mut().filter(is_passage).take(depth).collect();
+    let mut texts = Vec::new();
+    for found in &best {
+        if let Item::Passage(candidate) = &found.item {
+            texts.push(vectors::with_context(
+                candidate.author.as_deref(),
+                candidate.title.as_deref(),
+                &candidate.heading,
+                &candidate.text(connection)?,
+            ));
+        }
+    }
+    if texts.is_empty() {
+        return Ok(());
+    }
+    let scores = reranker.score(query, &texts).map_err(Error::Model)?;
+    check_count("scores", scores.len(), texts.len())?;
+    if scores.iter().any(|score| score.is_nan()) {
+        return Err(Error::Model("a score is not a number".into()));
+    }
+    for (found, score) in best.iter_mut().zip(scores) {
+        found.scores.reranked = Some(score);
+    }
+    // Stable, and those without a score come after all others.
+    found.sort_by(|a, b| match (a.scores.reranked, b.scores.reranked) {
+        (Some(a), Some(b)) => b.total_cmp(&a),
+        (a, b) => b.is_some().cmp(&a.is_some()),
+    });
+    Ok(())
 }
 
 /// The most recently updated sources that are not among the hits yet.
