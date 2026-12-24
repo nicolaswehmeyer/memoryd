@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,8 @@ use crate::store::{self, Location};
 
 /// Write the whole store as JSON Lines
 ///
-/// `memoryd import` reads it back with the same references. Prints the counts when it writes to a file.
+/// `memoryd import` reads it back with the same references. Prints the counts when it writes to a file, which on Unix only
+/// its owner can read.
 #[derive(Args)]
 pub struct Export {
     /// A new file; stdout without it
@@ -33,8 +34,13 @@ impl Export {
 }
 
 fn export_to(store: &Store, path: &Path) -> Result<(), Failure> {
+    let mut options = OpenOptions::new();
     // An existing file could be the only backup, or the store itself.
-    let file = File::create_new(path).map_err(|error| match error.kind() {
+    options.write(true).create_new(true);
+    // An export holds everything the store does, so it is as private as the store.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path).map_err(|error| match error.kind() {
         io::ErrorKind::AlreadyExists => Failure::Failed(format!(
             "{} already exists; choose a new file",
             path.display()

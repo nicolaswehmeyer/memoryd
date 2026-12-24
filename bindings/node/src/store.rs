@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Write};
 
 use memoryd::{Conversation as Target, Error};
@@ -250,8 +250,8 @@ impl Store {
         self.blocking(&env, |store| store.purge())
     }
 
-    /// Writes everything as JSON Lines to a new file, from one consistent snapshot. `Store.import` reads it back. Fails
-    /// if the file exists.
+    /// Writes everything as JSON Lines to a new file, from one consistent snapshot. `Store.import` reads it back. On
+    /// Unix only its owner can read the file. Fails if it exists.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn export(&self, file: String) -> Promised<()> {
         self.later(move |store| export(store, &file))
@@ -914,9 +914,13 @@ fn neighbors(
     Ok(all(store.neighbors(entity, &query)?))
 }
 
-/// Never overwrites a file, which could be the store itself.
+/// Never overwrites a file, which could be the store itself. The new one is as private as the store.
 fn export(store: &memoryd::Store, file: &str) -> memoryd::Result<()> {
-    let mut writer = BufWriter::new(File::create_new(file)?);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut writer = BufWriter::new(options.open(file)?);
     store.export(&mut writer)?;
     Ok(writer.flush()?)
 }

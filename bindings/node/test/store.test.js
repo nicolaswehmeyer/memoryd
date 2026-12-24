@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { readFileSync } = require('node:fs')
+const { readFileSync, statSync } = require('node:fs')
 const { join } = require('node:path')
 const { test } = require('node:test')
 
@@ -444,6 +444,7 @@ test('an export can be imported into a new store', async (t) => {
   const lines = readFileSync(file, 'utf8').trim().split('\n')
   assert.ok(lines.length > 1 && lines.every((line) => typeof JSON.parse(line) === 'object'))
   await assert.rejects(store.export(file), { code: 'IO' })
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
 
   const copy = closing(t, await Store.import(join(directory, 'copy.db'), file))
   assert.deepEqual(await copy.source('a'), await store.source('a'))

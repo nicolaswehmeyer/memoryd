@@ -206,8 +206,8 @@ export declare class Store {
   /** Like `purge`, but blocks the event loop. */
   purgeSync(): boolean
   /**
-   * Writes everything as JSON Lines to a new file, from one consistent snapshot. `Store.import` reads it back. Fails
-   * if the file exists.
+   * Writes everything as JSON Lines to a new file, from one consistent snapshot. `Store.import` reads it back. On
+   * Unix only its owner can read the file. Fails if it exists.
    */
   export(file: string): Promise<void>
   /** Like `export`, but blocks the event loop. */
@@ -979,7 +979,7 @@ export interface Scores {
   /** The fused score that orders the passages. Only comparable within one search. */
   fused: number
   /**
-   * How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, relative to the
+   * How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with the
    * weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so also
    * for a turn that was found beside another hit.
    */
@@ -988,7 +988,7 @@ export interface Scores {
   similarity?: number
   /**
    * How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. A scale that
-   * does not depend on the size of the store or on the model: the highest confidence of a result says how well the
+   * does not depend on the store's size or on the model: the highest confidence of a result says how well the
    * store knows the subject. Similarity counts only after `setMinSimilarity`. It is lower for a turn of somebody
    * else when the query names one author. Missing for an entity, for a turn beside a hit and for a source that was
    * only added by `recent`.

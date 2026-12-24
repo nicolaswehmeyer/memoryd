@@ -640,6 +640,17 @@ fn deleting_a_source_deletes_its_facts() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn only_the_owner_can_read_an_export() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new();
+    observe_moves(&sandbox);
+    sandbox.text(&["export", "backup.jsonl"]);
+    let metadata = std::fs::metadata(sandbox.path("backup.jsonl")).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+}
+
 #[test]
 fn an_export_imports_into_the_same_store() {
     let sandbox = Sandbox::new();
