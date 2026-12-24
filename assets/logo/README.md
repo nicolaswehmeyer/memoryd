@@ -45,3 +45,6 @@ Keep the proportions, spacing and direction intact. Avoid extra nodes, shadows,
 outlines and gradients. Do not retype the wordmark or place it over a busy image.
 
 `social.svg` is a 1280 × 640 preview on Paper. Only the caption uses system fonts.
+
+`logo.png` and `logo-dark.png` are for the README. They show the logos at twice
+the displayed size of 315 × 58 px, on a transparent background.

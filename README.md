@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
-  <img src="assets/logo/logo.svg" alt="memoryd" width="315">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.png">
+  <img src="assets/logo/logo.png" alt="memoryd" width="315" height="58">
 </picture>
 
 [![CI](https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml)
