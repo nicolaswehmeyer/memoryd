@@ -398,8 +398,9 @@ commands and the results.
   the report.
 - **A synthetic fixture** in the repository for CI: quality floors that fail the build on regression.
 
-These are retrieval numbers. They are not comparable to question-answering accuracy that other projects publish,
-and the README says so next to its numbers. There is no harness for question answering.
+These are retrieval numbers. They are not comparable to question-answering accuracy that other projects publish.
+Answers are measured separately: `docs/comparison.md` puts memoryd and other memory systems before the same answering
+model and the same judge, with the same amount of context.
 
 ## Security and privacy
 
