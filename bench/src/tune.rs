@@ -32,6 +32,9 @@ const MIN_GAIN: f64 = 0.002;
 const MAX_LOSS: f64 = 0.002;
 /// One of the answerable questions of each corpus in [`CORPORA`], of which there are 80 and 22.
 const FIXTURE_LOSS: [f64; 2] = [1.0 / 80.0 + 1e-9, 1.0 / 22.0 + 1e-9];
+/// Share of the questions a corpus knows nothing about that must bring up nothing in `Mode::Inject`. Text nobody asked for
+/// costs more when it is wrong than when it is missing.
+const INJECT_SILENCE: f64 = 0.95;
 const NO_PREFIXES: f64 = 100.0;
 const MAX_PASSES: usize = 4;
 /// Values this close to the best one count as equal, and the one with the fewest steps on the grid from the current value is
@@ -361,19 +364,19 @@ impl<'a> Tuner<'a> {
             .context("no gates were tried")?;
         best.tuning.ask_gate = highest_harmless(&asked.points)?.gate;
 
-        let mut balances = Vec::new();
+        let mut choice: Option<(usize, f64, f64)> = None;
         for min_terms in 1..=3 {
             let sweep = self.sweep(series(Mode::Inject, terms, min_terms), &steps, best, stores)?;
-            balances.push((min_terms, most_balanced(&sweep.points)?.balance()));
+            if let Some(point) = most_found_in_silence(&sweep.points)
+                && choice.is_none_or(|(_, _, found)| point.found() > found)
+            {
+                choice = Some((min_terms, point.gate, point.found()));
+            }
             sweeps.push(sweep);
         }
-        let min_terms = closest(&balances, best.tuning.inject_min_terms);
+        let (min_terms, gate, _) = choice.context("no gate keeps injection silent enough")?;
         best.tuning.inject_min_terms = min_terms;
-        let injected = sweeps
-            .iter()
-            .find(|sweep| sweep.series.mode == Mode::Inject && sweep.series.min_terms == min_terms)
-            .context("no gates were tried")?;
-        best.tuning.inject_gate = most_balanced(&injected.points)?.gate;
+        best.tuning.inject_gate = gate;
 
         let mut thresholds = Vec::new();
         // Above 1 no vector is similar enough, which is the same as no threshold.
@@ -385,9 +388,17 @@ impl<'a> Tuner<'a> {
                     ..series(mode, terms, if mode == Mode::Ask { 1 } else { min_terms })
                 };
                 let sweep = self.sweep(series, &steps, best, stores)?;
-                let best = most_balanced(&sweep.points)?;
                 let without = sweep.points.last().context("no gates were tried")?;
-                let is_better = best.balance() >= without.balance() + MIN_GAIN;
+                let (best, is_better) = match mode {
+                    Mode::Inject => {
+                        let best = most_found_in_silence(&sweep.points).unwrap_or(without);
+                        (best, best.found() >= without.found() + MIN_GAIN)
+                    }
+                    _ => {
+                        let best = most_balanced(&sweep.points)?;
+                        (best, best.balance() >= without.balance() + MIN_GAIN)
+                    }
+                };
                 thresholds.push(Threshold {
                     model: embedder.model,
                     mode,
@@ -749,6 +760,12 @@ impl<'a> Tuner<'a> {
 }
 
 impl GatePoint {
+    /// Mean of the questions found, over the corpora.
+    pub fn found(&self) -> f64 {
+        let sum: f64 = self.corpora.iter().map(|corpus| corpus.found).sum();
+        sum / self.corpora.len() as f64
+    }
+
     /// Mean of questions found and foreign questions kept out, over the corpora.
     pub fn balance(&self) -> f64 {
         let sum: f64 = self
@@ -758,6 +775,23 @@ impl GatePoint {
             .sum();
         sum / self.corpora.len() as f64
     }
+}
+
+/// Of the gates that keep [`INJECT_SILENCE`] on every corpus the one that finds most, of equal ones the lowest.
+fn most_found_in_silence(points: &[GatePoint]) -> Option<&GatePoint> {
+    points
+        .iter()
+        .filter(|point| {
+            let mut corpora = point.corpora.iter();
+            corpora.all(|corpus| corpus.foreign_nothing >= INJECT_SILENCE)
+        })
+        .reduce(|best, point| {
+            if point.found() > best.found() {
+                point
+            } else {
+                best
+            }
+        })
 }
 
 /// The current value, unless another one has a balance better by [`MIN_GAIN`]; then the closest of those within [`TIE`] of
@@ -862,6 +896,8 @@ mod tests {
         ];
         assert_eq!(highest_harmless(&points).unwrap().gate, 0.1);
         assert_eq!(most_balanced(&points).unwrap().gate, 0.3);
+        assert_eq!(most_found_in_silence(&points).unwrap().gate, 0.4);
+        assert!(most_found_in_silence(&points[..4]).is_none());
     }
 
     #[test]
