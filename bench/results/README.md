@@ -15,3 +15,7 @@ A folder is named after the day and the commit of the run that created it. Every
   repeated.
 - `2026-12-24-9faaae319e/speed.json`: only the harness changed between the two commits, not the library, so the speed
   was not measured again. The speed of the released code is in `2026-12-24-9d43729aa7/speed.json`.
+
+The `sources` value under `provenance` is a hash of the source files as they were when the run started. Example
+sentences in comments, tests and documents of those commits were reworded afterwards, so hashing the files of the named
+commit gives another value. The code that was measured is the same.
