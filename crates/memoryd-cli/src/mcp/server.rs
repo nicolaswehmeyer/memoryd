@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use memoryd::{
     Conversation, Document, EntityInfo, Filter, NeighborQuery, Query, Reference, RelationSpec,
-    Store,
+    Rendering, Store,
 };
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -114,8 +114,17 @@ impl Server {
                 },
                 ..Query::new(search.query)
             };
-            let hits = models.search(store, query, rerank).map_err(explain)?;
-            stored_data("hits", &hits, "nothing found\n", |hits| render::hits(hits))
+            let rendering = Rendering {
+                budget: query.budget,
+                references: true,
+            };
+            let hits = models
+                .search(store, query.for_context(), rerank)
+                .map_err(explain)?;
+            let context = store.render(hits, &rendering).map_err(explain)?;
+            stored_data("hits", &context.hits, "nothing found\n", |_| {
+                render::context(&context)
+            })
         })
         .await
     }

@@ -38,6 +38,10 @@ pub enum Channel {
     /// From a time the query names, such as `in March 2026` or `two weeks ago`. Orders what other channels found and never
     /// adds a hit.
     Dates,
+    /// The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
+    /// [`Mode::Ask`] also finds turns of its own, unless the query says what is
+    /// [good](Query::min_evidence) [enough](Query::min_similarity).
+    Neighbours,
 }
 
 /// Which channels take part.
@@ -54,6 +58,8 @@ pub struct Channels {
     pub recency: bool,
     /// See [`Channel::Dates`].
     pub dates: bool,
+    /// See [`Channel::Neighbours`].
+    pub neighbours: bool,
 }
 
 impl Default for Channels {
@@ -64,6 +70,7 @@ impl Default for Channels {
             graph: true,
             recency: true,
             dates: true,
+            neighbours: true,
         }
     }
 }
@@ -76,6 +83,7 @@ impl Channels {
         graph: false,
         recency: false,
         dates: false,
+        neighbours: false,
     };
 }
 
@@ -95,6 +103,9 @@ pub struct ChannelWeights {
     /// Weight of [`Channel::Dates`]. The full weight is for the days the query names, and it fades within some weeks after
     /// them, because things are told later than they happen.
     pub dates: f64,
+    /// The share of a hit's score that the turns beside it get, in both kinds of [`Fusion`]. A turn of 200 characters gets
+    /// half of it, a shorter one more and a longer one less, because a short answer says little without its question.
+    pub neighbours: f64,
 }
 
 impl ChannelWeights {
@@ -105,6 +116,7 @@ impl ChannelWeights {
         graph: 0.5,
         recency: 0.05,
         dates: 0.3,
+        neighbours: 0.5,
     };
 }
 
@@ -320,6 +332,13 @@ impl Query {
         self
     }
 
+    /// The same search for [`Store::render`](crate::Store::render), which keeps to the budget itself: without a budget, and
+    /// with a limit for as many hits as could fit into it.
+    pub fn for_context(self) -> Self {
+        let limit = self.depth().max(Self::DEFAULT_LIMIT).min(self.most_hits());
+        self.no_budget().limit(limit)
+    }
+
     /// Sets [`limit`](Self::limit).
     pub fn limit(mut self, limit: usize) -> Self {
         self.limit = Some(limit);
@@ -406,8 +425,9 @@ impl Query {
             graph,
             recency,
             dates,
+            neighbours,
         } = weights;
-        let numbers = [k, lexical, dense, graph, recency, dates];
+        let numbers = [k, lexical, dense, graph, recency, dates, neighbours];
         if numbers.iter().any(|x| !x.is_finite() || *x < 0.0) {
             return Err(Error::invalid(
                 "query.fusion",

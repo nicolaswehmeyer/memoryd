@@ -259,7 +259,8 @@ fn search_applies_its_filters() {
     let search =
         |arguments: &[&str]| sandbox.json(&[&["search", "invoice export"], arguments].concat());
     let all = search(&[]);
-    assert_eq!(all.len(), 2);
+    // The two with the words, and the answer beside one of them.
+    assert_eq!(all.len(), 3);
     assert_eq!(
         fields(&all[0]),
         [
@@ -877,4 +878,23 @@ fn a_single_turn_and_a_single_fact_are_deleted() {
     sandbox
         .run(&[&fact[..7], &["--remove"]].concat())
         .fails(2, "--at");
+}
+
+#[test]
+fn a_search_prints_text_for_a_prompt() {
+    let sandbox = Sandbox::new();
+    import_chat(&sandbox);
+    let text = sandbox.text(&["search", "invoice export", "--context"]);
+    assert_eq!(
+        text,
+        "## Standup, Monday, 2026-03-02\n\
+         Mira: The invoice export is slow again.\n\
+         assistant: The nightly backup runs at the same time.\n"
+    );
+    let found = sandbox
+        .json(&["search", "invoice export", "--context"])
+        .remove(0);
+    assert_eq!(found["text"], text.trim_end());
+    assert_eq!(found["hits"].as_array().unwrap().len(), 2);
+    assert_eq!(sandbox.text(&["search", "zeppelin", "--context"]), "");
 }

@@ -4,6 +4,7 @@ mod candidates;
 mod confidence;
 mod entities;
 mod lexical;
+mod neighbours;
 mod pack;
 mod types;
 
@@ -63,6 +64,16 @@ struct Found {
     item: Item,
     channels: Vec<Channel>,
     scores: Scores,
+}
+
+impl Found {
+    fn new(item: Item) -> Self {
+        Self {
+            item,
+            channels: Vec::new(),
+            scores: Scores::default(),
+        }
+    }
 }
 
 pub(crate) fn search(
@@ -192,6 +203,20 @@ pub(crate) fn search(
         && let Some(days) = days_meant(&query.text, &languages, now)
     {
         add_dates(&mut found, &query.fusion, &days);
+    }
+    if query.channels.neighbours {
+        let (Fusion::Rrf { weights, .. } | Fusion::Weighted { weights }) = query.fusion;
+        // A caller who says what is good enough gets nothing that is not.
+        let new = query.mode == Mode::Ask
+            && query.min_evidence.is_none()
+            && query.min_similarity.is_none();
+        neighbours::add(
+            connection,
+            &mut candidates,
+            &mut found,
+            weights.neighbours,
+            new,
+        )?;
     }
     // Stable: among equals the order of the channels decides.
     found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
@@ -340,6 +365,7 @@ fn contribution(fusion: &Fusion, channel: Channel, rank: usize, score: f64) -> f
         Channel::Graph => weights.graph,
         Channel::Recency => weights.recency,
         Channel::Dates => weights.dates,
+        Channel::Neighbours => weights.neighbours,
     };
     match fusion {
         Fusion::Rrf { k, .. } => weight / (k + rank as f64),

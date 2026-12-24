@@ -74,7 +74,7 @@ pub struct PendingVector {
 impl PendingVector {
     /// The text to embed: the passage with what it does not say itself. A turn has its author in front, as in
     /// `Mira: I moved last week`, because questions name people and turns say "I". Any other passage has the title and
-    /// the headings above it, each on a line of its own.
+    /// the headings above it on a line of its own, without those that are in the passage itself.
     ///
     /// Models that want an instruction in front of a passage get it before this text.
     pub fn text_to_embed(&self) -> String {
@@ -85,6 +85,25 @@ impl PendingVector {
             &self.text,
         )
     }
+}
+
+/// The title and the headings above a passage, without those that stand in the passage itself. The first passage of a
+/// section has its heading in the text, and the title is often the first heading.
+pub(crate) fn names_above<'a>(
+    title: Option<&'a str>,
+    heading: &'a str,
+    text: &str,
+) -> Vec<&'a str> {
+    let mut above: Vec<&str> = Vec::new();
+    for name in title.into_iter().chain(heading.split(" > ")) {
+        let is_said = text
+            .lines()
+            .any(|line| line.trim_matches(['#', ' ']) == name);
+        if !name.is_empty() && !is_said && !above.contains(&name) {
+            above.push(name);
+        }
+    }
+    above
 }
 
 /// A passage as a model should see it, see [`PendingVector::text_to_embed`].
@@ -98,9 +117,11 @@ pub(crate) fn with_context(
     if let Some(author) = author {
         return format!("{author}: {text}");
     }
-    let heading = Some(heading).filter(|heading| !heading.is_empty());
-    let above = title.into_iter().chain(heading);
-    above.chain([text]).collect::<Vec<_>>().join("\n")
+    let above = names_above(title, heading, text);
+    if above.is_empty() {
+        return text.to_owned();
+    }
+    format!("{}\n{text}", above.join(" > "))
 }
 
 pub(crate) fn put(connection: &Connection, model: &str, vectors: &[PassageVector]) -> Result<()> {
@@ -355,6 +376,11 @@ pub(crate) struct VectorCache {
 }
 
 impl VectorCache {
+    pub(crate) fn clear(&self) {
+        *lock(&self.current) = Arc::default();
+        lock(&self.slots).clear();
+    }
+
     /// The search over the current vectors; `None` when the store has none.
     pub(crate) fn current(&self, connection: &Connection) -> Result<Option<Arc<dyn VectorSearch>>> {
         let Some(dimension) = dimension(connection)? else {

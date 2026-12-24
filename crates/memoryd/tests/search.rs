@@ -694,7 +694,7 @@ fn the_author_of_a_turn_is_searched_but_is_no_evidence() {
     );
     assert_eq!(fixture.references("Marlow"), Vec::<String>::new());
     // Somebody else's turn that names her is about her.
-    assert_eq!(fixture.references("Tess"), ["turn:chat#3"]);
+    assert_eq!(fixture.references("Tess")[0], "turn:chat#3");
 }
 
 /// Facts that only say who wrote what must not push turns of that person in front of the answer.
@@ -725,13 +725,24 @@ fn a_name_in_a_question_does_not_bring_everything_about_it() {
         .collect();
     fixture.store.observe(&said).unwrap();
     let question = "What did Tess say about the greenhouse?";
-    assert_eq!(fixture.references(question), ["turn:chat#0"]);
+    let alone = |text: &str| {
+        let channels = Channels {
+            neighbours: false,
+            ..Channels::default()
+        };
+        let query = Query {
+            channels,
+            ..Query::new(text)
+        };
+        fixture.store.search(query).unwrap()
+    };
+    assert_eq!(references(&alone(question)), ["turn:chat#0"]);
 
     // A fact that shares a word with the question finds its passage and the entity, which comes last.
     let fact = Observation::new("tess", "repairs", Object::value("the glasshouse"))
         .source(Origin::Item(stored.references[3].clone()));
     fixture.store.observe(&[fact]).unwrap();
-    let hits = fixture.search("What does Tess repair in the greenhouse?");
+    let hits = alone("What does Tess repair in the greenhouse?");
     assert_eq!(
         references(&hits),
         ["turn:chat#0", "turn:chat#3", "entity:tess"]
@@ -896,7 +907,7 @@ fn a_reranker_orders_the_first_passages_and_adds_none() {
     let turns = texts.map(|text| turn("user", common::day(1), text).author("Mira"));
     fixture.store.put_turns("pond", &turns).unwrap();
     let plain = references(&fixture.search("heron"));
-    assert_eq!(plain.len(), 3);
+    assert_eq!(plain.len(), 4);
     let reranked = |depth, budget| {
         let model = Longest::default();
         let query = Query::new("heron").budget(budget);
@@ -905,8 +916,8 @@ fn a_reranker_orders_the_first_passages_and_adds_none() {
     };
     let (hits, seen) = reranked(10, 4000);
     assert_eq!(
-        references(&hits),
-        ["turn:pond#2", "turn:pond#1", "turn:pond#0"]
+        references(&hits)[..3],
+        ["turn:pond#2", "turn:pond#1", "turn:pond#3"]
     );
     assert_eq!(hits[0].scores.reranked, Some(8.0));
     assert!(seen.contains(&"Mira: A heron nests.".to_owned()));
@@ -1084,9 +1095,7 @@ fn an_answer_profits_from_its_question() {
         fixture.store.put_turns(id, &turns).unwrap();
     }
     let hits = fixture.references("the colour of the boathouse");
-    assert_eq!(hits, ["turn:asked#0", "turn:asked#1", "turn:alone#1"]);
-    // Without a word of the query a turn is not found, whatever is next to it.
-    assert!(!hits.contains(&"turn:asked#2".to_owned()));
+    assert_eq!(hits[..3], ["turn:asked#0", "turn:asked#1", "turn:alone#1"]);
 }
 
 #[test]
@@ -1189,4 +1198,80 @@ proptest! {
         let last = hits.len().saturating_sub(1);
         prop_assert!(hits[..last].iter().all(|hit| !hit.truncated));
     }
+}
+
+#[test]
+fn an_answer_without_a_word_of_the_question_is_found_beside_it() {
+    let fixture = store();
+    let long = paragraph("the weather", 2000);
+    let turns = [
+        "How did the crew react to the new timetable?",
+        "With a shrug.",
+        "See you.",
+    ];
+    let turns = turns.map(|text| turn("user", day(1), text));
+    fixture.store.put_turns("short", &turns).unwrap();
+    let turns = ["Which timetable was it?", &long].map(|text| turn("user", day(1), text));
+    fixture.store.put_turns("long", &turns).unwrap();
+
+    let question = "the reaction of the crew to the timetable";
+    let hits = fixture.search(question);
+    let place = |reference: &str| {
+        let found = references(&hits);
+        found.iter().position(|hit| hit == reference).unwrap()
+    };
+    assert_eq!(place("turn:short#0"), 0);
+    // A short turn needs its question more than a long one does.
+    assert!(place("turn:short#1") < place("turn:long#1"));
+    let answer = &hits[place("turn:short#1")];
+    assert_eq!(answer.channels, [Channel::Neighbours]);
+    assert_eq!(answer.scores.evidence, None);
+    // What stands beside a turn that was only found this way is not looked at.
+    assert!(!references(&hits).contains(&"turn:short#2".to_owned()));
+
+    // A strict search and one with a threshold return only what is good enough itself.
+    for query in [
+        Query::new(question).min_evidence(0.1),
+        Query::new("crew timetable").mode(Mode::Inject),
+    ] {
+        let hits = fixture.store.search(query).unwrap();
+        assert!(!hits.is_empty() && hits.iter().all(|hit| hit.scores.evidence.is_some()));
+    }
+    // The filter holds for them too.
+    let filter = Filter::default().before(day(1));
+    let hits = fixture.store.search(Query::new(question).filter(filter));
+    assert!(hits.unwrap().is_empty());
+}
+
+#[test]
+fn a_turn_is_found_by_the_date_it_means() {
+    let fixture = store();
+    let at = |text: &str, at: &str| turn("user", common::time(at), text);
+    let turns = [
+        at("Fixed the roof last week.", "2022-05-03T12:00:00Z"),
+        at("We saw a film last night.", "2022-05-02T12:00:00Z"),
+        at("Let us meet next Friday.", "2022-05-02T12:01:00Z"),
+    ];
+    fixture.store.put_turns("chat", &turns).unwrap();
+    fixture
+        .store
+        .put_document(&document("note", "", "Written last week."))
+        .unwrap();
+    let words = |text: &str| {
+        let query = only(
+            Channels {
+                lexical: true,
+                ..Channels::NONE
+            },
+            text,
+        );
+        references(&fixture.store.search(query).unwrap())
+    };
+    assert_eq!(words("April 2022")[0], "turn:chat#0");
+    assert_eq!(words("1 May 2022")[0], "turn:chat#1");
+    // It can be this Friday or the next one, and nobody knows when a sentence of a document was written.
+    assert!(!words("May 2022").contains(&"turn:chat#2".to_owned()));
+    assert!(words("December 2025 January 2026").is_empty());
+    // The stored text stays what it was.
+    assert_eq!(fixture.store.turns("chat").unwrap()[0].turn, turns[0]);
 }

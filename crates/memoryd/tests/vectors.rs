@@ -229,8 +229,31 @@ fn what_is_embedded_names_who_spoke_and_what_it_is_about() {
     let texts: Vec<_> = pending.iter().map(|p| p.text_to_embed()).collect();
     assert_eq!(texts[0], "Mira: I moved to Quillhaven.");
     assert_eq!(texts[1], "How is it there?");
-    assert!(texts[2].starts_with("Pottery\n"), "{}", texts[2]);
-    assert!(texts[2].ends_with("Twelve hours at 1040 degrees."));
+    // The headings are in the passage already, and nothing is said twice.
+    assert_eq!(
+        texts[2],
+        "Pottery\n# Kiln\n\n## Firing\n\nTwelve hours at 1040 degrees."
+    );
+    let long = format!(
+        "# Kiln\n\n## Glaze\n\n{}{}",
+        common::paragraph("glaze", 1000),
+        common::paragraph("colour", 1000)
+    );
+    let document = Document::new("glaze", long).title("Kiln");
+    fixture.store.put_document(&document).unwrap();
+    let pending = fixture.store.pending_vectors(10).unwrap();
+    let texts: Vec<_> = pending[3..].iter().map(|p| p.text_to_embed()).collect();
+    assert!(
+        texts[0].starts_with("# Kiln\n\n## Glaze\n\nSentence"),
+        "{}",
+        texts[0]
+    );
+    // Further down only the path says where a passage is.
+    assert!(
+        texts[1].starts_with("Kiln > Glaze\nSentence"),
+        "{}",
+        texts[1]
+    );
 }
 
 #[test]

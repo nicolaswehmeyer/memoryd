@@ -7,11 +7,13 @@ mod dates;
 mod fold;
 mod language;
 mod query;
+mod spoken;
 mod token;
 
-pub(crate) use dates::{day_of, days_meant};
+pub(crate) use dates::{date, day_of, days_meant};
 pub use language::Language;
 pub(crate) use query::{Term, content_words, query_terms};
+pub(crate) use spoken::{Spoken, spoken};
 #[cfg(test)]
 pub(crate) use token::JOINERS;
 
@@ -21,7 +23,7 @@ use fold::fold;
 use token::{TokenKind, identifier_parts, identifiers, tokens};
 
 /// Raise this with every change to this module that changes what is written to the index.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Words with the endings the stemmers treat, to notice when a stemmer changes its rules.
 const STEMMED: &str = "retrying payments nationality happily organisations houses \
@@ -65,6 +67,18 @@ pub(crate) fn index_words(text: &str, languages: &[Language]) -> String {
         }
     }
     out
+}
+
+/// The words of a passage. Those of a turn, which has a time in milliseconds, are followed by the dates that it means by
+/// words such as `last week`.
+pub(crate) fn index_body(text: &str, time: Option<i64>, languages: &[Language]) -> String {
+    let mut words = index_words(text, languages);
+    if let Some(today) = time.and_then(date) {
+        for date in dates::written(&spoken(&name_words(text), languages, today), languages) {
+            push(&mut words, &index_words(&date, languages));
+        }
+    }
+    words
 }
 
 /// The identifiers of some texts as the index stores them.
@@ -182,7 +196,7 @@ mod tests {
     #[test]
     fn the_analysis_is_the_one_stores_were_written_with() {
         let (_, stems) = fingerprint().rsplit_once(' ').unwrap();
-        assert_eq!((VERSION, stems), (1, "d64c59481b6e4305"));
+        assert_eq!((VERSION, stems), (2, "d64c59481b6e4305"));
     }
 
     #[test]

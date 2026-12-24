@@ -101,9 +101,6 @@ pub struct Tuning {
     /// Words that are added to the length of every passage before lengths are compared. In a store of short messages the
     /// length then matters less than in one of long texts. 0 compares the lengths as they are.
     pub length_prior: f64,
-    /// How much of the score by words of the turn before or after it a turn gets, whichever is better. An answer often
-    /// leaves out the words of its question. 0 looks at every turn alone.
-    pub neighbour_weight: f64,
     /// A query term that occurs in more than this share of all passages is common. While a rarer one remains it is no
     /// [evidence](crate::Scores::evidence).
     pub common_term_share: f64,
@@ -164,7 +161,6 @@ impl Default for Tuning {
             saturation: 0.9,
             length_penalty: 1.0,
             length_prior: 20.0,
-            neighbour_weight: 0.2,
             common_term_share: 0.25,
             common_matches: 2000,
             max_query_terms: 12,
@@ -213,13 +209,11 @@ impl Tuning {
                 "saturation must not be negative and length_penalty must be between 0 and 1",
             ));
         }
-        for (field, value) in [
-            ("tuning.length_prior", self.length_prior),
-            ("tuning.neighbour_weight", self.neighbour_weight),
-        ] {
-            if !(value >= 0.0 && value.is_finite()) {
-                return Err(Error::invalid(field, "must be a number and not negative"));
-            }
+        if !(self.length_prior >= 0.0 && self.length_prior.is_finite()) {
+            return Err(Error::invalid(
+                "tuning.length_prior",
+                "must be a number and not negative",
+            ));
         }
         if !(0.0..=1.0).contains(&self.prefix_weight) {
             return Err(Error::invalid(

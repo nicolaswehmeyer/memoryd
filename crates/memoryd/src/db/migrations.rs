@@ -6,7 +6,11 @@ use super::{enable_wal, meta};
 use crate::{Error, Options, Result, text};
 
 /// Step `n` brings a file from version `n` to `n + 1`. Released steps never change; new ones are added at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql"), include_str!("metadata.sql")];
+const STEPS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("metadata.sql"),
+    include_str!("dates.sql"),
+];
 
 /// The schema version this build writes.
 pub(crate) const SCHEMA_VERSION: u32 = STEPS.len() as u32;
@@ -112,6 +116,7 @@ mod tests {
         let next = [
             STEPS[0],
             STEPS[1],
+            STEPS[2],
             "ALTER TABLE sources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
         ];
         let mut connection = Connection::open(&path).unwrap();

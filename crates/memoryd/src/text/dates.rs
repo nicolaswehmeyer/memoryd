@@ -1,12 +1,14 @@
 //! Which days a question is about, where it says so.
 
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::Offset;
 
-use super::{Language, name_words};
+use super::spoken::Spoken;
+use super::{Language, name_words, spoken};
 use crate::Timestamp;
 
 const MILLIS_PER_DAY: i64 = 86_400_000;
@@ -17,10 +19,44 @@ const AMBIGUOUS: [&str; 3] = ["may", "march", "mars"];
 const BEFORE_MONTH: [&str; 9] = [
     "in", "of", "last", "since", "during", "until", "by", "en", "early",
 ];
-const NUMBERS: [&str; 13] = [
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-    "eleven", "twelve",
-];
+
+/// The day of a time in milliseconds, in UTC.
+pub(crate) fn date(millis: i64) -> Option<Date> {
+    let time = jiff::Timestamp::from_millisecond(millis).ok()?;
+    Some(Offset::UTC.to_datetime(time).date())
+}
+
+/// The distinct dates as people write them: a day with its month and year, or the months or the year that a longer time
+/// touches, with the names of the months in each of the languages.
+pub(super) fn written(spoken: &[Spoken], languages: &[Language]) -> BTreeSet<String> {
+    let mut written = BTreeSet::new();
+    for Spoken { first, last, .. } in spoken {
+        if first.month() == 1 && last.month() == 12 && first.year() == last.year() {
+            written.insert(first.year().to_string());
+            continue;
+        }
+        let mut month = first.first_of_month();
+        while month <= *last {
+            let index = usize::from(month.month().unsigned_abs()) - 1;
+            for name in languages
+                .iter()
+                .filter_map(|language| language.months().nth(index))
+            {
+                let year = month.year();
+                written.insert(if first == last {
+                    format!("{} {name} {year}", first.day())
+                } else {
+                    format!("{name} {year}")
+                });
+            }
+            let Ok(next) = month.checked_add(1.month()) else {
+                break;
+            };
+            month = next;
+        }
+    }
+    written
+}
 
 pub(crate) fn day_of(time: Timestamp) -> i64 {
     time.as_millis().div_euclid(MILLIS_PER_DAY)
@@ -28,23 +64,26 @@ pub(crate) fn day_of(time: Timestamp) -> i64 {
 
 /// The days from the first to the last one the text names, as days since 1970. `None` when it names none.
 ///
-/// Understood are dates such as `2026-06-08`, months with or without a day and a year in the languages given, years, and
-/// in English also `yesterday`, `three weeks ago` and `last month`. A month without a year is the latest one that has
-/// begun.
+/// Understood are dates such as `2026-06-08`, months with or without a day and a year, years, and times counted from now
+/// such as `three weeks ago`, all in the languages given. A month without a year is the latest one that has begun.
 pub(crate) fn days_meant(
     text: &str,
     languages: &[Language],
     now: Timestamp,
 ) -> Option<RangeInclusive<i64>> {
-    let now = jiff::Timestamp::from_millisecond(now.as_millis()).ok()?;
-    let words: Vec<String> = name_words(text).into_iter().map(|word| word.text).collect();
+    let today = date(now.as_millis())?;
+    let words = name_words(text);
+    let texts: Vec<String> = words.iter().map(|word| word.text.clone()).collect();
     let reader = Reader {
-        words: &words,
+        words: &texts,
         languages,
-        today: Offset::UTC.to_datetime(now).date(),
+        today,
     };
-    let found = (0..words.len()).filter_map(|at| reader.at(at));
-    let (first, last) = found.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
+    let named = (0..texts.len()).filter_map(|at| reader.at(at));
+    let counted = spoken(&words, languages, today).into_iter();
+    let (first, last) = named
+        .chain(counted.map(|spoken| (spoken.first, spoken.last)))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
     Some(day_number(first)..=day_number(last))
 }
 
@@ -68,9 +107,6 @@ impl Reader<'_> {
         }
         if let Some(year) = self.year(at) {
             return self.around_year(at, year);
-        }
-        if self.languages.contains(&Language::English) {
-            return self.relative(at, word);
         }
         None
     }
@@ -150,41 +186,6 @@ impl Reader<'_> {
         }
         span_of_year(year)
     }
-
-    fn relative(&self, at: usize, word: &str) -> Option<(Date, Date)> {
-        let today = self.today;
-        let before = |days: i64| today.checked_sub(days.days()).ok();
-        match word {
-            "yesterday" => Some((before(1)?, before(1)?)),
-            "ago" => {
-                let unit = self.word(at.checked_sub(1))?;
-                let mut count = at.checked_sub(2)?;
-                if self.words[count] == "of" {
-                    count = count.checked_sub(1)?;
-                }
-                let count = number(&self.words[count])?;
-                // Nobody counts the days of a month that is long gone.
-                let (days, tolerance) = match unit.trim_end_matches('s') {
-                    "day" => (count, 1),
-                    "week" => (count.checked_mul(7)?, 3),
-                    "month" => (count.checked_mul(30)?, 8),
-                    "year" => (count.checked_mul(365)?, 60),
-                    _ => return None,
-                };
-                Some((
-                    before(days.checked_add(tolerance)?)?,
-                    before((days - tolerance).max(0))?,
-                ))
-            }
-            "last" | "past" | "previous" => match self.word(Some(at + 1))? {
-                "week" | "weekend" => Some((before(13)?, before(1)?)),
-                "month" => Some((today.first_of_month().checked_sub(1.month()).ok()?, today)),
-                "year" => span_of_year(today.year() - 1),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
 }
 
 /// A day, or a whole month without one.
@@ -200,21 +201,6 @@ fn span(year: i16, month: i8, day: Option<i8>) -> Option<(Date, Date)> {
 
 fn span_of_year(year: i16) -> Option<(Date, Date)> {
     Some((Date::new(year, 1, 1).ok()?, Date::new(year, 12, 31).ok()?))
-}
-
-fn number(word: &str) -> Option<i64> {
-    match word {
-        "a" | "an" => Some(1),
-        "couple" => Some(2),
-        "few" => Some(3),
-        _ => {
-            let named = NUMBERS.iter().position(|number| *number == word);
-            let named = named.and_then(|number| i64::try_from(number).ok());
-            named
-                .or_else(|| word.parse().ok())
-                .filter(|number| *number >= 0)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -252,12 +238,12 @@ mod tests {
     }
 
     #[test]
-    fn times_counted_from_now_are_understood_in_english() {
+    fn times_counted_from_now_are_understood() {
         for (text, days) in [
             ("What did I buy yesterday?", "2023-05-09 2023-05-09"),
             ("the event two weeks ago", "2023-04-23 2023-04-29"),
-            ("a couple of days ago", "2023-05-07 2023-05-09"),
-            ("Where was I last month?", "2023-04-01 2023-05-10"),
+            ("a month ago", "2023-03-26 2023-04-25"),
+            ("Where was I last month?", "2023-04-01 2023-04-30"),
             ("last year", "2022-01-01 2022-12-31"),
         ] {
             let found = meant(text, &[Language::English]);

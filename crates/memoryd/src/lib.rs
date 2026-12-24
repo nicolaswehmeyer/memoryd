@@ -65,6 +65,7 @@
 #[doc = include_str!("../README.md")]
 struct Readme;
 
+mod context;
 mod db;
 mod error;
 mod graph;
@@ -83,6 +84,7 @@ mod time;
 mod transfer;
 mod vectors;
 
+pub use context::{Context, Rendering};
 pub use error::{Error, Missing, Result, StorageError, StorageErrorKind};
 pub use graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Object, Observation, Observed,

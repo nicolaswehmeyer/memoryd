@@ -112,6 +112,10 @@ pub enum Error {
         reason: String,
     },
 
+    /// The store was closed with [`Store::close`](crate::Store::close).
+    #[error("the store is closed")]
+    Closed,
+
     /// Another connection held the database lock for longer than the busy timeout.
     #[error("the store is locked by another writer")]
     Busy,

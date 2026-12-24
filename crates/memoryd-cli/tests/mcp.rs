@@ -215,18 +215,22 @@ fn a_memory_is_added_found_opened_and_forgotten() {
     let (text, found) = client.succeed("memory_search", json!({"query": "payments retried"}));
     assert_eq!(text.matches(NOTICE).count(), 1);
     assert_eq!(found["notice"], NOTICE);
-    assert_eq!(found["hits"].as_array().unwrap().len(), 2);
-    let (_, found) = client.succeed(
+    // The answer comes with its question, below their conversation.
+    assert_eq!(found["hits"].as_array().unwrap().len(), 3);
+    assert!(text.ends_with(
+        "## Conversation, Monday, 2026-03-02\n\
+         user (turn:chat#0): How often are payments retried?\n\
+         assistant (turn:chat#1): Three times.\n"
+    ));
+    let (text, found) = client.succeed(
         "memory_search",
-        json!({"query": "payments retried", "kinds": ["turn"], "after": "2026-03-01", "budget": 20}),
+        json!({"query": "payments retried", "kinds": ["turn"], "after": "2026-03-01", "budget": 90}),
     );
     let hits = found["hits"].as_array().unwrap();
     assert_eq!(hits[0]["reference"], "turn:chat#0");
-    let characters: usize = hits
-        .iter()
-        .map(|hit| hit["text"].as_str().unwrap().chars().count())
-        .sum();
-    assert!(characters <= 20);
+    // With everything around it.
+    let shown = text.split_once("\n\n").unwrap().1;
+    assert!(shown.trim_end().chars().count() <= 90, "{shown}");
 
     let (text, opened) = client.succeed("memory_open", json!({"reference": "turn:chat#0"}));
     assert!(text.starts_with(NOTICE));

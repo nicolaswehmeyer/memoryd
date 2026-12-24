@@ -181,12 +181,9 @@ impl Matches {
             .collect()
     }
 
-    /// Scores the best passages again in what surrounds them, and brings them into the new order. Only conversations change:
-    ///
-    /// - A long turn is one text in several pieces. Its score is that of the whole turn, with the words of all pieces and
-    ///   their length, and its pieces keep their order. The best piece alone would favour the turns with many.
-    /// - A turn gets a part ([`Tuning::neighbour_weight`]) of the score of the better one of its two neighbours, because an
-    ///   answer often leaves out the words of the question before it.
+    /// Scores the best passages again as parts of what they belong to, and brings them into the new order. A long turn is one
+    /// text in several pieces: its score is that of the whole turn, with the words of all pieces and their length, and its
+    /// pieces keep their order. The best piece alone would favour the turns with many.
     pub(super) fn refine(
         &self,
         connection: &Connection,
@@ -198,27 +195,18 @@ impl Matches {
             if candidate.kind != SourceKind::Conversation {
                 continue;
             }
-            let pieces = pieces_around(connection, scored.source, candidate.n)?;
-            let (mut turn, mut neighbour) = (scored.score, 0.0_f64);
-            for pieces in pieces.chunk_by(|a, b| a.n == b.n) {
-                let score = self.score_together(pieces, &scoring);
-                if pieces.iter().any(|piece| piece.passage == scored.passage) {
-                    let best = pieces.iter().map(|piece| self.score(piece.passage));
-                    turn = score * scored.score / best.fold(scored.score, f64::max);
-                } else {
-                    neighbour = neighbour.max(score);
-                }
+            let pieces = pieces(connection, scored.source, candidate.n)?;
+            if pieces.len() > 1 {
+                let top = pieces.iter().map(|piece| self.score(piece.passage));
+                let top = top.fold(scored.score, f64::max);
+                scored.score *= self.score_together(&pieces, &scoring) / top;
             }
-            scored.score = turn + tuning.neighbour_weight * neighbour;
         }
         best.sort_by_key(|(_, scored)| Reverse(*scored));
         Ok(())
     }
 
     fn score_together(&self, pieces: &[Piece], scoring: &Scoring<'_>) -> f64 {
-        if let [piece] = pieces {
-            return self.score(piece.passage);
-        }
         let tokens: u64 = pieces.iter().map(|piece| piece.tokens).sum();
         let length = tokens as f64 / scoring.average_length;
         let terms = self.found.iter().zip(&self.weights);
@@ -553,26 +541,23 @@ fn mentions(fts5: f64, length: f64) -> f64 {
     ratio * FTS5_K1 * (1.0 - FTS5_B + FTS5_B * length)
 }
 
-/// A passage of a turn, with the number of its words.
+/// A piece of a turn, with the number of its words.
 struct Piece {
     passage: i64,
-    n: u32,
     tokens: u64,
 }
 
-/// The pieces of a turn and of the turns before and after it, in order.
-fn pieces_around(connection: &Connection, source: i64, n: u32) -> Result<Vec<Piece>> {
+fn pieces(connection: &Connection, source: i64, n: u32) -> Result<Vec<Piece>> {
     let mut statement = connection.prepare_cached(
-        "SELECT p.id, p.n, d.sz FROM passages p JOIN passages_fts_docsize d ON d.id = p.id \
-         WHERE p.source_id = ?1 AND p.n BETWEEN ?2 AND ?3 ORDER BY p.n, p.part",
+        "SELECT p.id, d.sz FROM passages p JOIN passages_fts_docsize d ON d.id = p.id \
+         WHERE p.source_id = ?1 AND p.n = ?2 ORDER BY p.part",
     )?;
-    let mut rows = statement.query(params![source, i64::from(n) - 1, i64::from(n) + 1])?;
+    let mut rows = statement.query(params![source, n])?;
     let mut pieces = Vec::new();
     while let Some(row) = rows.next()? {
-        let sizes = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
+        let sizes = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
         pieces.push(Piece {
             passage: row.get(0)?,
-            n: row.get(1)?,
             tokens: index::token_count(sizes),
         });
     }

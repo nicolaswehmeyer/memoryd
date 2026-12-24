@@ -34,8 +34,10 @@ fn turns_are_numbered_and_kept_verbatim() {
 
     // A hit in a long turn names the turn and shows the matching piece.
     let hits = fixture.search("migrations");
-    assert_eq!(hits[0].reference, stored.references[1]);
-    assert!(hits[0].text.len() < long.len());
+    let hit = hits
+        .iter()
+        .find(|hit| hit.reference == stored.references[1]);
+    assert!(hit.unwrap().text.len() < long.len());
     assert!(fixture.rows().0 > 3);
 }
 

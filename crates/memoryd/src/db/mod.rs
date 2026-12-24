@@ -7,7 +7,7 @@ pub(crate) mod meta;
 mod migrations;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,32 @@ pub(crate) struct Database {
     /// Before the writer, because fields are dropped in order: the last connection to close moves the log into the
     /// database file, and one that can only read cannot do that.
     readers: Mutex<Vec<Connection>>,
-    writer: Mutex<Connection>,
+    /// `None` once the database is closed.
+    writer: Mutex<Option<Connection>>,
+    calls: Mutex<Calls>,
+    /// Told when the last running call ends.
+    idle: Condvar,
+}
+
+/// Which calls may use the connections.
+#[derive(Default)]
+struct Calls {
+    running: usize,
+    is_closed: bool,
+}
+
+/// A running call. A lock held for as long as it runs would not do: a hook of the caller that calls the store again would
+/// wait for a close that waits for the hook.
+struct Call<'a>(&'a Database);
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        let mut calls = lock(&self.0.calls);
+        calls.running -= 1;
+        if calls.running == 0 {
+            self.0.idle.notify_all();
+        }
+    }
 }
 
 impl Database {
@@ -53,7 +78,9 @@ impl Database {
             path: path.to_owned(),
             busy_timeout: options.busy_timeout,
             readers: Mutex::new(Vec::new()),
-            writer: Mutex::new(writer),
+            writer: Mutex::new(Some(writer)),
+            calls: Mutex::default(),
+            idle: Condvar::new(),
         };
         if database.read(|connection| Ok(!is_analysed_like_here(connection)?))? {
             database.write(|_| Ok(()))?;
@@ -67,8 +94,19 @@ impl Database {
 
     /// Runs `work` in one write transaction. An error or a panic rolls it back.
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let _call = self.call()?;
         let mut writer = lock(&self.writer);
-        write_with(&mut writer, work).map_err(|error| error.in_file(&self.path))
+        let writer = writer.as_mut().ok_or(Error::Closed)?;
+        write_with(writer, work).map_err(|error| error.in_file(&self.path))
+    }
+
+    fn call(&self) -> Result<Call<'_>> {
+        let mut calls = lock(&self.calls);
+        if calls.is_closed {
+            return Err(Error::Closed);
+        }
+        calls.running += 1;
+        Ok(Call(self))
     }
 
     /// Runs `work` on one consistent snapshot.
@@ -77,6 +115,7 @@ impl Database {
     }
 
     fn with_reader<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        let _call = self.call()?;
         let idle = lock(&self.readers).pop();
         let open = || open_reader(&self.path, self.busy_timeout);
         let mut reader = idle
@@ -95,11 +134,14 @@ impl Database {
     ///
     /// The time is spent without the lock on the writer, so nobody but the caller waits for the reader.
     pub(crate) fn purge_log(&self, patience: Duration) -> Result<bool> {
+        let _call = self.call()?;
         let deadline = Instant::now() + patience;
         loop {
-            let purged = self
-                .try_purge(&lock(&self.writer))
-                .map_err(|error| error.in_file(&self.path))?;
+            let purged = match &*lock(&self.writer) {
+                Some(writer) => self.try_purge(writer),
+                None => Err(Error::Closed),
+            };
+            let purged = purged.map_err(|error| error.in_file(&self.path))?;
             if purged || Instant::now() >= deadline {
                 return Ok(purged);
             }
@@ -138,23 +180,29 @@ impl Database {
         })
     }
 
-    /// Closes every connection. When this was the last user of the file, everything is in the database file afterwards
-    /// and its companions are gone.
-    pub(crate) fn close(self) -> Result<()> {
+    /// Waits for the running calls and closes every connection. When this was the last user of the file, everything is in the
+    /// database file afterwards and its companions are gone.
+    pub(crate) fn close(&self) -> Result<()> {
+        let mut calls = lock(&self.calls);
+        calls.is_closed = true;
+        while calls.running > 0 {
+            calls = self
+                .idle
+                .wait(calls)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(calls);
+        lock(&self.readers).clear();
+        let Some(writer) = lock(&self.writer).take() else {
+            return Ok(());
+        };
         // A failure to empty the log would go unnoticed in the close itself. Another process may still use the log; it
         // then has the duty.
-        self.purge_log(Duration::ZERO)?;
-        let Self {
-            path,
-            readers,
-            writer,
-            ..
-        } = self;
-        drop(readers);
-        let writer = writer.into_inner().unwrap_or_else(PoisonError::into_inner);
-        writer
-            .close()
-            .map_err(|(_, error)| Error::from(error).in_file(&path))
+        let purged = self.try_purge(&writer);
+        let closed = writer.close().map_err(|(_, error)| Error::from(error));
+        purged
+            .and(closed)
+            .map_err(|error| error.in_file(&self.path))
     }
 }
 

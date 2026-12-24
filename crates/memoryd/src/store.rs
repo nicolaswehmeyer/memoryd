@@ -8,10 +8,11 @@ use crate::db::{self, Database, index, meta};
 use crate::sources::{CheckedDocument, CheckedTurns};
 use crate::vectors::{self, VectorCache};
 use crate::{
-    CollectionInfo, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error, Filter,
-    HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Observation, Observed, Options,
-    PassageSizes, PassageVector, PendingVector, Query, Reference, RelationSpec, Reranker, Result,
-    SourceInfo, Stats, Stored, StoredTurn, Turn, graph, item, search, sources, transfer,
+    CollectionInfo, Context, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error,
+    Filter, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Observation, Observed,
+    Options, PassageSizes, PassageVector, PendingVector, Query, Reference, RelationSpec, Rendering,
+    Reranker, Result, SourceInfo, Stats, Stored, StoredTurn, Turn, context, graph, item, search,
+    sources, transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -82,9 +83,14 @@ impl Store {
 
     /// Closes the store and reports what goes wrong. Dropping it does the same silently.
     ///
+    /// Waits for the calls that other threads have running. Every later call fails with [`Error::Closed`], except this one,
+    /// which then does nothing. A model or a redaction hook that is called by the store must not close it.
+    ///
     /// When no other process has the store open, everything is in the single database file afterwards.
-    pub fn close(self) -> Result<()> {
-        self.database.close()
+    pub fn close(&self) -> Result<()> {
+        self.database.close()?;
+        self.vectors.clear();
+        Ok(())
     }
 
     /// Writes a copy of the store as it is now to a new file, which [`open`](Self::open) opens like any other. Reads and
@@ -401,6 +407,50 @@ impl Store {
                 reranker,
             )
         })
+    }
+
+    /// Searches and writes the hits as text for a prompt, see [`render`](Self::render). The budget of the query is that of
+    /// the text, everything that is added to the hits included.
+    pub fn context(&self, query: impl Into<Query>) -> Result<Context> {
+        let query = query.into();
+        let rendering = Rendering {
+            budget: query.budget,
+            ..Rendering::default()
+        };
+        self.render(self.search(query.for_context())?, &rendering)
+    }
+
+    /// Writes hits as text for a prompt.
+    ///
+    /// The hits stand below the conversation and the day, or the document, they come from, the oldest first. Each turn has
+    /// its speaker. Where a turn says something like `last week`, the days it means follow in brackets, counted from the
+    /// day it was said; words that can mean different days are left as they are. The stored text is not changed.
+    ///
+    /// ```
+    /// # use memoryd::{Conversation, Options, Rendering, Store, Turn};
+    /// # let directory = tempfile::tempdir().unwrap();
+    /// # let store = Store::open(directory.path().join("memory.db"), Options::default())?;
+    /// let turns = [
+    ///     Turn::new("user", "Is that a new boat?").author("Olin").time("2026-05-20T10:00:00Z".parse()?),
+    ///     Turn::new("user", "Repainted the hull last week.").author("Mira").time("2026-05-20T10:01:00Z".parse()?),
+    /// ];
+    /// store.put_turns(Conversation::new("c-7").title("Coffee"), &turns)?;
+    /// let hits = store.search("What did Mira do to the hull?")?;
+    /// let context = store.render(hits, &Rendering::default())?;
+    /// assert_eq!(
+    ///     context.text,
+    ///     "## Coffee, Wednesday, 2026-05-20\n\
+    ///      Olin: Is that a new boat?\n\
+    ///      Mira: Repainted the hull last week [2026-05-11 to 2026-05-19]."
+    /// );
+    /// # Ok::<(), memoryd::Error>(())
+    /// ```
+    ///
+    /// The hits are taken in their order until the budget is used up, and the last one is cut at a sentence end. So search
+    /// with [`Query::for_context`] before this, or call [`context`](Self::context), which does both.
+    pub fn render(&self, hits: Vec<Hit>, rendering: &Rendering) -> Result<Context> {
+        let languages = self.database.read(meta::languages)?;
+        Ok(context::render(hits, &languages, rendering))
     }
 
     /// The item with this reference and its neighbours.

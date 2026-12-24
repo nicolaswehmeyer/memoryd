@@ -4,8 +4,9 @@ use std::fmt::Write;
 
 use anstyle::{AnsiColor, Style};
 use memoryd::{
-    Deleted, Document, Edge, EntityInfo, HistoryEntry, Hit, Item, Mention, Object, Observed,
-    Origin, Passage, Reference, RelationSpec, SourceInfo, Stats, Stored, StoredTurn, Timestamp,
+    Context, Deleted, Document, Edge, EntityInfo, HistoryEntry, Hit, Item, Mention, Object,
+    Observed, Origin, Passage, Reference, RelationSpec, SourceInfo, Stats, Stored, StoredTurn,
+    Timestamp,
 };
 
 const REFERENCE: Style = AnsiColor::Cyan.on_default();
@@ -104,6 +105,14 @@ pub fn deleted(deleted: &Deleted) -> String {
         "\nanother process is reading the store, so the text stays in its log; run `memoryd purge` when it has finished"
     };
     format!("deleted {counts}{rest}\n")
+}
+
+/// The text for a prompt; nothing for a search without hits.
+pub fn context(context: &Context) -> String {
+    if context.text.is_empty() {
+        return String::new();
+    }
+    clean(&context.text) + "\n"
 }
 
 pub fn hits(hits: &[Hit]) -> String {

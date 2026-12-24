@@ -1,5 +1,5 @@
 use clap::Args;
-use memoryd::{Filter, ItemKind, Mode, Query, Reference, SourceKind, Timestamp};
+use memoryd::{Filter, ItemKind, Mode, Query, Reference, Rendering, SourceKind, Timestamp};
 
 use crate::failure::Failure;
 use crate::input;
@@ -54,6 +54,9 @@ pub struct Search {
     /// Add up to N of the most recently updated sources, whatever they are about
     #[arg(long, value_name = "N", default_value_t = 0, hide_default_value = true)]
     recent: usize,
+    /// Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
+    #[arg(long, conflicts_with = "recent")]
+    context: bool,
     /// Let a model read the best passages and put them in order; slower. `memoryd models download reranker` gets it first
     #[cfg(feature = "models")]
     #[arg(long)]
@@ -66,8 +69,19 @@ impl Search {
         let rerank = self.rerank;
         #[cfg(not(feature = "models"))]
         let rerank = false;
+        let context = self.context;
         let query = self.into_query();
         location.with(|store| {
+            if context {
+                let rendering = Rendering {
+                    budget: query.budget,
+                    ..Rendering::default()
+                };
+                let hits = location
+                    .models()
+                    .search(store, query.for_context(), rerank)?;
+                return output.one(&store.render(hits, &rendering)?, render::context);
+            }
             let hits = location.models().search(store, query, rerank)?;
             output.list(&hits, render::hits)
         })
