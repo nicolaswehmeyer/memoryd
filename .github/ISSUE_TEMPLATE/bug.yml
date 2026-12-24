@@ -1,0 +1,35 @@
+name: Bug
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: A store holds private text. Please do not attach one, and replace names and contents in examples.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The shortest code or commands that show the problem, starting from an empty store.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happens, and what you expected
+      description: Include the complete error message.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options: [Rust library, Command line tool, MCP server, Node.js binding, Python binding, Benchmarks, Documentation]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: memoryd 0.1.0, Linux arm64, Python 3.14
+    validations:
+      required: true
