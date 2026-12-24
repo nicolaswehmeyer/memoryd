@@ -207,7 +207,7 @@ class Store:
     def declare_relation(self, spec: RelationSpec) -> None:
         """Declares what a relation means. Applies to existing observations too.
 
-        A relation that was never declared is an event with a half-life of one year.
+        A relation that was never declared is an event with the default half-life of the library.
         """
 
     def relations(self) -> list[RelationSpec]:

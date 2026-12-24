@@ -28,16 +28,17 @@ impl From<Channels> for memoryd::Channels {
     }
 }
 
-/// A number for each channel.
+/// A number for each channel. What is left out has the default of the library, see
+/// [docs/benchmarks.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md).
 #[napi(object, object_to_js = false)]
 pub struct ChannelWeights {
-    /// 1 by default.
+    /// Words in common.
     pub lexical: Option<f64>,
-    /// 1 by default.
+    /// Similar vectors. The default lets them decide between passages whose words match about equally well.
     pub dense: Option<f64>,
-    /// 0.5 by default, which lifts passages that also match in words and puts the others behind them.
+    /// Facts about entities. The default lifts passages that also match in words and puts the others behind them.
     pub graph: Option<f64>,
-    /// 0.05 by default, which decides between equals and moves a hit near the top by a rank or two.
+    /// Recent updates. The default decides between equals and between hits further down.
     pub recency: Option<f64>,
 }
 
@@ -53,8 +54,8 @@ fn channel_weights(weights: Option<ChannelWeights>) -> memoryd::ChannelWeights {
 }
 
 /// How the rankings of the channels become one. `'rrf'` is reciprocal rank fusion, the sum of `weight / (k + rank)`; it
-/// needs no tuning, because it ignores the scores, and `k` is 60 by default. `'weighted'` is the weighted sum of scores
-/// between 0 and 1.
+/// needs no tuning, because it ignores the scores. A larger `k` makes the first ranks count less. `'weighted'` is the
+/// weighted sum of scores between 0 and 1.
 #[napi(
     discriminant = "kind",
     discriminant_case = "lowercase",
@@ -121,7 +122,7 @@ impl TryFrom<Filter> for memoryd::Filter {
     }
 }
 
-/// A search. Only the text is needed.
+/// A search. Only the text is needed. What is left out has the default of the library.
 #[napi(object, object_to_js = false)]
 pub struct Query {
     /// A question or keywords. Never interpreted as query syntax.
@@ -134,16 +135,16 @@ pub struct Query {
     /// How sure the search has to be; `'ask'` by default.
     #[napi(ts_type = "Mode")]
     pub mode: Option<String>,
-    /// The texts of all hits together are at most this long, in Unicode code points; 4000 by default.
+    /// The texts of all hits together are at most this long, in Unicode code points.
     pub budget: Option<f64>,
-    /// At most this many hits; 10 by default.
+    /// At most this many hits.
     pub limit: Option<f64>,
-    /// At most this many passages of the same source; 2 by default.
+    /// At most this many passages of the same source.
     pub per_source: Option<f64>,
     /// Restricts what is searched.
     pub filter: Option<Filter>,
-    /// Adds up to this many of the most recently updated sources after the hits, whatever they are about; 0 by default.
-    /// A document is shown with its start, a conversation with its last turn.
+    /// Adds up to this many of the most recently updated sources after the hits, whatever they are about; none by
+    /// default. A document is shown with its start, a conversation with its last turn.
     pub recent: Option<f64>,
     /// Which channels take part.
     pub channels: Option<Channels>,

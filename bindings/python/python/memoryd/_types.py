@@ -35,7 +35,7 @@ Mode: TypeAlias = Literal["ask", "inject"]
 """How sure a search has to be before it returns something.
 
 ``"ask"`` is lenient: the agent or the user asked, and a good part of what the query says is enough. ``"inject"`` is
-strict, for context nobody asked for: two words in common that make up most of the query, or of its rarest words when
+strict, for context nobody asked for: words in common that make up most of the query, or of its rarest words when
 it is long.
 """
 
@@ -89,8 +89,9 @@ class ColumnWeights:
 class Tuning:
     """Every constant that shapes splitting and ranking.
 
-    Experimental: fields, their meaning and their defaults may change in any release. ``Tuning()`` shows the
-    defaults. Apart from the passage sizes nothing here is stored in the file.
+    Experimental: fields, their meaning and their defaults may change in any release. ``Tuning()`` shows the defaults,
+    and ``docs/benchmarks.md`` in the repository how they were chosen. Apart from the passage sizes nothing here is
+    stored in the file.
     """
 
     _: KW_ONLY
@@ -362,11 +363,11 @@ class ChannelWeights:
     lexical: float = _WEIGHTS["lexical"]
     """Words in common."""
     dense: float = _WEIGHTS["dense"]
-    """Similar vectors."""
+    """Similar vectors. The default lets them decide between passages whose words match about equally well."""
     graph: float = _WEIGHTS["graph"]
     """Facts about entities. The default lifts passages that also match in words and puts the others behind them."""
     recency: float = _WEIGHTS["recency"]
-    """Recent updates. The default decides between equals and moves a hit near the top by a rank or two."""
+    """Recent updates. The default decides between equals and between hits further down."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -644,8 +645,8 @@ class RelationSpec:
     """State or event."""
     _: KW_ONLY
     half_life_days: float | None = None
-    """For events: the number of days after which an observation counts half. One year if ``None``. States do not
-    fade."""
+    """For events: the number of days after which an observation counts half. ``None`` is the default of
+    the library. States do not fade."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -191,7 +191,7 @@ def test_every_option_of_a_query_reaches_the_library(store: Store) -> None:
         [hit] = store.search(Query("heron", fusion=fusion, channels=Channels(recency=False)))
         return hit.scores.fused
 
-    assert fused(RrfFusion()) == pytest.approx(1 / 61)
+    assert fused(RrfFusion()) == pytest.approx(1 / (RrfFusion().k + 1))
     assert fused(RrfFusion(k=1, weights=ChannelWeights(lexical=3))) == pytest.approx(3 / 2)
     assert fused(WeightedFusion(weights=ChannelWeights(lexical=2))) == pytest.approx(2)
 

@@ -167,8 +167,7 @@ test('every option of a query reaches the library', async () => {
 
   const fused = async (fusion) => (await search({ fusion, channels: { recency: false } }))[0].scores.fused
   const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`)
-  close(await fused(undefined), 1 / 61)
-  close(await fused({ kind: 'rrf' }), 1 / 61)
+  close(await fused(undefined), await fused({ kind: 'rrf' }))
   close(await fused({ kind: 'rrf', k: 1, weights: { lexical: 3 } }), 3 / 2)
   close(await fused({ kind: 'weighted', weights: { lexical: 2 } }), 2)
 })

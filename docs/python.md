@@ -7,8 +7,9 @@ in the package, so an editor or `help(memoryd.Store)` shows this reference too. 
 ## Conventions
 
 - **Arguments and results** are frozen dataclasses. They compare by value, have a readable `repr`, work with
-  `dataclasses.asdict` and `match`, and can be pickled. The defaults come from the library; `memoryd.Options()` shows
-  them.
+  `dataclasses.asdict` and `match`, and can be pickled. A default written as `...` below comes from the library:
+  `print(memoryd.Options())` or `print(memoryd.Query(""))` shows it, and [benchmarks.md](benchmarks.md) has how those
+  for ranking were chosen.
 - **Threads.** A `Store` can be shared between threads. Other Python threads run while a call works, reads run side by
   side and writes wait for each other.
 - **asyncio.** All calls block. In a coroutine use `await asyncio.to_thread(store.search, query)`.
@@ -47,47 +48,47 @@ with Store.open("memory.db") as store, open("backup.jsonl", "wb") as file:
 ```python
 Options(
     *,
-    languages: Sequence[Language] = ("en",),
+    languages: Sequence[Language] = ...,
     redaction: Literal["default", "off"] | Callable[[str], str] = "default",
-    busy_timeout: float = 10.0,
+    busy_timeout: float = ...,
     tuning: Tuning = Tuning(),
 )
 Tuning(
     *,
     passages: PassageSizes = PassageSizes(),
     columns: ColumnWeights = ColumnWeights(),
-    saturation: float = 1.2,
-    length_penalty: float = 0.75,
-    common_term_share: float = 0.25,
-    max_query_terms: int = 12,
-    max_matches: int = 200000,
-    min_prefix_chars: int | None = 4,
-    prefix_weight: float = 0.5,
-    min_collection: int = 100,
-    evidence_terms: int = 3,
-    ask_gate: float = 0.25,
-    inject_gate: float = 0.6,
-    inject_min_terms: int = 2,
-    ask_similarity: float | None = None,
-    inject_similarity: float | None = None,
-    candidates: int = 100,
-    candidates_per_source: int = 10,
-    graph_edges: int = 8,
+    saturation: float = ...,
+    length_penalty: float = ...,
+    common_term_share: float = ...,
+    max_query_terms: int = ...,
+    max_matches: int = ...,
+    min_prefix_chars: int | None = ...,
+    prefix_weight: float = ...,
+    min_collection: int = ...,
+    evidence_terms: int = ...,
+    ask_gate: float = ...,
+    inject_gate: float = ...,
+    inject_min_terms: int = ...,
+    ask_similarity: float | None = ...,
+    inject_similarity: float | None = ...,
+    candidates: int = ...,
+    candidates_per_source: int = ...,
+    graph_edges: int = ...,
 )
 PassageSizes(
     *,
-    tail: int = 200,
-    target_min: int = 400,
-    target_max: int = 900,
-    max: int = 1300,
+    tail: int = ...,
+    target_min: int = ...,
+    target_max: int = ...,
+    max: int = ...,
 )
 ColumnWeights(
     *,
-    title: float = 4.0,
-    heading: float = 3.0,
-    body: float = 1.0,
-    exact: float = 2.0,
-    author: float = 1.0,
+    title: float = ...,
+    heading: float = ...,
+    body: float = ...,
+    exact: float = ...,
+    author: float = ...,
 )
 Language = Literal["da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
 Stats(
@@ -164,7 +165,7 @@ write raises `RedactionError`. It must not write to the same store or close it, 
 
 | Method | Result | |
 |---|---|---|
-| `declare_relation(spec)` | | Declares what a relation means. Undeclared relations are events with a half-life of one year. |
+| `declare_relation(spec)` | | Declares what a relation means. Undeclared relations are events with the default half-life. |
 | `relations()` | `list[RelationSpec]` | The declared relations by name. |
 | `observe(observations)` | `Observed` | Stores facts, all or none. |
 | `put_entity(entity)` | | Stores an entity, replacing the one with the same id. |
@@ -259,9 +260,9 @@ Query(
     *,
     vector: Buffer | None = None,
     mode: Mode = "ask",
-    budget: int = 4000,
-    limit: int = 10,
-    per_source: int = 2,
+    budget: int = ...,
+    limit: int = ...,
+    per_source: int = ...,
     filter: Filter = Filter(),
     recent: int = 0,
     channels: Channels = Channels(),
@@ -280,15 +281,15 @@ Channels(
 )
 ChannelWeights(
     *,
-    lexical: float = 1.0,
-    dense: float = 1.0,
-    graph: float = 0.5,
-    recency: float = 0.05,
+    lexical: float = ...,
+    dense: float = ...,
+    graph: float = ...,
+    recency: float = ...,
 )
 Fusion = RrfFusion | WeightedFusion
 RrfFusion(
     *,
-    k: float = 60.0,
+    k: float = ...,
     weights: ChannelWeights = ChannelWeights(),
 )
 WeightedFusion(*, weights: ChannelWeights = ChannelWeights())
@@ -364,8 +365,8 @@ match store.open_item(reference):
         print(entity.name, len(edges))
 ```
 
-- **Evidence.** `scores.evidence` says how much of the query a passage contains, from 0 to 1. Mode `ask` wants 0.25,
-  mode `inject` 0.6 and two different words. `min_evidence` replaces both.
+- **Evidence.** `scores.evidence` says how much of the query a passage contains, from 0 to 1. Mode `ask` wants less of
+  it than mode `inject`. `min_evidence` replaces the limit of the mode.
 - **Vectors.** A vector by itself only changes the order of what words and the graph find. To also find passages without
   a common word, set `min_similarity`. The right value depends on the embedding model: look at the similarity of texts
   that have nothing to do with each other and stay above it. A query vector of zeros is an error.
@@ -476,7 +477,7 @@ NeighborQuery(
     *,
     relation: str | None = None,
     at: datetime | None = None,
-    limit: int = 20,
+    limit: int = ...,
 )
 Mention(
     *,

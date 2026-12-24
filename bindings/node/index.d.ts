@@ -13,7 +13,7 @@ export type ItemKind = 'document' | 'turn' | 'entity'
 
 /**
  * How sure a search has to be before it returns something. `'ask'` is lenient: the agent or the user asked, and a good
- * part of what the query says is enough. `'inject'` is strict, for context nobody asked for: two words in common that
+ * part of what the query says is enough. `'inject'` is strict, for context nobody asked for: words in common that
  * make up most of the query, or of its rarest words when it is long.
  */
 export type Mode = 'ask' | 'inject'
@@ -273,7 +273,7 @@ export declare class Store {
   observeSync(observations: Array<Observation>): Observed
   /**
    * Declares what a relation means. Applies to existing observations too. A relation that was never declared is an
-   * event with a half-life of one year.
+   * event with the default half-life of the library.
    */
   declareRelation(spec: RelationSpec): Promise<void>
   /** Like `declareRelation`, but blocks the event loop. */
@@ -341,29 +341,32 @@ export interface Channels {
   recency?: boolean
 }
 
-/** A number for each channel. */
+/**
+ * A number for each channel. What is left out has the default of the library, see
+ * [docs/benchmarks.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md).
+ */
 export interface ChannelWeights {
-  /** 1 by default. */
+  /** Words in common. */
   lexical?: number
-  /** 1 by default. */
+  /** Similar vectors. The default lets them decide between passages whose words match about equally well. */
   dense?: number
-  /** 0.5 by default, which lifts passages that also match in words and puts the others behind them. */
+  /** Facts about entities. The default lifts passages that also match in words and puts the others behind them. */
   graph?: number
-  /** 0.05 by default, which decides between equals and moves a hit near the top by a rank or two. */
+  /** Recent updates. The default decides between equals and between hits further down. */
   recency?: number
 }
 
 /** Weight of a match by the column of the text index it is in. */
 export interface ColumnWeights {
-  /** The title of the source. 4 by default. */
+  /** The title of the source. */
   title?: number
-  /** The headings above the passage. 3 by default. */
+  /** The headings above the passage. */
   heading?: number
-  /** The passage itself. 1 by default. */
+  /** The passage itself. */
   body?: number
-  /** Identifiers as typed: paths, symbols, version numbers, error codes. 2 by default. */
+  /** Identifiers as typed: paths, symbols, version numbers, error codes. */
   exact?: number
-  /** The author of the turn. Only the order depends on it. 1 by default. */
+  /** The author of the turn. Only the order depends on it. */
   author?: number
 }
 
@@ -502,8 +505,8 @@ export interface Filter {
 
 /**
  * How the rankings of the channels become one. `'rrf'` is reciprocal rank fusion, the sum of `weight / (k + rank)`; it
- * needs no tuning, because it ignores the scores, and `k` is 60 by default. `'weighted'` is the weighted sum of scores
- * between 0 and 1.
+ * needs no tuning, because it ignores the scores. A larger `k` makes the first ranks count less. `'weighted'` is the
+ * weighted sum of scores between 0 and 1.
  */
 export type Fusion =
   | { kind: 'rrf'; k?: number; weights?: ChannelWeights }
@@ -585,13 +588,13 @@ export interface Mention {
   end: number
 }
 
-/** Restricts `neighbors`. */
+/** Restricts `neighbors`. What is left out has the default of the library. */
 export interface NeighborQuery {
   /** Only this relation. */
   relation?: string
   /** The facts and weights as of this time; now by default. */
   at?: Date
-  /** At most this many edges; 20 by default. */
+  /** At most this many edges. */
   limit?: number
 }
 
@@ -605,7 +608,7 @@ export interface Observation {
   object: FactObject
   /** When the fact was true. Without it, the time of the call. */
   at?: Date
-  /** How much the observation counts, more than zero and at most 1e12; 1 by default. */
+  /** How much the observation counts, more than zero and at most 1e12. Without it, all count the same. */
   weight?: number
   /** Where it was found. */
   source?: Origin
@@ -623,11 +626,11 @@ export interface Observed {
   redacted: number
 }
 
-/** How a store is opened. Everything left out has the default of the library. */
+/** How a store is opened. What is left out has the default of the library. */
 export interface Options {
   /**
-   * Languages whose stemming and stop words apply; `['en']` by default. Used when the file is created; an existing
-   * store keeps its own, see `setLanguages`.
+   * Languages whose stemming and stop words apply. Used when the file is created; an existing store keeps its own,
+   * see `setLanguages`.
    */
   languages?: Array<Language>
   /**
@@ -640,7 +643,7 @@ export interface Options {
    * form of every write. What the function throws rejects the promise of the write, and nothing is stored.
    */
   redaction?: 'default' | 'off' | ((text: string) => string)
-  /** How long a call waits for another process that is writing, in milliseconds; 10000 by default. */
+  /** How long a call waits for another process that is writing, in milliseconds. */
   busyTimeout?: number
   /** Sizes, weights and thresholds. Experimental. */
   tuning?: Tuning
@@ -669,19 +672,13 @@ export interface Passage {
  * `targetMax > 0`. Experimental like `Tuning`.
  */
 export interface PassageSizes {
-  /**
-   * A section shorter than this shares a passage with a neighbour, and no split leaves less than this on a side. 200
-   * by default.
-   */
+  /** A section shorter than this shares a passage with a neighbour, and no split leaves less than this on a side. */
   tail?: number
-  /**
-   * A split between two blocks leaves at least this much on both sides, unless `max` leaves no choice. 400 by
-   * default.
-   */
+  /** A split between two blocks leaves at least this much on both sides, unless `max` leaves no choice. */
   targetMin?: number
-  /** A longer stretch is split between blocks where that is possible. 900 by default. */
+  /** A longer stretch is split between blocks where that is possible. */
   targetMax?: number
-  /** No passage is longer. Longer paragraphs are split at sentences. 1300 by default. */
+  /** No passage is longer. Longer paragraphs are split at sentences. */
   max?: number
 }
 
@@ -712,7 +709,7 @@ export interface PendingVector {
   text: string
 }
 
-/** A search. Only the text is needed. */
+/** A search. Only the text is needed. What is left out has the default of the library. */
 export interface Query {
   /** A question or keywords. Never interpreted as query syntax. */
   text: string
@@ -724,17 +721,17 @@ export interface Query {
   vector?: Float32Array
   /** How sure the search has to be; `'ask'` by default. */
   mode?: Mode
-  /** The texts of all hits together are at most this long, in Unicode code points; 4000 by default. */
+  /** The texts of all hits together are at most this long, in Unicode code points. */
   budget?: number
-  /** At most this many hits; 10 by default. */
+  /** At most this many hits. */
   limit?: number
-  /** At most this many passages of the same source; 2 by default. */
+  /** At most this many passages of the same source. */
   perSource?: number
   /** Restricts what is searched. */
   filter?: Filter
   /**
-   * Adds up to this many of the most recently updated sources after the hits, whatever they are about; 0 by default.
-   * A document is shown with its start, a conversation with its last turn.
+   * Adds up to this many of the most recently updated sources after the hits, whatever they are about; none by
+   * default. A document is shown with its start, a conversation with its last turn.
    */
   recent?: number
   /** Which channels take part. */
@@ -762,7 +759,10 @@ export interface RelationSpec {
   name: string
   /** State or event. */
   kind: RelationKind
-  /** For events: the number of days after which an observation counts half. One year by default. States do not fade. */
+  /**
+   * For events: the number of days after which an observation counts half. What is left out has the default of the
+   * library. States do not fade.
+   */
   halfLifeDays?: number
 }
 
@@ -869,7 +869,9 @@ export interface StoredTurn {
 }
 
 /**
- * Every constant that shapes splitting and ranking.
+ * Every constant that shapes splitting and ranking. What is left out has the default of the library. The values and
+ * how they were chosen are in
+ * [docs/benchmarks.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md).
  *
  * Experimental: fields, their meaning and their defaults may change in any release. Apart from the passage sizes
  * nothing here is stored in the file.
@@ -879,56 +881,50 @@ export interface Tuning {
   passages?: PassageSizes
   /** Weight of a match by the column it is in. */
   columns?: ColumnWeights
-  /** How much repeating a word adds: the `k1` of BM25. 1.2 by default. */
+  /** How much repeating a word adds: the `k1` of BM25. */
   saturation?: number
-  /** How much a match in a long passage counts less, from 0 to 1: the `b` of BM25. 0.75 by default. */
+  /** How much a match in a long passage counts less, from 0 to 1: the `b` of BM25. */
   lengthPenalty?: number
-  /**
-   * A query term that occurs in more than this share of all passages is dropped while a rarer one remains. 0.25 by
-   * default.
-   */
+  /** A query term that occurs in more than this share of all passages is dropped while a rarer one remains. */
   commonTermShare?: number
-  /** At most this many query terms are scored; the rarest are kept. 12 by default. */
+  /** At most this many query terms are scored; the rarest are kept. */
   maxQueryTerms?: number
   /**
    * Bounds the work of one search in a large store: terms are scored from the rarest on until their matches add up
-   * to this many. 200000 by default.
+   * to this many.
    */
   maxMatches?: number
   /**
-   * A stem with at least this many characters also matches longer words that start with it. 4 by default; `null`
-   * turns prefixes off.
+   * A stem with at least this many characters also matches longer words that start with it. `null` turns prefixes
+   * off.
    */
   minPrefixChars?: number | null
-  /**
-   * What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
-   * 0.5 by default.
-   */
+  /** What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1. */
   prefixWeight?: number
-  /** A store with fewer passages is scored as if it had this many. 100 by default. */
+  /** A store with fewer passages is scored as if it had this many. */
   minCollection?: number
-  /** The evidence a query can ask for: as much as this many of its rarest terms. 3 by default. */
+  /** The evidence a query can ask for: as much as this many of its rarest terms. */
   evidenceTerms?: number
-  /** Evidence from 0 to 1 a hit needs in mode `'ask'`, see `Scores.evidence`. 0.25 by default. */
+  /** Evidence from 0 to 1 a hit needs in mode `'ask'`, see `Scores.evidence`. */
   askGate?: number
-  /** The same threshold for mode `'inject'`. 0.6 by default. */
+  /** The same threshold for mode `'inject'`. */
   injectGate?: number
-  /** How many different terms of the query a passage must contain in mode `'inject'`. 2 by default. */
+  /** How many different terms of the query a passage must contain in mode `'inject'`. */
   injectMinTerms?: number
   /**
-   * Cosine similarity from which a vector alone is enough in mode `'ask'`. Never by default, because it depends on
-   * the embedding model.
+   * Cosine similarity from which a vector alone is enough in mode `'ask'`. Without it never. It depends on the
+   * embedding model.
    */
   askSimilarity?: number
   /** The same threshold for mode `'inject'`. */
   injectSimilarity?: number
-  /** How many candidates each channel hands to the fusion. 100 by default. */
+  /** How many candidates each channel hands to the fusion. */
   candidates?: number
-  /** How many candidates of one channel may come from the same source. 10 by default. */
+  /** How many candidates of one channel may come from the same source. */
   candidatesPerSource?: number
   /**
    * How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
-   * in the text of an entity hit. 8 by default.
+   * in the text of an entity hit.
    */
   graphEdges?: number
 }
