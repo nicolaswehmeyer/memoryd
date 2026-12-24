@@ -1,0 +1,184 @@
+//! Results of the library as the dataclasses of `memoryd._types`.
+
+use memoryd::{
+    Channel, Deleted, Document, Edge, EntityInfo, EntityItem, HistoryEntry, Hit, Item, ItemKind,
+    Language, Mention, Object, Observation, Observed, Origin, Passage, PassageItem, PassageSizes,
+    PendingVector, Reference, RelationKind, RelationSpec, Scores, SourceInfo, SourceKind, Stats,
+    Stored, StoredTurn, Timestamp, TurnItem,
+};
+use pyo3::IntoPyObjectExt;
+use pyo3::exceptions::PyNotImplementedError;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+use serde_json::Value;
+
+use crate::time;
+
+type Converted<'py> = PyResult<Bound<'py, PyAny>>;
+
+pub trait ToPython {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py>;
+}
+
+fn new<'py>(py: Python<'py>, class: &str, fields: &[(&str, &dyn ToPython)]) -> Converted<'py> {
+    let arguments = PyDict::new(py);
+    for (name, value) in fields {
+        arguments.set_item(name, value.to_python(py)?)?;
+    }
+    py.import("memoryd._types")?
+        .getattr(class)?
+        .call((), Some(&arguments))
+}
+
+/// The enumerations of the library can grow, but it is built together with this package.
+fn unknown_variant() -> PyErr {
+    PyNotImplementedError::new_err("the library has a variant this package was not adapted to")
+}
+
+macro_rules! plain {
+    ($($type:ty),*) => {$(
+        impl ToPython for $type {
+            fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+                self.into_bound_py_any(py)
+            }
+        }
+    )*};
+}
+plain!((), String, bool, f64, usize, u64, u32);
+
+/// Enumerations are strings in Python as they are in JSON.
+macro_rules! named {
+    ($($type:ty),*) => {$(
+        impl ToPython for $type {
+            fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+                serde_json::to_value(self).unwrap_or_default().to_python(py)
+            }
+        }
+    )*};
+}
+named!(SourceKind, ItemKind, Channel, RelationKind, Language);
+
+/// A struct and the dataclass of the same name have the same fields.
+macro_rules! dataclass {
+    ($($type:ident { $($field:ident),* })*) => {$(
+        impl ToPython for $type {
+            fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+                new(py, stringify!($type), &[$((stringify!($field), &self.$field)),*])
+            }
+        }
+    )*};
+}
+dataclass! {
+    Stored { source, created, references, added, unchanged, removed, observations_removed,
+        metadata_changed, redacted }
+    Deleted { passages, turns, vectors, observations, entities, purged }
+    SourceInfo { id, kind, title, collection, created, updated, meta }
+    Stats {
+        documents, conversations, turns, passages, entities, observations, edges, vectors, vector_model,
+        vector_dimension, languages, passage_sizes, schema_version, file_bytes
+    }
+    Scores { fused, evidence, similarity }
+    Hit {
+        reference, merged, kind, source, title, heading, collection, time, role, author, text, truncated,
+        channels, scores
+    }
+    PendingVector { reference, part, title, heading, text }
+    EntityInfo { id, kind, name, aliases, attrs, merged }
+    Observed { added, unchanged, entities_created, redacted }
+    Edge { subject, subject_name, relation, object, object_name, count, weight, valid_from, last_seen, valid_to }
+    HistoryEntry { edge, observations }
+    Mention { entity, name, text, start, end }
+    Passage { reference, heading, text }
+    PassageItem { source, passage, before, after }
+    TurnItem { source, turn, before, after }
+    EntityItem { entity, edges }
+    Observation { subject, relation, object, at, weight, source }
+    RelationSpec { name, kind, half_life_days }
+    Document { id, text, title, collection, time, meta }
+    PassageSizes { tail, target_min, target_max, max }
+}
+
+impl<T: ToPython> ToPython for Option<T> {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        match self {
+            Some(value) => value.to_python(py),
+            None => Ok(py.None().into_bound(py)),
+        }
+    }
+}
+
+impl<T: ToPython> ToPython for Vec<T> {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        let items = self
+            .iter()
+            .map(|item| item.to_python(py))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(PyList::new(py, items)?.into_any())
+    }
+}
+
+impl ToPython for Timestamp {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        time::to_python(py, *self)
+    }
+}
+
+impl ToPython for Reference {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        self.to_string().into_bound_py_any(py)
+    }
+}
+
+impl ToPython for Value {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        py.import("json")?
+            .call_method1("loads", (self.to_string(),))
+    }
+}
+
+impl ToPython for Object {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        match self {
+            Self::Entity(id) => new(py, "EntityObject", &[("id", id)]),
+            Self::Value(value) => new(py, "ValueObject", &[("value", value)]),
+            _ => Err(unknown_variant()),
+        }
+    }
+}
+
+impl ToPython for Origin {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        match self {
+            Self::Item(reference) => new(py, "ItemOrigin", &[("reference", reference)]),
+            Self::Source(id) => new(py, "SourceOrigin", &[("id", id)]),
+            _ => Err(unknown_variant()),
+        }
+    }
+}
+
+impl ToPython for StoredTurn {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        new(
+            py,
+            "StoredTurn",
+            &[
+                ("reference", &self.reference),
+                ("role", &self.turn.role),
+                ("author", &self.turn.author),
+                ("time", &self.turn.time),
+                ("text", &self.turn.text),
+            ],
+        )
+    }
+}
+
+impl ToPython for Item {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        match self {
+            Self::Document(item) => item.to_python(py),
+            Self::Turn(item) => item.to_python(py),
+            Self::Entity(item) => item.to_python(py),
+            _ => Err(unknown_variant()),
+        }
+    }
+}

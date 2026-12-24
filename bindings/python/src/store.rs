@@ -1,0 +1,383 @@
+use std::io::{BufReader, BufWriter, Write};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use memoryd::{
+    Conversation, Document, Entity, Filter, Language, NeighborQuery, Observation, Options,
+    PassageSizes, PassageVector, Query, Reference, RelationSpec, Turn,
+};
+use pyo3::prelude::*;
+
+use crate::error::{closed, exception};
+use crate::file::PyFile;
+use crate::handle::Handle;
+use crate::input::FromPython;
+use crate::output::ToPython;
+
+/// An argument converted by [`FromPython`].
+struct Arg<T>(T);
+
+impl<'py, T: FromPython> FromPyObject<'_, 'py> for Arg<T> {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        T::from_python(&value, "argument").map(Self)
+    }
+}
+
+/// Runs a call of the library while other Python threads continue.
+fn detached<T: Send>(
+    py: Python<'_>,
+    call: impl FnOnce() -> memoryd::Result<T> + Send,
+) -> PyResult<T> {
+    py.detach(call).map_err(|error| exception(py, error))
+}
+
+/// A memory in one file.
+///
+/// Can be shared between threads: reads run side by side and see the last completed write, writes wait for each
+/// other, and other Python threads run meanwhile. Several processes may open the same file, as long as they run
+/// on the same machine. Every write is one transaction; when it fails, nothing of it is stored.
+///
+/// While a store is open, its last writes are in a second file next to it with the suffix ``-wal``.
+/// :meth:`backup` makes a complete copy at any time; after the last :meth:`close` the store is a single file
+/// that can be copied and moved.
+///
+/// Within one process, use the file of an open store only through this package. Another SQLite, such as the
+/// module ``sqlite3``, or code that reads the file itself, cancels the file locks when it closes the file and
+/// can corrupt it. Other processes may read the file with any SQLite.
+///
+/// :meth:`open` and :meth:`import_` create one. Use it as a context manager or call :meth:`close`.
+#[pyclass(frozen, module = "memoryd")]
+pub struct Store(Mutex<Option<Handle>>);
+
+impl Store {
+    fn new(store: memoryd::Store) -> Self {
+        Self(Mutex::new(Some(Handle::new(store))))
+    }
+
+    fn handle(&self) -> MutexGuard<'_, Option<Handle>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn call<'py, T: ToPython + Send>(
+        &self,
+        py: Python<'py>,
+        call: impl FnOnce(&memoryd::Store) -> memoryd::Result<T> + Send,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let handle = self.handle().as_ref().map(Handle::running);
+        let store = handle.ok_or_else(|| closed(py))?;
+        detached(py, move || call(&store))?.to_python(py)
+    }
+}
+
+type Returned<'py> = PyResult<Bound<'py, PyAny>>;
+
+#[pymethods]
+impl Store {
+    /// Opens the store at ``path``, creating it if there is no file and upgrading it if it is from an older
+    /// version.
+    ///
+    /// Raises :class:`NewerSchemaError` for a file from a newer version and :class:`NotAStoreError` for any other
+    /// file; neither is changed.
+    #[staticmethod]
+    #[pyo3(signature = (path, options = None))]
+    fn open(py: Python<'_>, path: PathBuf, options: Option<Arg<Options>>) -> PyResult<Self> {
+        let options = options.map(|options| options.0).unwrap_or_default();
+        detached(py, || memoryd::Store::open(path, options)).map(Self::new)
+    }
+
+    /// Creates a store at ``path`` from an export, read from a binary file object.
+    ///
+    /// References, times, languages and vectors stay the same. Raises :class:`NotEmptyError` if there is something
+    /// in the store already, and :class:`ImportFailedError` if the export is damaged or incomplete. Nothing is
+    /// imported then. The redaction of ``options`` applies.
+    #[staticmethod]
+    #[pyo3(signature = (path, file, options = None))]
+    fn import_(
+        py: Python<'_>,
+        path: PathBuf,
+        file: Py<PyAny>,
+        options: Option<Arg<Options>>,
+    ) -> PyResult<Self> {
+        let options = options.map(|options| options.0).unwrap_or_default();
+        let reader = BufReader::new(PyFile(file));
+        detached(py, || memoryd::Store::import(path, reader, options)).map(Self::new)
+    }
+
+    /// Writes everything as JSON Lines to a binary file object, from one consistent snapshot.
+    ///
+    /// :meth:`import_` reads it back.
+    fn export<'py>(&self, py: Python<'py>, file: Py<PyAny>) -> Returned<'py> {
+        self.call(py, |store| {
+            let mut writer = BufWriter::new(PyFile(file));
+            store.export(&mut writer)?;
+            Ok(writer.flush()?)
+        })
+    }
+
+    /// Closes the store and reports what goes wrong. Leaving a ``with`` block does the same.
+    ///
+    /// Waits for calls that are still running in other threads; any other call raises :class:`ClosedError` from now
+    /// on. Closing twice does nothing. When no other process has the store open, everything is in the single
+    /// database file afterwards.
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        let handle = self.handle().take();
+        detached(py, || handle.map_or(Ok(()), Handle::close))
+    }
+
+    fn __enter__(this: Py<Self>) -> Py<Self> {
+        this
+    }
+
+    #[pyo3(signature = (*_exception))]
+    fn __exit__(
+        &self,
+        py: Python<'_>,
+        _exception: &Bound<'_, pyo3::types::PyTuple>,
+    ) -> PyResult<()> {
+        self.close(py)
+    }
+
+    /// Counts and sizes.
+    fn stats<'py>(&self, py: Python<'py>) -> Returned<'py> {
+        self.call(py, memoryd::Store::stats)
+    }
+
+    /// Changes the languages whose stemming and stop words apply.
+    ///
+    /// Builds the text index again if they differ.
+    fn set_languages<'py>(&self, py: Python<'py>, languages: &Bound<'py, PyAny>) -> Returned<'py> {
+        let languages = Vec::<Language>::from_python(languages, "languages")?;
+        self.call(py, |store| store.set_languages(&languages))
+    }
+
+    /// Empties the write-ahead log, so that text deleted before is in none of the store's files.
+    ///
+    /// Needed only after a deletion with ``purged`` false. Waits up to ``Options.busy_timeout`` for readers and
+    /// returns false when one was still reading at the end.
+    fn purge<'py>(&self, py: Python<'py>) -> Returned<'py> {
+        self.call(py, |store| store.purge())
+    }
+
+    /// Writes a copy of the store as it is now to a new file, which :meth:`open` opens like any other.
+    ///
+    /// Reads and writes go on meanwhile; what is written after the start is not in the copy. The file appears under
+    /// its name when it is complete. Raises :class:`TransferError` if there is a file already.
+    fn backup<'py>(&self, py: Python<'py>, path: PathBuf) -> Returned<'py> {
+        self.call(py, |store| store.backup(path))
+    }
+
+    /// Changes the sizes text is split into from now on.
+    ///
+    /// Stored passages stay as they are; storing a document again splits it anew.
+    fn set_passage_sizes<'py>(&self, py: Python<'py>, sizes: Arg<PassageSizes>) -> Returned<'py> {
+        self.call(py, |store| store.set_passage_sizes(&sizes.0))
+    }
+
+    /// Stores a document, replacing the one with the same id.
+    ///
+    /// Passages that did not change keep their reference, their vector and the observations made from them; the
+    /// others are removed with everything derived from them. Storing the same document twice changes nothing.
+    ///
+    /// The replaced text can stay in the write-ahead log for a while. To be sure that it is gone from the disk, use
+    /// :meth:`delete_source` first.
+    fn put_document<'py>(&self, py: Python<'py>, document: Arg<Document>) -> Returned<'py> {
+        self.call(py, |store| store.put_document(&document.0))
+    }
+
+    /// Stores several documents like :meth:`put_document`, all or none.
+    ///
+    /// Faster than one call for each, because it is one transaction. Other writers wait until it is done.
+    fn put_documents<'py>(&self, py: Python<'py>, documents: Arg<Vec<Document>>) -> Returned<'py> {
+        self.call(py, |store| store.put_documents(&documents.0))
+    }
+
+    /// Adds turns to the end of a conversation, creating it if needed.
+    ///
+    /// A string stands for a conversation with that id. A turn with a time that is already stored with the same
+    /// role, author and text is recognised and not added again, so a growing log can be passed as a whole each
+    /// time. Turns without a time are always added.
+    ///
+    /// The author is searched along with the text, but the name alone does not make a turn a hit.
+    fn put_turns<'py>(
+        &self,
+        py: Python<'py>,
+        conversation: Arg<Conversation>,
+        turns: Arg<Vec<Turn>>,
+    ) -> Returned<'py> {
+        self.call(py, |store| store.put_turns(conversation.0, &turns.0))
+    }
+
+    /// Deletes a document or conversation and everything derived from it.
+    ///
+    /// That is text, index entries, vectors, the observations made from it and the entities that only existed
+    /// because of them.
+    fn delete_source<'py>(&self, py: Python<'py>, id: &str) -> Returned<'py> {
+        self.call(py, |store| store.delete_source(id))
+    }
+
+    /// Every turn of a conversation in order.
+    fn turns<'py>(&self, py: Python<'py>, conversation: &str) -> Returned<'py> {
+        self.call(py, |store| store.turns(conversation))
+    }
+
+    /// A whole document as it is stored, with ``time`` set to its last change.
+    ///
+    /// Storing it again changes nothing.
+    fn document<'py>(&self, py: Python<'py>, id: &str) -> Returned<'py> {
+        self.call(py, |store| store.document(id))
+    }
+
+    /// The document or conversation with this id.
+    fn source<'py>(&self, py: Python<'py>, id: &str) -> Returned<'py> {
+        self.call(py, |store| store.source(id))
+    }
+
+    /// Documents and conversations that pass the filter, most recently updated first.
+    ///
+    /// The time limits apply to :attr:`SourceInfo.updated`.
+    fn sources<'py>(
+        &self,
+        py: Python<'py>,
+        filter: Arg<Filter>,
+        limit: &Bound<'py, PyAny>,
+    ) -> Returned<'py> {
+        let limit = usize::from_python(limit, "limit")?;
+        self.call(py, |store| store.sources(&filter.0, limit))
+    }
+
+    /// Searches documents, conversations and the graph together.
+    ///
+    /// Returns the best hits first, never more text than :attr:`Query.budget`, and nothing when nothing is good
+    /// enough.
+    fn search<'py>(&self, py: Python<'py>, query: Arg<Query>) -> Returned<'py> {
+        self.call(py, |store| store.search(&query.0))
+    }
+
+    /// The item with this reference and its neighbours.
+    fn open_item<'py>(&self, py: Python<'py>, reference: Arg<Reference>) -> Returned<'py> {
+        self.call(py, |store| store.open_item(&reference.0))
+    }
+
+    /// Stores vectors for passages, replacing the ones they have.
+    ///
+    /// The first call decides model and dimension; :meth:`clear_vectors` allows others again. All vectors are kept
+    /// in memory from the first search with a vector on, 4 bytes per dimension and passage.
+    ///
+    /// A search finds a passage by its vector alone only when it says how similar is similar enough, see
+    /// :attr:`Query.min_similarity`.
+    fn put_vectors<'py>(
+        &self,
+        py: Python<'py>,
+        model: &str,
+        vectors: Arg<Vec<PassageVector>>,
+    ) -> Returned<'py> {
+        self.call(py, |store| store.put_vectors(model, &vectors.0))
+    }
+
+    /// Passages that have no vector yet, oldest first.
+    fn pending_vectors<'py>(&self, py: Python<'py>, limit: &Bound<'py, PyAny>) -> Returned<'py> {
+        let limit = usize::from_python(limit, "limit")?;
+        self.call(py, |store| store.pending_vectors(limit))
+    }
+
+    /// Removes all vectors, for example to change the model. Returns how many there were.
+    fn clear_vectors<'py>(&self, py: Python<'py>) -> Returned<'py> {
+        self.call(py, memoryd::Store::clear_vectors)
+    }
+
+    /// Stores an entity, replacing name, kind, aliases and attributes of the one with the same id.
+    fn put_entity<'py>(&self, py: Python<'py>, entity: Arg<Entity>) -> Returned<'py> {
+        self.call(py, |store| store.put_entity(&entity.0))
+    }
+
+    /// Stores observations and updates the edges that follow from them. All or none are stored.
+    fn observe<'py>(&self, py: Python<'py>, observations: Arg<Vec<Observation>>) -> Returned<'py> {
+        self.call(py, |store| store.observe(&observations.0))
+    }
+
+    /// Declares what a relation means. Applies to existing observations too.
+    ///
+    /// A relation that was never declared is an event with a half-life of one year.
+    fn declare_relation<'py>(&self, py: Python<'py>, spec: Arg<RelationSpec>) -> Returned<'py> {
+        self.call(py, |store| store.declare_relation(&spec.0))
+    }
+
+    /// The declared relations by name.
+    fn relations<'py>(&self, py: Python<'py>) -> Returned<'py> {
+        self.call(py, memoryd::Store::relations)
+    }
+
+    /// The entity with this id, or the one it was merged into.
+    fn entity<'py>(&self, py: Python<'py>, id: &str) -> Returned<'py> {
+        self.call(py, |store| store.entity(id))
+    }
+
+    /// Entities in the order of their ids, starting behind the id ``after``.
+    ///
+    /// Pass ``None`` for the first page and the last id of a page for the next one. Merged entities are part of the
+    /// one they were merged into.
+    fn entities<'py>(
+        &self,
+        py: Python<'py>,
+        after: Option<&str>,
+        limit: &Bound<'py, PyAny>,
+    ) -> Returned<'py> {
+        let limit = usize::from_python(limit, "limit")?;
+        self.call(py, |store| store.entities(after, limit))
+    }
+
+    /// Entities with a name or alias that has a word starting with the query; exact names first.
+    fn find_entities<'py>(
+        &self,
+        py: Python<'py>,
+        query: &str,
+        limit: &Bound<'py, PyAny>,
+    ) -> Returned<'py> {
+        let limit = usize::from_python(limit, "limit")?;
+        self.call(py, |store| store.find_entities(query, limit))
+    }
+
+    /// Entities named in a text. Compares words without case and accents; no model is involved.
+    fn link<'py>(&self, py: Python<'py>, text: &str) -> Returned<'py> {
+        self.call(py, |store| store.link(text))
+    }
+
+    /// The facts about an entity, as subject or object, that hold at a time. The strongest come first.
+    #[pyo3(signature = (entity, query = None))]
+    fn neighbors<'py>(
+        &self,
+        py: Python<'py>,
+        entity: &str,
+        query: Option<Arg<NeighborQuery>>,
+    ) -> Returned<'py> {
+        let query = query.map(|query| query.0).unwrap_or_default();
+        self.call(py, |store| store.neighbors(entity, &query))
+    }
+
+    /// Everything a relation of an entity went through, oldest first, with the observations behind it.
+    fn history<'py>(&self, py: Python<'py>, subject: &str, relation: &str) -> Returned<'py> {
+        self.call(py, |store| store.history(subject, relation))
+    }
+
+    /// Declares two entities to be the same.
+    ///
+    /// ``duplicate`` lives on in ``keep``: its names link to it and its facts count for it. :meth:`unmerge` takes
+    /// it back.
+    fn merge<'py>(&self, py: Python<'py>, keep: &str, duplicate: &str) -> Returned<'py> {
+        self.call(py, |store| store.merge(keep, duplicate))
+    }
+
+    /// Makes a merged entity independent again, with the facts that were observed for it.
+    fn unmerge<'py>(&self, py: Python<'py>, duplicate: &str) -> Returned<'py> {
+        self.call(py, |store| store.unmerge(duplicate))
+    }
+
+    /// Deletes an entity, everything merged into it and every observation about them.
+    ///
+    /// Text that names it stays; delete its source to remove that.
+    fn delete_entity<'py>(&self, py: Python<'py>, id: &str) -> Returned<'py> {
+        self.call(py, |store| store.delete_entity(id))
+    }
+}

@@ -1,0 +1,84 @@
+# memoryd for Python
+
+Long-term memory for AI agents in one SQLite file. A store keeps documents, conversations and a temporal knowledge graph
+and searches them together. Text is stored verbatim, nothing calls a model, and a search returns nothing when nothing is
+good enough.
+
+This package is a typed mirror of the Rust library `memoryd`. It needs CPython 3.11 or later and has no dependencies.
+
+## Install from source
+
+You need a Rust toolchain (1.89 or later), a C compiler and [uv](https://docs.astral.sh/uv/). In this folder:
+
+```sh
+uv venv --python 3.14
+uv pip install --group dev
+uv run --no-sync maturin develop --release
+uv run --no-sync pytest
+```
+
+`uv run --no-sync maturin build --release --out dist` writes a wheel that works with every CPython from 3.11 on, except
+the free-threaded builds.
+
+## Quickstart
+
+```python
+from datetime import datetime, timezone
+
+from memoryd import Document, ItemOrigin, Observation, Query, RelationSpec, Store, Turn, ValueObject
+
+with Store.open("memory.db") as store:
+    store.put_document(
+        Document(
+            "notes/retries.md",
+            "# Retries\n\nPayments are retried three times with a growing delay.",
+            title="Retry policy",
+        )
+    )
+    stored = store.put_turns(
+        "standup-12",
+        [Turn("user", "Mira lives in Quillhaven now.", time=datetime(2026, 3, 2, 9, tzinfo=timezone.utc))],
+    )
+
+    # Facts are stated by the caller and point back to where they were found.
+    store.declare_relation(RelationSpec("lives_in", "state"))
+    store.observe(
+        [
+            Observation(
+                "Mira",
+                "lives_in",
+                ValueObject("Quillhaven"),
+                at=datetime(2026, 3, 2, 9, tzinfo=timezone.utc),
+                source=ItemOrigin(stored.references[0]),
+            )
+        ]
+    )
+
+    for hit in store.search(Query("How often do we retry payments?", budget=1200)):
+        print(hit.reference, "|", hit.title, "|", hit.text.splitlines()[-1])
+    for hit in store.search(Query("Where does Mira live?")):
+        print(hit.reference, "|", hit.text)
+
+    # Deleting a source also deletes the facts found in it.
+    print(store.delete_source("standup-12"))
+    print(store.search(Query("Where does Mira live?")))
+```
+
+It prints:
+
+```text
+doc:notes/retries.md#0 | Retry policy | Payments are retried three times with a growing delay.
+turn:standup-12#0 | Mira lives in Quillhaven now.
+entity:Mira | Mira lives_in Quillhaven (2026-03-02)
+Deleted(passages=1, turns=1, vectors=0, observations=1, entities=1, purged=True)
+[]
+```
+
+Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label it
+as such.
+
+The complete reference is in [docs/python.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/python.md).
+
+## License
+
+MIT or Apache-2.0, at your option.
