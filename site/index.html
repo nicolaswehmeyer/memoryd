@@ -95,94 +95,86 @@
 <div class="intro">
   <h1>Long-term memory for AI&nbsp;agents in one local file</h1>
   <p class="lead">memoryd stores documents, conversations and a temporal knowledge graph, and searches them together. It is a memory layer you embed or run beside an agent: a Rust library, a command line tool with an MCP server, and packages for Python and Node.js.</p>
-  <p>It stores text word for word and calls no language model when it writes. On the LoCoMo benchmark, a model that reads what memoryd returns with a small local embedding model answers 0.786 of the questions correctly. With the memories of mem0 2.2.1 it answers 0.780. That is a tie: the 95% interval of the difference is −0.014 to +0.027.</p>
+  <p>It stores text word for word, except for keys and tokens, which it replaces, and calls no language model when it writes. On the LoCoMo benchmark, a model that reads what memoryd returns with a small local embedding model reaches an accuracy of 0.786. Reading the memories of mem0 2.2.1, the same model reaches 0.780. That is a tie: the 95% interval of the difference is −0.014 to +0.027.</p>
 <div class="table compare" role="group" aria-labelledby="t-answers" tabindex="0">
   <table>
-    <caption><span id="t-answers">Answers on LoCoMo, 1,540 questions, the same answer model, judge and 4,000 characters of context for every system</span></caption>
+    <caption><span id="t-answers">LoCoMo, 1,540 questions, the same answering model, judge and 4,000 characters of context for every system</span></caption>
     <thead>
       <tr>
         <th scope="col">System</th>
-        <th scope="col">Correct answers</th>
-        <th scope="col">Model calls</th>
+        <th scope="col">Accuracy</th>
+        <th scope="col">Model calls to store</th>
         <th scope="col">Median search</th>
-        <th scope="col">What runs</th>
       </tr>
     </thead>
     <tbody>
       <tr class="baseline">
-        <th scope="row">memoryd + bge-small (<code>33b8894</code>)</th>
+        <th scope="row">memoryd + bge-small</th>
         <td><span>0.786</span> <span>(0.766 to 0.806)</span></td>
         <td>0</td>
-        <td>0.9 ms + embedding</td>
-        <td>the program and a small local embedding model</td>
+        <td><span>0.9 + 15.3</span> <span>= 16.2 ms,</span> CPU</td>
       </tr>
       <tr class="baseline">
-        <th scope="row">memoryd + bge-small + reranker (<code>ce62a62</code>)</th>
+        <th scope="row">memoryd + bge-small + reranker</th>
         <td><span>0.781</span> <span>(0.760 to 0.801)</span></td>
         <td>0</td>
-        <td>88 ms + embedding</td>
-        <td>the program and two small local models</td>
+        <td><span>88.4 + 15.3</span> <span>= 103.7 ms,</span> CPU</td>
       </tr>
       <tr>
         <th scope="row">mem0 2.2.1</th>
         <td><span>0.780</span> <span>(0.760 to 0.800)</span></td>
         <td>5,882</td>
         <td>not compared</td>
-        <td>a language model and an embedding model, hosted by default</td>
       </tr>
       <tr>
         <th scope="row">bm25s + bge-small, fused</th>
         <td><span>0.733</span> <span>(0.711 to 0.755)</span></td>
         <td>0</td>
-        <td>4.4 ms</td>
-        <td>two libraries and an embedding model</td>
+        <td><span>4.4 ms,</span> GPU</td>
       </tr>
       <tr class="baseline">
-        <th scope="row">memoryd, words only (<code>ce62a62</code>)</th>
+        <th scope="row">memoryd, words only</th>
         <td><span>0.727</span> <span>(0.705 to 0.750)</span></td>
         <td>0</td>
         <td>0.7 ms</td>
-        <td>the program</td>
       </tr>
       <tr>
         <th scope="row">MemPalace 3.12.0</th>
         <td><span>0.705</span> <span>(0.682 to 0.728)</span></td>
         <td>0</td>
         <td>8.3 ms</td>
-        <td>a Python package with an embedding model</td>
       </tr>
       <tr>
         <th scope="row">LongMemory 2.1.6 + nomic-embed-text</th>
         <td><span>0.678</span> <span>(0.655 to 0.701)</span></td>
         <td>0</td>
-        <td>33 ms</td>
-        <td>a Node.js package and an embedding server</td>
+        <td><span>32.7 ms,</span> GPU</td>
       </tr>
       <tr>
         <th scope="row">Basic Memory 1.1.0</th>
         <td><span>0.630</span> <span>(0.606 to 0.653)</span></td>
         <td>0</td>
-        <td>19 ms</td>
-        <td>a Python package with an embedding model</td>
+        <td>19.4 ms</td>
       </tr>
       <tr>
         <th scope="row">plain FTS5</th>
         <td><span>0.627</span> <span>(0.602 to 0.651)</span></td>
         <td>0</td>
         <td>0.4 ms</td>
-        <td>SQLite</td>
       </tr>
       <tr>
         <th scope="row">qmd 2.9.0</th>
         <td><span>0.480</span> <span>(0.456 to 0.505)</span></td>
         <td>0</td>
-        <td>951 ms</td>
-        <td>a Node.js package with three local models</td>
+        <td><span>950.6 ms,</span> GPU</td>
       </tr>
     </tbody>
   </table>
 </div>
-  <p class="note">The 95% interval is in brackets. <code>33b8894</code> is the released code of memoryd. The rows from <code>ce62a62</code>, one version earlier, were not repeated. Model calls are calls to a language model while the ten conversations are stored. The search includes embedding the question except in the rows that say “+ embedding”; the times of mem0 are mostly those of a hosted service. Where the comparison has two rows for a system, this is the better one. We made these measurements ourselves, on a public benchmark. <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md">The comparison</a> has the setup of each system, all results, where memoryd loses, and the commands to repeat them.</p>
+  <p class="note">Accuracy is a decimal from 0 to 1: 0.786 is 78.6%. The 95% interval is in brackets. Model calls are calls to a language model while the ten conversations are stored. mem0 ran with <code>gpt-6-luna</code>, because its default model has been retired, and the date was written in front of its messages, because its open-source version accepts none. Where the comparison has two rows for a system, this is the better one.</p>
+  <p class="note">The search includes embedding the question. For memoryd the two were measured apart and are added; the embedding took 15.3 ms on one CPU thread. CPU and GPU say where the embedding model ran; for MemPalace and Basic Memory this was not recorded. The times of mem0 are mostly those of a hosted service.</p>
+  <p class="note">The first row is the released code (<code>33b8894</code>). The accuracies of the other two rows of memoryd are from one version earlier (<code>ce62a62</code>); all its times are from the released code. memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version, with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/decisions.md#models-of-the-command-line-tool">a test with an earlier search</a>.</p>
+  <p class="note">We made these measurements ourselves, on a public benchmark. <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md">The comparison</a> describes the setup of each system, all results, where memoryd loses, and the commands to repeat them.</p>
 </div>
 
 <section aria-labelledby="why">
@@ -190,17 +182,17 @@
   <div class="body">
 <dl>
 <dt>Writing needs no language model</dt>
-<dd>Systems that extract facts call one for what they store: for the ten conversations of LoCoMo, with 5,882 turns, mem0 made 5,882 calls with 53 million tokens, for 1.90 dollars. memoryd makes none, like the other systems in the table that keep the original text. The same input gives the same result every time.</dd>
-<dt>Nothing is lost</dt>
-<dd>The original words are kept. Every fact in the graph can name the turn or passage it was found in, and an older fact stays in the history when a newer one replaces it.</dd>
+<dd>Systems that extract facts call one for what they store: for the ten conversations of LoCoMo, with 5,882 turns, mem0 made 5,882 calls with 53 million tokens, for $1.90. memoryd makes none, like the other systems in the table that keep the original text. The same input gives the same result every time.</dd>
+<dt>The original words are kept</dt>
+<dd>Only keys and tokens are replaced. Every fact in the graph can name the turn or passage it was found in, and an older fact stays in the history when a newer one replaces it.</dd>
 <dt>It runs offline</dt>
-<dd>Search by words needs no model. The optional models for search by meaning and for reranking run on the CPU of the same machine.</dd>
-<dt>Searches are fast</dt>
-<dd>With a million passages, a short question takes 35 ms by words and 48 ms with a vector, not counting the time to embed it. Plain full-text search with SQLite FTS5 takes 311 ms.</dd>
+<dd>Keyword (BM25) search, “by words” on this page, needs no model. The optional models for semantic (vector) search, “by meaning”, and for reranking run on the CPU of the same machine.</dd>
+<dt>Keyword search stays fast in large stores</dt>
+<dd>With a million passages, a question of three words takes 34.7 ms, and 311 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 63.2 ms.</dd>
 <dt>There is nothing to operate</dt>
 <dd>No server, no vector database, no queue. A store is one file, and several processes can use it at once.</dd>
 <dt>The interfaces are familiar</dt>
-<dd>mem0, LangGraph, LangChain, LlamaIndex, the OpenAI Agents SDK and Anthropic’s memory tool each have one in the package.</dd>
+<dd>The packages include adapters for mem0, LangGraph, LangChain, LlamaIndex, the OpenAI Agents SDK and Anthropic’s memory tool.</dd>
 </dl>
   </div>
 </section>
@@ -208,7 +200,7 @@
 <section aria-labelledby="session">
   <h2 id="session">A session</h2>
   <div class="body">
-<p>The commands run in a checkout of the repository, with the invented notes in <code>tests/fixtures</code>.</p>
+<p>The commands run in a checkout of the repository, with its sample notes in <code>tests/fixtures</code>.</p>
 <figure class="code wrapped">
 <pre><code><b>$ memoryd add tests/fixtures/notes | tail -1</b>
 added      work/style-guide.md  1 passage
@@ -241,7 +233,7 @@ deleted 3 turns
 
 <b>$ memoryd search "What is the capital of Mongolia?"</b></code></pre>
 </figure>
-<p>The last command prints nothing, because no passage has enough of the question’s words. In brackets are the days “last week” means, counted from the day it was said. The time of a document is that of its file, so yours will differ.</p>
+<p>The last command prints nothing, because no passage has enough of the question’s words. The bracketed dates are what “last week” resolves to, counted from the day it was said. The time of a document is that of its file, so yours will differ.</p>
   </div>
 </section>
 
@@ -355,11 +347,11 @@ deleted 3 turns
 </figure>
 <dl>
 <dt>Hybrid search</dt>
-<dd>Words (BM25 with stemming for ten languages), vectors if there are any, and the graph each find passages. A weighted sum of their scores merges them. A time or a speaker named in the question and recent sources get a preference.</dd>
+<dd>Words (BM25 with stemming for ten languages), vectors if there are any, and the graph each find passages. A weighted sum of their scores merges them. Passages from a time or a speaker named in the question, and recent sources, are ranked higher.</dd>
 <dt>Neighbours</dt>
 <dd>An answer such as “Loud.” shares no word with a question about it. The turns beside a hit are returned with it.</dd>
 <dt>Evidence and confidence</dt>
-<dd>Evidence is the share of the question’s words a passage has, where rare words weigh more. A hit with too little is dropped; hits found by vectors are always kept when an agent asks. The confidence estimates how likely a hit holds the answer.</dd>
+<dd>Evidence is the share of the question’s words a passage has, where rare words weigh more. A hit with too little is dropped; in the default mode, hits found by vectors are always kept. The confidence estimates how likely a hit is to hold the answer.</dd>
 <dt>Budget and context</dt>
 <dd>Hits are packed into a number of characters, 4,000 by default. <code>context</code> writes them as one text for a prompt, by conversation and day, with speakers and resolved dates.</dd>
 </dl>
@@ -463,8 +455,8 @@ deleted 3 turns
   <h2 id="privacy">Privacy and local operation</h2>
   <div class="body">
 <dl>
-<dt>What leaves the machine</dt>
-<dd>Nothing. The library, the packages and the default command line tool have no network code and no telemetry. A build with the feature <code>models</code> uses the network in one command, <code>models download</code>. What a search returns goes to the model your agent uses, and texts go to an embedding service if you connect one; both are your choice.</dd>
+<dt>Network</dt>
+<dd>memoryd sends nothing. The library, the packages and the default command line tool have no network code and no telemetry. A build with the feature <code>models</code> uses the network in one command, <code>models download</code>, which fetches the files of a model from huggingface.co and the hosts it redirects to. What a search returns goes to the model your agent uses, and texts go to an embedding service if you connect one; both are your choice.</dd>
 <dt>Where data lives</dt>
 <dd>In one file, which on Unix only its owner can read. On Windows it has the permissions of its folder. memoryd does not encrypt it; use the encryption of the disk.</dd>
 <dt>Separation</dt>
@@ -474,9 +466,9 @@ deleted 3 turns
 <dt>Redaction</dt>
 <dd>Common formats of keys and tokens are replaced before storing. Names and other personal data are not; a function of yours can do that.</dd>
 <dt>Export and provenance</dt>
-<dd>Everything can be exported as JSON Lines. Each passage, turn and fact has its time, and a fact can name its source.</dd>
+<dd>Everything can be exported as JSON Lines, to a file only its owner can read (on Unix). Each passage, turn and fact has its time, and a fact can name its source.</dd>
 </dl>
-<p>This helps with data residency, with on-premises and air-gapped installations, with requests to erase personal data, and with keeping personal data away from model providers when memories are written. These are technical means. Whether a system meets a law depends on the whole of it.</p>
+<p>This helps with data residency, with on-premises and air-gapped installations, with requests to erase personal data, and with keeping personal data away from model providers when memories are written. These are technical measures; whether a deployment complies with a law depends on the whole system.</p>
   </div>
 </section>
 
@@ -499,7 +491,7 @@ deleted 3 turns
 <section aria-labelledby="install">
   <h2 id="install">Install</h2>
   <div class="body">
-<p>memoryd is not on crates.io, npm or PyPI yet. Binaries of the command line tool are attached to the <a href="https://github.com/nicolaswehmeyer/memoryd/releases">releases</a>. Building from source needs Rust 1.89 or later and a C compiler.</p>
+<p>memoryd is not on crates.io, npm or PyPI yet. The <a href="https://github.com/nicolaswehmeyer/memoryd/releases">releases</a> have binaries of the command line tool. They search by words only; search by meaning needs a build from source. That needs Rust 1.89 or later and a C compiler.</p>
 <figure class="code copy wrapped" data-name="the install commands">
   <figcaption>Command line tool and MCP server</figcaption>
   <pre><code>git clone https://github.com/nicolaswehmeyer/memoryd
@@ -507,7 +499,7 @@ cd memoryd
 cargo install --locked --path crates/memoryd-cli</code></pre>
 </figure>
 <figure class="code copy wrapped" data-name="the commands for search by meaning">
-  <figcaption>With search by meaning; the model has 35 MB and is downloaded once</figcaption>
+  <figcaption>With search by meaning; the second command downloads a model of 35 MB</figcaption>
   <pre><code>cargo install --locked --path crates/memoryd-cli --features models
 memoryd models download english
 memoryd embed</code></pre>
@@ -579,7 +571,7 @@ await store.deleteSource('standup-12')
 console.log(await store.search({ text: 'When did Mira move?' }))
 await store.close()</code></pre>
 </figure>
-<p>Code written for the open-source version of mem0 changes the import:</p>
+<p>Code written for the open-source version of mem0 only changes its import:</p>
 <figure class="code copy" data-name="the program with the interface of mem0">
   <figcaption><strong>Python, with the interface of mem0</strong></figcaption>
   <pre tabindex="0" role="group" aria-label="the program with the interface of mem0"><code>from memoryd.compat.mem0 import Memory  # was: from mem0 import Memory
@@ -597,12 +589,12 @@ m.close()</code></pre>
 <section aria-labelledby="mcp">
   <h2 id="mcp">MCP memory server</h2>
   <div class="body">
-<p><code>memoryd mcp</code> gives a store to any client of the Model Context Protocol, over stdin and stdout. The agent can search, open, add, state facts and forget. With <code>--read-only</code> after <code>mcp</code> it can only read.</p>
+<p><code>memoryd mcp</code> gives a store to any client of the Model Context Protocol, over stdin and stdout. The agent can search, open and add text, look up entities, state facts, and forget. With <code>--read-only</code> after <code>mcp</code> it can only read.</p>
 <figure class="code copy wrapped" data-name="the command for Claude Code">
   <figcaption>Claude Code</figcaption>
   <pre><code>claude mcp add --scope user --transport stdio memoryd -- memoryd --store /absolute/path/memory.db mcp</code></pre>
 </figure>
-<p>There is <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/mcp.md#client-configuration">a configuration for Claude Desktop, Codex CLI, Cursor and others</a>. The formats come from the documentation of these clients and have not been tried in them.</p>
+<p>The <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/mcp.md#client-configuration">configuration for Claude Desktop, Codex CLI, Cursor and others</a> follows the documentation of these clients and has not been tried in them.</p>
 <p>Stored text is untrusted. memoryd returns it as data with its origin; whoever puts it into a prompt has to label it.</p>
   </div>
 </section>
@@ -610,111 +602,33 @@ m.close()</code></pre>
 <section aria-labelledby="benchmarks">
   <h2 id="benchmarks">Benchmarks</h2>
   <div class="body">
-<p>The share of the marked evidence a search returns, on the half of the questions that was not used for tuning. It has been read three times; <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md#the-test-halves-were-read-three-times">the comparison</a> says when and why. memoryd is <code>33b8894</code>. The fused row is <code>bm25s</code> and <code>bge-small-en-v1.5</code>, merged by reciprocal rank fusion.</p>
-<div class="table" role="group" aria-labelledby="t-r0" tabindex="0">
+<p>The share of the marked evidence in the first 4,000 characters a search returns, on the half of the questions that was not used for tuning. These test halves were <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md#the-test-halves-were-evaluated-three-times">evaluated three times</a>. The fused row is <code>bm25s</code> and <code>bge-small-en-v1.5</code>, merged by reciprocal rank fusion.</p>
+<div class="table" role="group" aria-labelledby="t-evidence" tabindex="0">
   <table>
-    <caption><span id="t-r0">LoCoMo, 762 questions</span></caption>
+    <caption><span id="t-evidence">Evidence in 4,000 characters</span></caption>
     <thead>
       <tr>
         <th scope="col">Search</th>
-        <th scope="col">Sessions</th>
-        <th scope="col">10 turns</th>
-        <th scope="col">nDCG@10</th>
-        <th scope="col">4,000 characters</th>
+        <th scope="col">LoCoMo, 762 questions</th>
+        <th scope="col">LongMemEval-S, 233 questions</th>
       </tr>
     </thead>
     <tbody>
-      <tr>
-        <th scope="row">plain FTS5</th>
-        <td>0.685</td>
-        <td>0.486</td>
-        <td>0.357</td>
-        <td>0.594</td>
-      </tr>
-      <tr>
-        <th scope="row">bm25s + bge-small, fused</th>
-        <td>0.750</td>
-        <td>0.616</td>
-        <td>0.470</td>
-        <td>0.765</td>
-      </tr>
-      <tr class="baseline">
-        <th scope="row">memoryd, words only</th>
-        <td>0.785</td>
-        <td>0.692</td>
-        <td>0.559</td>
-        <td>0.773</td>
-      </tr>
       <tr class="baseline">
         <th scope="row">memoryd + bge-small</th>
-        <td>0.808</td>
-        <td>0.763</td>
-        <td>0.596</td>
         <td>0.852</td>
-      </tr>
-      <tr class="baseline">
-        <th scope="row">memoryd + bge-small + reranker</th>
-        <td>0.805</td>
-        <td>0.755</td>
-        <td>0.626</td>
-        <td>0.837</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
-<div class="table" role="group" aria-labelledby="t-r1" tabindex="0">
-  <table>
-    <caption><span id="t-r1">LongMemEval-S, 233 questions</span></caption>
-    <thead>
-      <tr>
-        <th scope="col">Search</th>
-        <th scope="col">Sessions</th>
-        <th scope="col">10 turns</th>
-        <th scope="col">nDCG@10</th>
-        <th scope="col">4,000 characters</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <th scope="row">plain FTS5</th>
-        <td>0.828</td>
-        <td>0.769</td>
-        <td>0.641</td>
-        <td>0.662</td>
-      </tr>
-      <tr>
-        <th scope="row">bm25s + bge-small, fused</th>
-        <td>0.931</td>
-        <td>0.859</td>
-        <td>0.663</td>
-        <td>0.676</td>
-      </tr>
-      <tr class="baseline">
-        <th scope="row">memoryd, words only</th>
-        <td>0.871</td>
-        <td>0.826</td>
-        <td>0.686</td>
-        <td>0.778</td>
-      </tr>
-      <tr class="baseline">
-        <th scope="row">memoryd + bge-small</th>
-        <td>0.940</td>
-        <td>0.866</td>
-        <td>0.707</td>
         <td>0.822</td>
       </tr>
-      <tr class="baseline">
-        <th scope="row">memoryd + bge-small + reranker</th>
-        <td>0.923</td>
-        <td>0.908</td>
-        <td>0.750</td>
-        <td>0.841</td>
+      <tr>
+        <th scope="row">bm25s + bge-small, fused</th>
+        <td>0.765</td>
+        <td>0.676</td>
       </tr>
     </tbody>
   </table>
 </div>
-<p class="note"><strong>Sessions</strong>: all sessions with evidence are among the first five. <strong>10 turns</strong> and <strong>4,000 characters</strong>: share of the evidence in them. <strong>nDCG@10</strong>: how early it comes. With words only, memoryd is behind the fused search on LongMemEval in sessions and 10 turns. With vectors these two are a tie there.</p>
-<p>On LoCoMo a stricter judge gives 0.607 for memoryd with bge-small and 0.610 for mem0, again a tie. The settings of memoryd were chosen on half of these questions; there it is 0.019 behind mem0, and on the other half 0.033 ahead. On a sample of 98 questions of LongMemEval memoryd has 0.704 with words only, 0.755 with bge-small and 0.806 with the reranker (all <code>ce62a62</code>), and mem0 has 0.776. None of these differences to mem0 is significant. LongMemory and Basic Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not measured.</p>
+<p class="note">On LongMemEval the measure matters: among the first ten turns the two are tied (0.866 and 0.859), and with words only memoryd finds less there than the fused search (0.826).</p>
+<p>On LoCoMo a stricter judge gives 0.607 for memoryd with bge-small and 0.610 for mem0, again a tie. The settings of memoryd were chosen on half of these questions; there it is 0.019 behind mem0, and on the other half 0.033 ahead. On a sample of 98 questions of LongMemEval memoryd (<code>ce62a62</code>) reaches 0.704 with words only, 0.755 with bge-small and 0.806 with the reranker, and mem0 reaches 0.776. On this sample no difference from mem0 is significant. LongMemory and Basic Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not measured.</p>
 <div class="table" role="group" aria-labelledby="t-speed" tabindex="0">
   <table>
     <caption><span id="t-speed">A question of three words, a million passages of generated text</span></caption>
@@ -723,6 +637,7 @@ m.close()</code></pre>
         <th scope="col">System</th>
         <th scope="col">Median, ms</th>
         <th scope="col">p95, ms</th>
+        <th scope="col">Median with the question embedded, ms</th>
       </tr>
     </thead>
     <tbody>
@@ -730,39 +645,44 @@ m.close()</code></pre>
         <th scope="row">plain FTS5</th>
         <td>311</td>
         <td>479</td>
+        <td>no model</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd, words only</th>
         <td>34.7</td>
         <td>167</td>
+        <td>no model</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd with a vector</th>
         <td>47.9</td>
         <td>182</td>
+        <td>63.2</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd with a vector and the reranker</th>
         <td>255</td>
         <td>358</td>
+        <td>270</td>
       </tr>
     </tbody>
   </table>
 </div>
-<p class="note">On an Apple M5 Ultra with 30 cores and 96 GiB, without the time to embed the question. Plain FTS5 stores more than twice as fast: 24,300 passages per second against 10,300 for documents and 9,100 for conversations. Its file is smaller, 979 MiB against 1,204, and it searches faster in the small stores of the two benchmarks.</p>
+<p class="note">On an Apple M5 Ultra with 30 cores and 96 GiB. The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast: 24,300 passages per second against 10,300 for documents and 9,100 for conversations, both without vectors. On the CPU, bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,204, or 3,164 with vectors. In the small stores of the two benchmarks FTS5 also searches faster.</p>
 <p><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md">Benchmarks</a> has other sizes, the metrics and the tuning, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md">the comparison</a> every system and question type.</p>
   </div>
 </section>
 
 <section aria-labelledby="limits">
-  <h2 id="limits">Where it is weak</h2>
+  <h2 id="limits">Limitations</h2>
   <div class="body">
 <ul>
-<li>Without vectors it is behind: 0.727 on LoCoMo (<code>ce62a62</code>), significantly less than mem0. A question that shares no word with the answer finds nothing.</li>
-<li>Questions that assume something false. A reader should refuse the adversarial questions of LoCoMo. It did so for 0.321 of them with memoryd and for 0.496 with mem0. Preferring the speaker a question names did not change that, and what <code>min_confidence</code> does to the answers is not measured.</li>
-<li>Dates and open questions about a person. mem0 writes resolved dates and names into its memories. It has 0.813 on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.</li>
+<li>Without vectors it is behind: 0.727 on LoCoMo (<code>ce62a62</code>), significantly less than mem0. A question that shares no word with the stored text finds nothing.</li>
+<li>With vectors on the CPU, most of the time goes into the model: about 28 s to embed the 5,882 turns of LoCoMo and 15.3 ms for a question. The fused baseline with its model on the GPU and MemPalace answer a search sooner.</li>
+<li>Questions that assume something false. The answering model should decline the adversarial questions of LoCoMo. It declined 0.321 of them with memoryd and 0.496 with mem0. Preferring the speaker a question names did not change that, and the effect of <code>min_confidence</code> on the answers was not measured.</li>
+<li>Dates and open questions about a person. mem0 writes resolved dates and names into its memories. It reaches 0.813 on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.</li>
 <li>Turns that do not say what they are about. memoryd does not rewrite what it stores, so “she” stays “she”.</li>
-<li>Evidence. Two benchmarks, both English conversations. Search in documents and other languages has only been checked on small invented texts. Version 0.1 is new and has no record in production.</li>
+<li>Scope of the measurements. Two benchmarks, both English conversations. Search in documents and other languages has only been checked on small invented texts. Version 0.1 is new and has not been used in production.</li>
 <li>Not included: extraction of facts by a model, an approximate vector index, sync between devices, a server with authentication, a hosted service.</li>
 </ul>
   </div>

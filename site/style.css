@@ -412,12 +412,6 @@ td span {
   vertical-align: bottom;
 }
 
-.compare th:last-child,
-.compare td:last-child {
-  min-width: 13rem;
-  text-align: left;
-}
-
 @media (max-width: 40rem) {
   table {
     font-size: 0.875rem;

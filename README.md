@@ -9,59 +9,71 @@
 memoryd is long-term memory for AI agents in one local file: documents, conversations and a temporal knowledge graph,
 searched together.
 
+[Quickstart](#quickstart) · [Python](bindings/python/README.md) · [Node.js](bindings/node/README.md) ·
+[MCP](#mcp-memory-server) · [Comparison](docs/comparison.md) · [Use cases](docs/use-cases.md)
+
 It is a memory layer you embed or run beside an agent: a Rust library, a command line tool with an MCP server, and
-packages for Python and Node.js. It stores text word for word and calls no language model when it writes. On the LoCoMo
-benchmark, a model that reads what memoryd returns with a small local embedding model answers 0.786 of the questions
-correctly. With the memories of mem0 2.2.1 it answers 0.780. That is a tie: the 95% interval of the difference is −0.014
-to +0.027.
+packages for Python and Node.js. It stores text word for word, except for keys and tokens, which it replaces, and calls
+no language model when it writes. On the LoCoMo benchmark, a model that reads what memoryd returns with a small local
+embedding model reaches an accuracy of 0.786. Reading the memories of mem0 2.2.1, the same model reaches 0.780. That is
+a tie: the 95% interval of the difference is −0.014 to +0.027.
 
-| System | Correct answers, LoCoMo | Model calls to store it | Median search | What runs |
-|---|---:|---:|---:|---|
-| memoryd + bge-small (`33b8894`) | 0.786 (0.766 to 0.806) | 0 | 0.9 ms + embedding | the program and a small local embedding model |
-| memoryd + bge-small + reranker (`ce62a62`) | 0.781 (0.760 to 0.801) | 0 | 88 ms + embedding | the program and two small local models |
-| mem0 2.2.1 | 0.780 (0.760 to 0.800) | 5,882 | not compared | a language model and an embedding model, hosted by default |
-| bm25s + bge-small, fused | 0.733 (0.711 to 0.755) | 0 | 4.4 ms | two libraries and an embedding model |
-| memoryd, words only (`ce62a62`) | 0.727 (0.705 to 0.750) | 0 | 0.7 ms | the program |
-| MemPalace 3.12.0 | 0.705 (0.682 to 0.728) | 0 | 8.3 ms | a Python package with an embedding model |
-| LongMemory 2.1.6 + nomic-embed-text | 0.678 (0.655 to 0.701) | 0 | 33 ms | a Node.js package and an embedding server |
-| Basic Memory 1.1.0 | 0.630 (0.606 to 0.653) | 0 | 19 ms | a Python package with an embedding model |
-| plain FTS5 | 0.627 (0.602 to 0.651) | 0 | 0.4 ms | SQLite |
-| qmd 2.9.0 | 0.480 (0.456 to 0.505) | 0 | 951 ms | a Node.js package with three local models |
+| System | Accuracy on LoCoMo | Model calls to store | Median search |
+|---|---:|---:|---:|
+| memoryd + bge-small | 0.786 (0.766 to 0.806) | 0 | 0.9 + 15.3 = 16.2 ms, CPU |
+| memoryd + bge-small + reranker | 0.781 (0.760 to 0.801) | 0 | 88.4 + 15.3 = 103.7 ms, CPU |
+| mem0 2.2.1 | 0.780 (0.760 to 0.800) | 5,882 | not compared |
+| bm25s + bge-small, fused | 0.733 (0.711 to 0.755) | 0 | 4.4 ms, GPU |
+| memoryd, words only | 0.727 (0.705 to 0.750) | 0 | 0.7 ms |
+| MemPalace 3.12.0 | 0.705 (0.682 to 0.728) | 0 | 8.3 ms |
+| LongMemory 2.1.6 + nomic-embed-text | 0.678 (0.655 to 0.701) | 0 | 32.7 ms, GPU |
+| Basic Memory 1.1.0 | 0.630 (0.606 to 0.653) | 0 | 19.4 ms |
+| plain FTS5 | 0.627 (0.602 to 0.651) | 0 | 0.4 ms |
+| qmd 2.9.0 | 0.480 (0.456 to 0.505) | 0 | 950.6 ms, GPU |
 
-All 1,540 answerable questions of LoCoMo. The same model (`gpt-4o-mini`) answers from the first 4,000 characters each
-system returns, and the same judge decides; the 95% interval is in brackets. `33b8894` is the released code of memoryd.
-The rows from `ce62a62`, one version earlier, were not repeated. *Model calls* are calls to a language model. The search
-includes embedding the question except in the rows that say "+ embedding"; the times of mem0 are mostly those of a
-hosted service. Where the comparison has two rows for a system, this is the better one. We made these measurements
-ourselves, on a public benchmark. [docs/comparison.md](docs/comparison.md) has the setup of each system, all results,
-where memoryd loses, and the commands to repeat them.
+- **Accuracy** is the share of the 1,540 answerable questions that were answered correctly, as a decimal: 0.786 is
+  78.6%. The 95% interval is in brackets. The same model (`gpt-4o-mini`) answers from the first 4,000 characters each
+  system returns, and the same judge decides. Where the comparison has two rows for a system, this is the better one.
+- **Model calls** are calls to a language model. mem0 ran with `gpt-6-luna`, because its default model has been retired,
+  and the date was written in front of its messages, because its open-source version accepts none.
+- **Median search** includes embedding the question. For memoryd the search and the embedding were measured apart and
+  are added; the embedding took 15.3 ms on one CPU thread. *CPU* and *GPU* say where the embedding model ran; for
+  MemPalace and Basic Memory this was not recorded. The times of mem0 are mostly those of a hosted service.
+- **Versions.** The first row is the released code (`33b8894`). The accuracies of the other two rows of memoryd are from
+  one version earlier (`ce62a62`) and were not measured again; all its times are from the released code.
+- **Models.** memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version,
+  with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in [a test with an earlier
+  search](docs/decisions.md#models-of-the-command-line-tool).
+
+We made these measurements ourselves, on a public benchmark. [docs/comparison.md](docs/comparison.md) describes the
+setup of each system, all results, where memoryd loses, and the commands to repeat them.
 
 ## Why memoryd
 
 - **Writing needs no language model.** Systems that extract facts call one for what they store: for the ten
-  conversations of LoCoMo, with 5,882 turns, mem0 made 5,882 calls with 53 million tokens, for 1.90 dollars. memoryd
-  makes none, like the other systems in the table that keep the original text. The same input gives the same result
-  every time.
-- **Nothing is lost.** The original words are kept. Every fact in the graph can name the turn or passage it was found
-  in, and an older fact stays in the history when a newer one replaces it.
-- **It runs offline.** Search by words needs no model. The optional models for search by meaning and for reranking run
-  on the CPU of the same machine.
-- **Searches are fast.** With a million passages, a short question takes 35 ms by words and 48 ms with a vector, not
-  counting the time to embed it. Plain full-text search with SQLite FTS5 takes 311 ms.
+  conversations of LoCoMo, with 5,882 turns, mem0 made 5,882 calls with 53 million tokens, for $1.90. memoryd makes
+  none, like the other systems in the table that keep the original text. The same input gives the same result every
+  time.
+- **The original words are kept**, apart from redacted secrets. Every fact in the graph can name the turn or passage it
+  was found in, and an older fact stays in the history when a newer one replaces it.
+- **It runs offline.** Keyword (BM25) search, "by words" in these documents, needs no model. The optional models for
+  semantic (vector) search, "by meaning", and for reranking run on the CPU of the same machine.
+- **Keyword search stays fast in large stores.** With a million passages, a question of three words takes 34.7 ms, and
+  311 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 63.2 ms.
 - **There is nothing to operate.** No server, no vector database, no queue. A store is one file, and several processes
   can use it at once.
 - **Deleting removes the text**, its index entries, its vectors and the facts found in it, and overwrites them in the
   file.
 - **The numbers can be repeated.** The harness, the adapters for the other systems and the results are in this
   repository.
-- **The interfaces are familiar.** mem0, LangGraph, LangChain, LlamaIndex, the OpenAI Agents SDK and Anthropic's memory
-  tool each have [one in the package](#coming-from-another-library).
+- **The interfaces are familiar.** The packages include adapters for mem0, LangGraph, LangChain, LlamaIndex, the OpenAI
+  Agents SDK and Anthropic's memory tool.
 
 ## Quickstart
 
-memoryd is not on crates.io, npm or PyPI yet. Binaries of the command line tool are attached to the
-[releases](https://github.com/nicolaswehmeyer/memoryd/releases). To build it from source you need Rust 1.89 or later and
-a C compiler:
+memoryd is not on crates.io, npm or PyPI yet. The [releases](https://github.com/nicolaswehmeyer/memoryd/releases) have
+binaries of the command line tool. They search by words only; search by meaning needs a build from source with
+`--features models`. To build from source you need Rust 1.89 or later and a C compiler:
 
 ```sh
 git clone https://github.com/nicolaswehmeyer/memoryd
@@ -69,8 +81,7 @@ cd memoryd
 cargo install --locked --path crates/memoryd-cli
 ```
 
-Store the invented notes of the repository and a conversation, and ask. The store is `memory.db` in the current
-directory.
+Add the repository's sample notes and a conversation, then search. The store is `memory.db` in the current directory.
 
 ```console
 $ memoryd add tests/fixtures/notes | tail -1
@@ -105,11 +116,12 @@ deleted 3 turns
 $ memoryd search "What is the capital of Mongolia?"
 ```
 
-The last command prints nothing, because no passage has enough of the question's words. In brackets are the days "last
-week" means, counted from the day it was said.
+The last command prints nothing, because no passage has enough of the question's words. The bracketed dates are what
+"last week" resolves to, counted from the day it was said. The time of a document is that of its file, so yours will
+differ from the one shown.
 
 By default a search matches words: "Where does Mira live now?" does not find "I moved to Quillhaven". A build with
-`--features models` also searches by meaning. It downloads a model of 35 MB once, when you ask for it:
+`--features models` also searches by meaning. The 35 MB model is downloaded once, by an explicit command:
 
 ```sh
 cargo install --locked --path crates/memoryd-cli --features models
@@ -117,7 +129,7 @@ memoryd models download english
 memoryd embed
 ```
 
-[docs/cli.md](docs/cli.md) has every command.
+See [docs/cli.md](docs/cli.md) for every command.
 
 ## In your code
 
@@ -191,7 +203,7 @@ await store.close()
 
 </details>
 
-Code written for mem0 keeps its calls:
+Code written for mem0 only changes its import:
 
 ```python
 from memoryd.compat.mem0 import Memory  # was: from mem0 import Memory
@@ -215,25 +227,28 @@ pass an [embedding model of your own](docs/python.md#vectors-1); a reranker work
 claude mcp add --scope user --transport stdio memoryd -- memoryd --store /absolute/path/memory.db mcp
 ```
 
-The agent can then search, open, add, state facts and forget. With `--read-only` after `mcp` it can only read.
-[docs/mcp.md](docs/mcp.md#client-configuration) has the configuration for Claude Desktop, Codex CLI, Cursor and others.
-The formats come from the documentation of these clients and have not been tried in them.
+The agent can then search, open and add text, look up entities, state facts, and forget. With `--read-only` after `mcp`
+it can only read. The [configuration for Claude Desktop, Codex CLI, Cursor and others](docs/mcp.md#client-configuration)
+follows the documentation of these clients and has not been tried in them.
 
 ## How it works
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/search-dark.svg">
-  <img src="assets/search.svg" width="800" alt="A search. The question goes to words, vectors and the graph, which find passages; dates, speakers and recency express a preference. Fusion adds the scores, neighbours brings in the turns beside a hit, evidence drops what has too little of the question, an optional reranker orders the best, the budget cuts to a number of characters, and the result is a list of hits or one text for a prompt.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/search-dark.svg"> <img src="assets/search.svg" width="800"
+  alt="A search. The question goes to words, vectors and the graph, which find passages; dates, speakers and recency
+  express a preference. Fusion adds the scores, neighbours brings in the turns beside a hit, evidence drops what has too
+  little of the question, an optional reranker orders the best, the budget cuts to a number of characters, and the
+  result is a list of hits or one text for a prompt.">
 </picture>
 
 - **Hybrid search.** Words (BM25 with stemming for ten languages), vectors if there are any, and the graph each find
-  passages. A weighted sum of their scores merges them. A time or a speaker named in the question and recent sources get
-  a preference.
+  passages. A weighted sum of their scores merges them. Passages from a time or a speaker named in the question, and
+  recent sources, are ranked higher.
 - **Neighbours.** An answer such as "Loud." shares no word with a question about it. The turns beside a hit are returned
   with it.
 - **Evidence and confidence.** Evidence is the share of the question's words a passage has, where rare words weigh more.
-  A hit with too little is dropped; hits found by vectors are always kept when an agent asks. The confidence estimates
-  how likely a hit holds the answer.
+  A hit with too little is dropped; in the default mode, hits found by vectors are always kept. The confidence estimates
+  how likely a hit is to hold the answer.
 - **Budget and context.** Hits are packed into a number of characters, 4,000 by default. `context` writes them as one
   text for a prompt, by conversation and day, with speakers and resolved dates.
 - **A temporal knowledge graph.** The caller states facts. A *state* ends when a newer fact arrives, an *event* fades
@@ -241,14 +256,14 @@ The formats come from the documentation of these clients and have not been tried
 
 Stored text is untrusted. memoryd returns it as data with its origin; whoever puts it into a prompt has to label it.
 Within one process, open a store only through memoryd: a second copy of SQLite [can corrupt it](docs/design.md#storage).
-[docs/design.md](docs/design.md) has the details, [docs/decisions.md](docs/decisions.md) the reasons.
+The details are in [docs/design.md](docs/design.md), the reasons in [docs/decisions.md](docs/decisions.md).
 
 ## Privacy and local operation
 
-- **What leaves the machine:** nothing. The library, the packages and the default command line tool have no network code
-  and no telemetry. A build with the feature `models` uses the network in one command, `models download`. What a search
-  returns goes to the model your agent uses, and texts go to an embedding service if you connect one; both are your
-  choice.
+- **Network:** memoryd sends nothing. The library, the packages and the default command line tool have no network code
+  and no telemetry. A build with the feature `models` uses the network in one command, `models download`, which fetches
+  the files of a model from huggingface.co and the hosts it redirects to. What a search returns goes to the model your
+  agent uses, and texts go to an embedding service if you connect one; both are your choice.
 - **Where data lives:** in one file, which on Unix only its owner can read. On Windows it has the permissions of its
   folder. memoryd does not encrypt it; use the encryption of the disk.
 - **Separation:** one file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a
@@ -258,81 +273,70 @@ Within one process, open a store only through memoryd: a second copy of SQLite [
   copies made with `backup` or `export` are not touched.
 - **Redaction:** common formats of keys and tokens are replaced before storing. Names and other personal data are not; a
   function of yours can do that.
-- **Export and provenance:** everything can be exported as JSON Lines. Each passage, turn and fact has its time, and a
-  fact can name its source.
+- **Export and provenance:** everything can be exported as JSON Lines, to a file only its owner can read (on Unix). Each
+  passage, turn and fact has its time, and a fact can name its source.
 
 This helps with data residency, with on-premises and air-gapped installations, with requests to erase personal data, and
-with keeping personal data away from model providers when memories are written. These are technical means. Whether a
-system meets a law depends on the whole of it.
+with keeping personal data away from model providers when memories are written. These are technical measures; whether a
+deployment complies with a law depends on the whole system.
 
 ## Use cases
 
-[docs/use-cases.md](docs/use-cases.md) has a short example for each:
-
-- project memory for a coding agent, through MCP
-- a personal assistant that remembers conversations on the device
-- a support assistant with one store for each customer, and deletion on request
-- an internal knowledge assistant on-premises or without any network
-- a store for LangGraph, or the interface of mem0, without a server
-- edge and offline devices
-- research notes in which every fact names its source
+Project memory for a coding agent, a personal assistant on the device, a support assistant with one store for each
+customer, an internal knowledge assistant without a network, a store for LangGraph, offline devices, and research notes
+in which every fact names its source: [docs/use-cases.md](docs/use-cases.md) has a short example for each.
 
 ## Benchmarks
 
-**Finding the evidence.** The share of the marked evidence a search returns, on the half of the questions that was not
-used for tuning. The hybrid is `bm25s` and `bge-small-en-v1.5`, merged by reciprocal rank fusion. memoryd is `33b8894`.
+**Finding the evidence.** The share of the marked evidence in the first 4,000 characters a search returns, on the half
+of the questions that was not used for tuning:
 
-| Benchmark | Search | Sessions | 10 turns | nDCG@10 | 4,000 characters |
-| --- | --- | ---: | ---: | ---: | ---: |
-| LoCoMo, 762 questions | plain FTS5 | 0.685 | 0.486 | 0.357 | 0.594 |
-|  | bm25s + bge-small, fused | 0.750 | 0.616 | 0.470 | 0.765 |
-|  | memoryd, words only | 0.785 | 0.692 | 0.559 | 0.773 |
-|  | memoryd + bge-small | 0.808 | 0.763 | 0.596 | 0.852 |
-|  | memoryd + bge-small + reranker | 0.805 | 0.755 | 0.626 | 0.837 |
-| LongMemEval-S, 233 questions | plain FTS5 | 0.828 | 0.769 | 0.641 | 0.662 |
-|  | bm25s + bge-small, fused | 0.931 | 0.859 | 0.663 | 0.676 |
-|  | memoryd, words only | 0.871 | 0.826 | 0.686 | 0.778 |
-|  | memoryd + bge-small | 0.940 | 0.866 | 0.707 | 0.822 |
-|  | memoryd + bge-small + reranker | 0.923 | 0.908 | 0.750 | 0.841 |
+| Search | LoCoMo, 762 questions | LongMemEval-S, 233 questions |
+| --- | ---: | ---: |
+| memoryd + bge-small | 0.852 | 0.822 |
+| bm25s + bge-small, fused | 0.765 | 0.676 |
 
-*Sessions*: all sessions with evidence are among the first five. *10 turns* and *4,000 characters*: share of the
-evidence in them. *nDCG@10*: how early it comes. With words only, memoryd is behind the hybrid on LongMemEval in
-*sessions* and *10 turns*. With vectors these two are a tie there. The test halves have been read three times; the
-[comparison](docs/comparison.md#the-test-halves-were-read-three-times) says when and why.
+On LongMemEval the measure matters: among the first ten turns the two are tied (0.866 and 0.859), and with words only
+memoryd finds less there than the fused search (0.826). The [comparison](docs/comparison.md) has every system and
+measure. The test halves were [evaluated three times](docs/comparison.md#the-test-halves-were-evaluated-three-times).
 
 **Answers.** On LoCoMo a stricter judge gives 0.607 for memoryd with bge-small and 0.610 for mem0, again a tie. The
 settings of memoryd were chosen on half of these questions; there it is 0.019 behind mem0, and on the other half 0.033
-ahead. On a sample of 98 questions of LongMemEval memoryd has 0.704 with words only, 0.755 with bge-small and 0.806 with
-the reranker (all `ce62a62`), and mem0 has 0.776. None of these differences to mem0 is significant. LongMemory and Basic
-Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not measured.
+ahead. On a sample of 98 questions of LongMemEval memoryd (`ce62a62`) reaches 0.704 with words only, 0.755 with
+bge-small and 0.806 with the reranker, and mem0 reaches 0.776. On this sample no difference from mem0 is significant.
+LongMemory and Basic Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not
+measured.
 
 **Speed** with a million passages of generated text, for a question of three words, on an Apple M5 Ultra with 30 cores
-and 96 GiB. The time to embed the question is not included.
+and 96 GiB:
 
-| System | Median, ms | p95, ms |
-| --- | ---: | ---: |
-| plain FTS5 | 311 | 479 |
-| memoryd, words only | 34.7 | 167 |
-| memoryd with a vector | 47.9 | 182 |
-| memoryd with a vector and the reranker | 255 | 358 |
+| Search | Median, ms | p95, ms | Median with the question embedded, ms |
+| --- | ---: | ---: | ---: |
+| plain FTS5 | 311 | 479 | no model |
+| memoryd, words only | 34.7 | 167 | no model |
+| memoryd with a vector | 47.9 | 182 | 63.2 |
+| memoryd with a vector and the reranker | 255 | 358 | 270 |
 
-Plain FTS5 stores more than twice as fast: 24,300 passages per second against 10,300 for documents and 9,100 for
-conversations. Its file is smaller, 979 MiB against 1,204, and it searches faster in the small stores of the two
-benchmarks. [docs/benchmarks.md](docs/benchmarks.md) has other sizes, the metrics and the tuning,
-[docs/comparison.md](docs/comparison.md) every system and question type.
+The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast:
+24,300 passages per second against 10,300 for documents and 9,100 for conversations, both without vectors. On the CPU,
+bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,204, or 3,164 with vectors. In
+the small stores of the two benchmarks FTS5 also searches faster. See [docs/benchmarks.md](docs/benchmarks.md) for other
+sizes, the metrics and the tuning.
 
-## Where it is weak
+## Limitations
 
 - **Without vectors** it is behind: 0.727 on LoCoMo (`ce62a62`), significantly less than mem0. A question that shares no
-  word with the answer finds nothing.
-- **Questions that assume something false.** A reader should refuse the adversarial questions of LoCoMo. It did so for
-  0.321 of them with memoryd and for 0.496 with mem0. Preferring the speaker a question names did not change that, and
-  what `min_confidence` does to the answers is not measured.
-- **Dates and open questions about a person.** mem0 writes resolved dates and names into its memories. It has 0.813 on
-  temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.
+  word with the stored text finds nothing.
+- **With vectors on the CPU**, most of the time goes into the model: about 28 s to embed the 5,882 turns of LoCoMo and
+  15.3 ms for a question. The fused baseline with its model on the GPU and MemPalace answer a search sooner.
+- **Questions that assume something false.** The answering model should decline the adversarial questions of LoCoMo. It
+  declined 0.321 of them with memoryd and 0.496 with mem0. Preferring the speaker a question names did not change that,
+  and the effect of `min_confidence` on the answers was not measured.
+- **Dates and open questions about a person.** mem0 writes resolved dates and names into its memories. It reaches 0.813
+  on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.
 - **Turns that do not say what they are about.** memoryd does not rewrite what it stores, so "she" stays "she".
-- **Evidence.** Two benchmarks, both English conversations. Search in documents and other languages has only been
-  checked on small invented texts. Version 0.1 is new and has no record in production.
+- **Scope of the measurements.** Two benchmarks, both English conversations. Search in documents and other languages has
+  only been checked on small invented texts. Version 0.1 is new and has not been used in production.
 
 ## Status
 
@@ -346,19 +350,9 @@ benchmarks. [docs/benchmarks.md](docs/benchmarks.md) has other sizes, the metric
 
 ## Coming from another library
 
-| From | In memoryd |
-|---|---|
-| mem0, open source | `memoryd.compat.mem0`, in Node.js `memoryd/compat/mem0` |
-| LangGraph, LangMem | a `BaseStore` |
-| LangChain | a retriever and a chat history |
-| LlamaIndex | a retriever |
-| OpenAI Agents SDK | a session |
-| Anthropic's memory tool | the handler, in Python and Node.js |
-
-The methods and the shapes of their results are the same and are tested against the originals. The behaviour differs
-where the original calls a model: memoryd stores the messages themselves unless you pass an extractor of your own.
-[docs/migrating.md](docs/migrating.md) lists every difference, with tables for Zep, Graphiti, Letta and the MCP
-reference server.
+The adapters have the methods and result shapes of the originals and are tested against them. They behave differently
+where the original calls a model. [docs/migrating.md](docs/migrating.md) lists every difference, with tables for Zep,
+Graphiti, Letta and the MCP reference server.
 
 ## Documentation
 
@@ -375,5 +369,6 @@ reference server.
 
 ## Licence
 
-[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The benchmark datasets have licences of their own and are
-not part of the repository; LoCoMo is limited to non-commercial use.
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The benchmark datasets have licences of
+their own, and LoCoMo is limited to non-commercial use. The repository contains no text of them; the harness downloads
+them.
