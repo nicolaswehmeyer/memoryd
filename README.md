@@ -39,8 +39,8 @@ a tie: the 95% interval of the difference is −0.014 to +0.027.
 - **Median search** includes embedding the question. For memoryd the search and the embedding were measured apart and
   are added; the embedding took 15.3 ms on one CPU thread. *CPU* and *GPU* say where the embedding model ran; for
   MemPalace and Basic Memory this was not recorded. The times of mem0 are mostly those of a hosted service.
-- **Versions.** The first row is the released code (`33b8894`). The accuracies of the other two rows of memoryd are from
-  one version earlier (`ce62a62`) and were not measured again; all its times are from the released code.
+- **Versions.** The first row is the released code (`96b82c0`). The accuracies of the other two rows of memoryd are from
+  one version earlier (`4906079`) and were not measured again; all its times are from the released code.
 - **Models.** memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version,
   with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in [a test with an earlier
   search](docs/decisions.md#models-of-the-command-line-tool).
@@ -302,7 +302,7 @@ measure. The test halves were [evaluated three times](docs/comparison.md#the-tes
 
 **Answers.** On LoCoMo a stricter judge gives 0.607 for memoryd with bge-small and 0.610 for mem0, again a tie. The
 settings of memoryd were chosen on half of these questions; there it is 0.019 behind mem0, and on the other half 0.033
-ahead. On a sample of 98 questions of LongMemEval memoryd (`ce62a62`) reaches 0.704 with words only, 0.755 with
+ahead. On a sample of 98 questions of LongMemEval memoryd (`4906079`) reaches 0.704 with words only, 0.755 with
 bge-small and 0.806 with the reranker, and mem0 reaches 0.776. On this sample no difference from mem0 is significant.
 LongMemory and Basic Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not
 measured.
@@ -325,7 +325,7 @@ sizes, the metrics and the tuning.
 
 ## Limitations
 
-- **Without vectors** it is behind: 0.727 on LoCoMo (`ce62a62`), significantly less than mem0. A question that shares no
+- **Without vectors** it is behind: 0.727 on LoCoMo (`4906079`), significantly less than mem0. A question that shares no
   word with the stored text finds nothing.
 - **With vectors on the CPU**, most of the time goes into the model: about 28 s to embed the 5,882 turns of LoCoMo and
   15.3 ms for a question. The fused baseline with its model on the GPU and MemPalace answer a search sooner.

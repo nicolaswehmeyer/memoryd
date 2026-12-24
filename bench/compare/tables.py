@@ -15,7 +15,7 @@ from common import CACHE, ROOT
 
 DOCUMENT = ROOT.parent / "docs" / "comparison.md"
 # The speed of the embedding models on the CPU. memoryd was measured with vectors that were computed before.
-EMBEDDING = ROOT / "results" / "2026-12-24-d59950fca7" / "summary.json"
+EMBEDDING = ROOT / "results" / "2026-12-24-9d43729aa7" / "summary.json"
 REFERENCE = "release-bge"
 NAMES = {
     "release": "memoryd, words only",
@@ -167,7 +167,7 @@ def runs(scored):
     systems = {system["label"]: system for system in scored["systems"]}
     rows = []
     for label in ("release", "release-bge", "release-bge-reranked"):
-        for version, commit in (("reworked", "6b650f8"), ("final", "ce62a62"), ("release", "33b8894")):
+        for version, commit in (("reworked", "f6183de"), ("final", "4906079"), ("release", "96b82c0")):
             groups = systems[label.replace("release", version)]["groups"]
             means = next(g for g in groups if g["split"] == "test" and g["kind"] == ALL)["means"]
             rows.append([NAMES[label], f"`{commit}`", *(f"{means[metric]:.3f}" for metric in METRICS)])

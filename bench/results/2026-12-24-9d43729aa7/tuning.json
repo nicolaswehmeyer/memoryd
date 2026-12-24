@@ -1,7 +1,7 @@
 {
   "provenance": {
     "date": "2026-12-24",
-    "commit": "d542534a1f",
+    "commit": "ebf46150e6",
     "sources": "ad2776928f5d9fb3ef83d54d31fa95b46ba8660919d235260ece9ea8ea92b5de",
     "modified": false,
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",

@@ -15,5 +15,5 @@ them.
 either way, so `rounding.json` has these values with seven, scored again from the same answers of the systems. The
 documents round once, to the nearest, from the measured value.
 
-The labels `release` are the released code of memoryd (`33b8894`), `final` is `ce62a62`, `reworked` is `6b650f8` and
-`memoryd` is `9bc0bde`.
+The labels `release` are the released code of memoryd (`96b82c0`), `final` is `4906079`, `reworked` is `f6183de` and
+`memoryd` is `d916e22`.

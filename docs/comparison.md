@@ -59,10 +59,10 @@ We searched the licences and source trees of the five memory systems, and the li
 restrict measuring or publishing results. We found no such terms; this is not legal advice. The hosted service of mem0
 was not used.
 
-memoryd is the version of commit `33b8894`, the release, with its defaults, in three rows: words only; with vectors of
+memoryd is the version of commit `96b82c0`, the release, with its defaults, in three rows: words only; with vectors of
 `bge-small-en-v1.5`; and with `ms-marco-MiniLM-L6-v2` as a reranker for the first 50 passages besides. Other versions
-are named where they appear: "first version" is commit `6b650f8`, "second version" `ce62a62`, "before the rework"
-`9bc0bde`.
+are named where they appear: "first version" is commit `f6183de`, "second version" `4906079`, "before the rework"
+`d916e22`.
 
 **The models were the full-precision versions**, run by ONNX Runtime. The command line tool downloads 8-bit versions of
 the same models. For `bge-small-en-v1.5` the two were compared on the development halves with an earlier version of the
@@ -217,15 +217,15 @@ LoCoMo:
 
 |  | commit | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
-| memoryd, words only | `6b650f8` | 0.792 | 0.640 | 0.513 | 0.688 |
-| memoryd, words only | `ce62a62` | 0.800 | 0.666 | 0.516 | 0.747 |
-| memoryd, words only | `33b8894` | 0.786 | 0.692 | 0.559 | 0.773 |
-| memoryd + bge-small | `6b650f8` | 0.809 | 0.707 | 0.547 | 0.808 |
-| memoryd + bge-small | `ce62a62` | 0.811 | 0.739 | 0.553 | 0.836 |
-| memoryd + bge-small | `33b8894` | 0.808 | 0.763 | 0.596 | 0.852 |
-| memoryd + bge-small + reranker | `6b650f8` | 0.804 | 0.742 | 0.619 | 0.813 |
-| memoryd + bge-small + reranker | `ce62a62` | 0.805 | 0.750 | 0.625 | 0.829 |
-| memoryd + bge-small + reranker | `33b8894` | 0.805 | 0.755 | 0.626 | 0.837 |
+| memoryd, words only | `f6183de` | 0.792 | 0.640 | 0.513 | 0.688 |
+| memoryd, words only | `4906079` | 0.800 | 0.666 | 0.516 | 0.747 |
+| memoryd, words only | `96b82c0` | 0.786 | 0.692 | 0.559 | 0.773 |
+| memoryd + bge-small | `f6183de` | 0.809 | 0.707 | 0.547 | 0.808 |
+| memoryd + bge-small | `4906079` | 0.811 | 0.739 | 0.553 | 0.836 |
+| memoryd + bge-small | `96b82c0` | 0.808 | 0.763 | 0.596 | 0.852 |
+| memoryd + bge-small + reranker | `f6183de` | 0.804 | 0.742 | 0.619 | 0.813 |
+| memoryd + bge-small + reranker | `4906079` | 0.805 | 0.750 | 0.625 | 0.829 |
+| memoryd + bge-small + reranker | `96b82c0` | 0.805 | 0.755 | 0.626 | 0.837 |
 
 <!-- locomo-runs: end -->
 
@@ -235,15 +235,15 @@ LongMemEval:
 
 |  | commit | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
-| memoryd, words only | `6b650f8` | 0.884 | 0.810 | 0.675 | 0.740 |
-| memoryd, words only | `ce62a62` | 0.871 | 0.826 | 0.686 | 0.778 |
-| memoryd, words only | `33b8894` | 0.871 | 0.826 | 0.686 | 0.778 |
-| memoryd + bge-small | `6b650f8` | 0.936 | 0.849 | 0.684 | 0.778 |
-| memoryd + bge-small | `ce62a62` | 0.940 | 0.866 | 0.707 | 0.822 |
-| memoryd + bge-small | `33b8894` | 0.940 | 0.866 | 0.707 | 0.822 |
-| memoryd + bge-small + reranker | `6b650f8` | 0.923 | 0.904 | 0.749 | 0.835 |
-| memoryd + bge-small + reranker | `ce62a62` | 0.923 | 0.908 | 0.750 | 0.840 |
-| memoryd + bge-small + reranker | `33b8894` | 0.923 | 0.908 | 0.750 | 0.840 |
+| memoryd, words only | `f6183de` | 0.884 | 0.810 | 0.675 | 0.740 |
+| memoryd, words only | `4906079` | 0.871 | 0.826 | 0.686 | 0.778 |
+| memoryd, words only | `96b82c0` | 0.871 | 0.826 | 0.686 | 0.778 |
+| memoryd + bge-small | `f6183de` | 0.936 | 0.849 | 0.684 | 0.778 |
+| memoryd + bge-small | `4906079` | 0.940 | 0.866 | 0.707 | 0.822 |
+| memoryd + bge-small | `96b82c0` | 0.940 | 0.866 | 0.707 | 0.822 |
+| memoryd + bge-small + reranker | `f6183de` | 0.923 | 0.904 | 0.749 | 0.835 |
+| memoryd + bge-small + reranker | `4906079` | 0.923 | 0.908 | 0.750 | 0.840 |
+| memoryd + bge-small + reranker | `96b82c0` | 0.923 | 0.908 | 0.750 | 0.840 |
 
 <!-- longmemeval-runs: end -->
 

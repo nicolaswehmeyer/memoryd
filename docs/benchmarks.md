@@ -5,7 +5,7 @@ crate in `bench/`, together with the commit, the settings and the machine.
 
 ## Findings
 
-Commit `33b8894`, on the half of the questions on which no setting was chosen:
+Commit `96b82c0`, on the half of the questions on which no setting was chosen:
 
 | | sessions all@5 | turns share@10 | turns nDCG@10 |
 |---|---:|---:|---:|
@@ -68,8 +68,8 @@ Results are written to `bench/results/<date>-<commit>/`. The JSON files hold eve
 `questions.jsonl` has the metrics of every single question and is not committed. Apart from the times, `run` gives the
 same numbers again. In `fixtures`, where hits have equal scores, one question can move between first and second place
 from run to run. A folder can hold files from more than one commit, as [its README](../bench/results/README.md) says: in
-the one used here, `tuning.json` is from commit `d542534a1f`, and its table names it too. The commit of the other
-tables, `d59950f`, has the library of `33b8894`; only the harness, the bindings and documents changed in between. No key
+the one used here, `tuning.json` is from commit `ebf46150e6`, and its table names it too. The commit of the other
+tables, `9d43729`, has the library of `96b82c0`; only the harness, the bindings and documents changed in between. No key
 or paid service is needed for anything on this page.
 
 ## Setup
@@ -144,7 +144,7 @@ Differences to the original code of the benchmarks:
 
 The constants were chosen in two steps, both on the development halves and the fixtures only.
 
-**First step**, with the search of commit `d542534a1f`. The table below and [Tuning, development
+**First step**, with the search of commit `ebf46150e6`. The table below and [Tuning, development
 half](#tuning-development-half) have every value that was tried. **Second step**, after the search was reworked: the
 weighted sum, vectors that find on their own, the turns beside a hit, dates, and the preference for the speaker a
 question names. The settings were chosen on the development halves before the test halves were run. `decisions.md` has
@@ -206,10 +206,10 @@ The test halves are not untouched:
 - The harness was built on an earlier version of the library, and the tables of the test half were seen in those trial
   runs. The first step was then tuned on development numbers, and its settings ran on the test half twice, because the
   arms with vectors alone had a mistake in the search with a budget.
-- The reworked library ran on it three times: commit `6b650f8`, which was the planned run, then `ce62a62` and
-  `33b8894` after further changes. All three are side by side in
+- The reworked library ran on it three times: commit `f6183de`, which was the planned run, then `4906079` and
+  `96b82c0` after further changes. All three are side by side in
   [comparison.md](comparison.md#the-test-halves-were-evaluated-three-times).
-- The tables below are from one more run of the code of `33b8894`, with more arms. For the same arms it gives the same
+- The tables below are from one more run of the code of `96b82c0`, with more arms. For the same arms it gives the same
   rankings as the third.
 
 Every choice was made on development numbers. Still, the test halves had been seen by then, and an influence cannot be
@@ -261,7 +261,7 @@ memoryd drops. Nothing else was running.
 
 ### Configuration
 
-- Commit: `d59950fca7`, sources `e7ecb04d93ad7f83`
+- Commit: `9d43729aa7`, sources `e7ecb04d93ad7f83`
 - Date: 2026-12-24
 - Machine: Apple M5 Ultra, 30 cores, 96 GiB, macOS 27.2.1
 - Compiler: rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
@@ -1124,7 +1124,7 @@ Milliseconds per history (ingest, without computing vectors) and per question wi
 
 ### Tuning, development half
 
-- Commit: `d542534a1f`, sources `ad2776928f5d9fb3`
+- Commit: `ebf46150e6`, sources `ad2776928f5d9fb3`
 - Date: 2026-12-24
 - Machine: Apple M5 Ultra, 30 cores, 96 GiB, macOS 27.2.1
 - Compiler: rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
@@ -1561,7 +1561,7 @@ Similarity threshold for Snowflake/snowflake-arctic-embed-xs in `Mode::Inject`: 
 
 ### Speed
 
-- Commit: `d59950fca7`, sources `e7ecb04d93ad7f83`
+- Commit: `9d43729aa7`, sources `e7ecb04d93ad7f83`
 - Date: 2026-12-24
 - Machine: Apple M5 Ultra, 30 cores, 96 GiB, macOS 27.2.1
 - Compiler: rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
