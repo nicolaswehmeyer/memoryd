@@ -431,6 +431,12 @@ impl Store {
             .write(|transaction| vectors::put(transaction, model, vectors))
     }
 
+    /// The model the stored vectors come from; `None` while there are none.
+    pub fn vector_model(&self) -> Result<Option<String>> {
+        self.database
+            .read(|connection| meta::get(connection, meta::VECTOR_MODEL))
+    }
+
     /// Records the cosine similarity from which a vector alone is enough in [`Mode::Inject`](crate::Mode::Inject), for
     /// queries that do not say it themselves. `None` removes it; then only words and facts are enough there.
     ///

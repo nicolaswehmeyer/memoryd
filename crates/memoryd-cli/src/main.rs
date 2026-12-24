@@ -8,6 +8,11 @@ mod entity;
 mod failure;
 mod input;
 mod mcp;
+#[cfg(feature = "models")]
+mod models;
+#[cfg(not(feature = "models"))]
+#[path = "words.rs"]
+mod models;
 mod observe;
 mod output;
 mod relation;
@@ -59,6 +64,12 @@ enum Command {
     /// Make sure that text deleted before is in none of the store's files
     Purge,
     Sources(store::Sources),
+    #[cfg(feature = "models")]
+    Embed(models::Embed),
+    /// Download and list the models for `embed` and `search --rerank`
+    #[cfg(feature = "models")]
+    #[command(subcommand)]
+    Models(models::Command),
     /// Show counts and sizes
     Stats,
     Mcp(mcp::Mcp),
@@ -104,7 +115,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Delete(delete) => delete.run(&location, output),
         Command::Purge => store::purge(&location, output),
         Command::Sources(sources) => sources.run(&location, output),
+        #[cfg(feature = "models")]
+        Command::Embed(embed) => embed.run(&location, output),
+        #[cfg(feature = "models")]
+        Command::Models(command) => command.run(&location, output),
         Command::Stats => store::stats(&location, output),
-        Command::Mcp(mcp) => mcp.run(&location),
+        Command::Mcp(mcp) => mcp.run(location),
     }
 }

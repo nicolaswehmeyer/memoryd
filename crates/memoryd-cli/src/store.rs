@@ -7,6 +7,7 @@ use memoryd::{Filter, Options, Store};
 use serde::Serialize;
 
 use crate::failure::Failure;
+use crate::models::Models;
 use crate::output::Output;
 use crate::render;
 
@@ -23,9 +24,19 @@ pub struct Location {
         display_order = 100
     )]
     path: PathBuf,
+    #[command(flatten)]
+    models: Models,
 }
 
 impl Location {
+    pub fn models(&self) -> &Models {
+        &self.models
+    }
+
+    pub fn into_models(self) -> Models {
+        self.models
+    }
+
     /// Opens a store that has to exist, so that a mistyped path is an error and not an empty store.
     pub fn open(&self) -> Result<Store, Failure> {
         if !self.path.exists() {
@@ -52,13 +63,16 @@ impl Location {
         close(store, result)
     }
 
-    /// Runs `work` on a store that is created if there is none.
+    /// Runs `work`, which stores something, on a store that is created if there is none.
     pub fn create_with<T>(
         &self,
         work: impl FnOnce(&Store) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
         let store = self.open_or_create()?;
+        let model = store.vector_model()?;
         let result = work(&store);
+        // What was stored gets its vectors even when some of it was refused.
+        self.models.keep_up(&store, model.as_deref());
         close(store, result)
     }
 

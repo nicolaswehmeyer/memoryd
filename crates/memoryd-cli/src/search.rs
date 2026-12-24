@@ -48,12 +48,23 @@ pub struct Search {
     /// Add up to N of the most recently updated sources, whatever they are about
     #[arg(long, value_name = "N", default_value_t = 0, hide_default_value = true)]
     recent: usize,
+    /// Let a model read the best passages and put them in order; slower. `memoryd models download reranker` gets it first
+    #[cfg(feature = "models")]
+    #[arg(long)]
+    rerank: bool,
 }
 
 impl Search {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
+        #[cfg(feature = "models")]
+        let rerank = self.rerank;
+        #[cfg(not(feature = "models"))]
+        let rerank = false;
         let query = self.into_query();
-        location.with(|store| output.list(&store.search(&query)?, render::hits))
+        location.with(|store| {
+            let hits = location.models().search(store, query, rerank)?;
+            output.list(&hits, render::hits)
+        })
     }
 
     fn into_query(self) -> Query {

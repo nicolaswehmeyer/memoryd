@@ -12,6 +12,7 @@ use rmcp::ServiceExt;
 use rmcp::service::ServerInitializeError;
 
 use crate::failure::{Failure, warn};
+use crate::models::Models;
 use crate::store::{Location, close};
 use server::Server;
 
@@ -23,10 +24,15 @@ pub struct Mcp {
     /// Offer only the tools that do not change the store
     #[arg(long)]
     read_only: bool,
+    /// Let a model read the best passages of every search and put them in order; slower. `memoryd models download
+    /// reranker` gets it first
+    #[cfg(feature = "models")]
+    #[arg(long)]
+    rerank: bool,
 }
 
 impl Mcp {
-    pub fn run(&self, location: &Location) -> Result<(), Failure> {
+    pub fn run(&self, location: Location) -> Result<(), Failure> {
         let store = if self.read_only {
             location.open()?
         } else {
@@ -34,7 +40,7 @@ impl Mcp {
         };
         warn(&format!("serving {}", location.absolute().display()));
         let store = Arc::new(store);
-        let result = self.serve(Arc::clone(&store));
+        let result = self.serve(Arc::clone(&store), location.into_models());
         match Arc::into_inner(store) {
             Some(store) => close(store, result),
             None => result,
@@ -42,8 +48,12 @@ impl Mcp {
     }
 
     /// Returns when the connection has ended and no call is running any more.
-    fn serve(&self, store: Arc<Store>) -> Result<(), Failure> {
-        let server = Server::new(store, self.read_only);
+    fn serve(&self, store: Arc<Store>, models: Models) -> Result<(), Failure> {
+        #[cfg(feature = "models")]
+        let rerank = self.rerank;
+        #[cfg(not(feature = "models"))]
+        let rerank = false;
+        let server = Server::new(store, models, self.read_only, rerank);
         // The runtime only moves messages; the store works on the threads of `spawn_blocking`. Dropping the runtime
         // waits for calls that are still running.
         tokio::runtime::Builder::new_current_thread()
