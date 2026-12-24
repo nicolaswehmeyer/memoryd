@@ -31,8 +31,29 @@ Homepage = "https://nicolaswehmeyer.github.io/memoryd/"
 Repository = "https://github.com/nicolaswehmeyer/memoryd"
 Issues = "https://github.com/nicolaswehmeyer/memoryd/issues"
 
+# The frameworks whose interfaces `memoryd.integrations` implements. `import memoryd` needs none of them.
+[project.optional-dependencies]
+anthropic = ["anthropic>=2.25,<3"]
+langchain = ["langchain-core>=1.9,<2"]
+langgraph = ["langgraph-checkpoint>=4.4,<5"]
+llama-index = ["llama-index-core>=0.14.26,<0.15"]
+openai-agents = ["openai-agents>=0.30,<1"]
+
 [dependency-groups]
 dev = ["maturin>=1.17,<2", "mypy>=2.5", "numpy>=2.4", "pytest>=9.1"]
+# What the interfaces of others were checked against. Without it their tests are skipped.
+integrations = [
+    "anthropic==2.25.0",
+    "langchain-core==1.9.6",
+    "langgraph==1.3.6",
+    "langgraph-checkpoint==4.4.2",
+    "langmem==0.0.30",
+    "llama-index-core==0.14.26",
+    "mem0ai==2.2.1",
+    "openai-agents==0.30.0",
+    # langmem 0.0.30 imports it and does not declare it.
+    "orjson>=3.11",
+]
 
 [tool.maturin]
 python-source = "python"
@@ -44,3 +65,25 @@ testpaths = ["tests"]
 [tool.mypy]
 strict = true
 files = ["python", "tests"]
+
+# The frameworks are optional, so their types may be missing.
+[[tool.mypy.overrides]]
+module = [
+    "agents.*",
+    "anthropic.*",
+    "httpx2.*",
+    "langchain_core.*",
+    "langgraph.*",
+    "langmem.*",
+    "llama_index.*",
+    "mem0.*",
+    "openai.*",
+    "pydantic.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["memoryd.integrations.*", "test_integration_sessions"]
+disallow_subclassing_any = false
+warn_return_any = false
+warn_unused_ignores = false
