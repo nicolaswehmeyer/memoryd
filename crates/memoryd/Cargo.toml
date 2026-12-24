@@ -10,6 +10,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
+# The tests read the fixtures of the repository, which are not part of the package.
+exclude = ["/tests"]
 
 [dependencies]
 # Storage. `bundled` compiles SQLite with FTS5, so every platform has the same version; `functions` registers the text analysis.
