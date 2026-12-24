@@ -39,6 +39,27 @@ jobs:
       - run: scripts/check-tree.sh
       - run: scripts/check-version.sh
 
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: 0.9.3
+      SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-about
+        run: |
+          name="cargo-about-$VERSION-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $name.tar.gz" | sha256sum --check
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - run: scripts/notices.sh --check
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

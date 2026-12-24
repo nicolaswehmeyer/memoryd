@@ -71,7 +71,7 @@ jobs:
         run: |
           name="memoryd-$GITHUB_REF_NAME-$TARGET"
           mkdir -p "dist/$name"
-          cp LICENSE-APACHE LICENSE-MIT "dist/$name/"
+          cp LICENSE-APACHE LICENSE-MIT THIRD-PARTY-NOTICES "dist/$name/"
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then
             cp "../target/$TARGET/release/memoryd.exe" "$name/"
