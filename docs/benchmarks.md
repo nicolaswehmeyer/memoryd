@@ -1,26 +1,34 @@
 # Benchmarks
 
-What memoryd finds, how fast it is, and how to repeat both. Every number below was written by `memoryd-bench`, the crate
-in `bench/`, together with the commit, the settings and the machine.
+What memoryd finds, how fast it is, and how to repeat both. Every number below was written by `memoryd-bench`, the
+crate in `bench/`, together with the commit, the settings and the machine.
 
 ## Findings
 
-On the half of the questions that was not used for tuning, against plain FTS5 over raw turns:
+Commit `33b8894`, on the half of the questions on which no setting was chosen:
 
-- **LoCoMo: the evidence comes back more often.** The first ten turns hold 0.606 of it instead of 0.486, and all
-  evidence sessions are among the first five for 0.782 of the questions instead of 0.686.
-- **LongMemEval: no measurable gain in the order of turns.** Share@10 is 0.775 against 0.770 and nDCG@10 is 0.633
-  against 0.641; both intervals include zero. Sessions are found more often (all@5 0.876 against 0.828), and 4000
-  characters hold more of the evidence (0.718 against 0.666).
-- **Recency adds nothing** on either benchmark. No recall, MRR or nDCG differs by more than 0.005 with and without it.
-- **The graph** finds all evidence sessions of LoCoMo a little more often (all@5 0.800 against 0.782) and changes
-  nothing for turns. All it knows here is who spoke in which session. What stated facts are worth, neither benchmark can
-  say; only the invented corpus in `tests/fixtures/graph` has some.
-- **Vectors add little.** The static model raises share@10 on LongMemEval by 0.019 and lowers it on LoCoMo by 0.004. The
-  small transformer has no measurable effect on either. With vectors alone, LoCoMo falls far below plain FTS5. Vectors
-  are used only when a caller supplies them, and by default they only reorder what words found, with a quarter of the
-  weight.
-- **memoryd stores more slowly than plain FTS5** and its files are larger, see [Speed](#speed).
+| | sessions all@5 | turns share@10 | turns nDCG@10 |
+|---|---:|---:|---:|
+| LoCoMo, plain FTS5 over raw turns | 0.686 | 0.486 | 0.357 |
+| LoCoMo, words only | 0.786 | 0.692 | 0.559 |
+| LoCoMo, with bge-small | 0.808 | 0.763 | 0.596 |
+| LongMemEval, plain FTS5 over raw turns | 0.828 | 0.770 | 0.641 |
+| LongMemEval, words only | 0.871 | 0.826 | 0.686 |
+| LongMemEval, with bge-small | 0.940 | 0.866 | 0.707 |
+
+- **Without vectors memoryd finds more than plain FTS5** on both benchmarks. All six differences are outside their 95%
+  intervals of chance. The gain is large on LoCoMo, with its short turns, and small on LongMemEval.
+- **Vectors of bge-small add to that** on both. Only the gain in nDCG@10 on LongMemEval, 0.022, could be chance.
+- **Smaller models add less or nothing.** The static model helps on LongMemEval and costs LoCoMo 0.024 of share@10 and
+  0.043 of nDCG@10. arctic-embed-xs gains on both, mostly less than bge-small.
+- **Vectors alone are worse than words and vectors**, with each of the three models.
+- **Recency adds nothing** on either benchmark.
+- **The graph** finds all evidence sessions of LoCoMo a little more often (0.793 against 0.786) and changes nothing
+  for turns. All it knows here is who spoke in which session. What stated facts are worth, neither benchmark can say.
+- **memoryd stores more slowly than plain FTS5** and its files are larger, but from 10,000 passages on it searches
+  faster, see [Speed](#speed). On the small histories of the benchmarks plain FTS5 is faster.
+
+The reranker, other memory systems and answers written by a model are in [comparison.md](comparison.md).
 
 ## What is measured
 
@@ -47,47 +55,56 @@ Without `--features dense`, `models` and `--dense` the arms with vectors are lef
 vectors of the transformer, which takes about ten minutes on the machine below and longer on a smaller one, and keeps
 them in the cache. The other commands:
 
-- `run --untuned bench/untuned-settings.json` also measures the settings from before the tuning.
-- `tune --dense --start bench/untuned-settings.json` repeats the search for the constants and records every setting it
-  tried in `tuning.json`.
-- `fixtures --untuned bench/untuned-settings.json` compares old and new defaults on the corpora in `tests/fixtures`.
-- `speed` measures generated text of 10,000, 100,000 and 1,000,000 passages.
+- `run --dense --rerank` also measures the arm with a reranker, which takes much longer.
+- `run --untuned <file>` also measures the settings in a file, in the format that `settings` prints.
+- `tune --dense` repeats the search for the constants, from the current defaults on or from `--start <file>`, and
+  records every setting it tried in `tuning.json`.
+- `fixtures --untuned <file>` compares the defaults with other settings on the corpora in `tests/fixtures`.
+- `speed` measures generated text of 10,000, 100,000 and 1,000,000 passages, with `--rerank` also a reranker.
 - `report <folder>` prints the tables of a results folder; `--into docs/benchmarks.md` writes them into this file.
 
 Results are written to `bench/results/<date>-<commit>/`. The JSON files hold everything the tables show.
 `questions.jsonl` has the metrics of every single question and is not committed. Apart from the times, a run gives the
-same numbers again. A folder can hold files from more than one commit: in the committed one, `speed.json` and
-`tuning.json` are from commit `d542534a1f` and not from the commit in the name of the folder. Their tables name it too.
+same numbers again. A folder can hold files from more than one commit: in the one used here, `tuning.json` is from
+commit `d542534a1f`, and its table names it too. The commit of the other tables, `d59950f`, has the library of
+`33b8894`; only the harness, the bindings and documents changed in between. No key or paid service is needed for
+anything on this page.
 
 ## Setup
 
-- **Ingest.** Every history gets a new store. A session is a conversation, a message a turn. Sessions are stored in the
-  order of their dates. All turns have the time of their session, because the datasets give no other. Source ids are
-  numbers; the ids of LongMemEval would show which sessions hold the evidence.
-- **LoCoMo** turns have the speaker as author. The caption of a shared picture is part of the text, as in the retrieval
-  code of the benchmark.
-- **Split.** A question belongs to the development half if the first byte of the SHA-256 of its id is below 128, else to
-  the test half. A question of LongMemEval and its variant without an answer (`_abs`) are in the same half. Constants
-  are chosen on the development half. The questions of one LoCoMo conversation are in both halves, so the halves share
-  text, but not questions.
+- **Ingest.** Every history gets a new store. A session is a conversation, a message a turn. Sessions are stored in
+  the order of their dates. All turns have the time of their session, because the datasets give no other. Source ids
+  are numbers; the ids of LongMemEval would show which sessions hold the evidence.
+- **LoCoMo** turns have the speaker as author. The caption of a shared picture is part of the text, as in the
+  retrieval code of the benchmark.
+- **Split.** A question belongs to the development half if the first byte of the SHA-256 of its id is below 128, else
+  to the test half. A question of LongMemEval and its variant without an answer (`_abs`) are in the same half.
+  Constants are chosen on the development half. The questions of one LoCoMo conversation are in both halves, so the
+  halves share text, but not questions.
 
 ### Arms
 
-- **FTS5 baseline**: raw turns in an SQLite FTS5 table with the default tokenizer and the default `bm25()`. The words of
-  the question are joined by `OR`. No stemming, no stop words, no gate. It does not use the library.
-- **lexical**, **lexical + recency**: the channels of the library with its default settings.
-- **lexical + recency + graph**, LoCoMo only: every speaker is an entity, every session an entity named by its date, and
-  every turn an observation that its speaker took part in the session. That is all the dataset states. No model invents
+- **FTS5 baseline**: raw turns in an SQLite FTS5 table with the default tokenizer and the default `bm25()`. The words
+  of the question are joined by `OR`. No stemming, no stop words, no gate. It does not use the library.
+- **lexical**, **lexical + recency**: these channels of the library alone.
+- **words**: the library with its defaults and without vectors. Besides the two above it uses the days a question
+  names and the turns beside a hit.
+- **words + graph**, LoCoMo only: every speaker is an entity, every session an entity named by its date, and every
+  turn an observation that its speaker took part in the session. That is all the dataset states. No model invents
   facts.
-- **lexical + recency + static** and **static only**: vectors of
-  [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M) (MIT, revision `6fc8051fab2a`, 512
-  dimensions), which averages one vector for each word.
-- **lexical + recency + transformer** and **transformer only**: vectors of
+- **words + static**: vectors of [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M) (MIT,
+  revision `6fc8051fab2a`, 512 dimensions), which averages one vector for each word.
+- **words + arctic-embed-xs**: vectors of
   [snowflake-arctic-embed-xs](https://huggingface.co/Snowflake/snowflake-arctic-embed-xs) (Apache-2.0, revision
-  `d8c86521100d`, 384 dimensions), six layers and 22 million parameters. Larger models are untested.
+  `d8c86521100d`, 384 dimensions), six layers and 22 million parameters.
+- **words + bge-small**: vectors of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) (MIT, revision
+  `5c38ec7c405e`, 384 dimensions), twelve layers and 33 million parameters. Larger models are untested.
+- **static only**, **arctic-embed-xs only**, **bge-small only**: the same vectors without the other channels.
+- **order only**: vectors change the order of what words found and find nothing themselves.
+- **RRF**: reciprocal rank fusion with `k = 5` instead of the weighted sum, which is the default.
 
-With words and vectors together, a vector only changes the order of what words found; that is the default of the
-library. With vectors alone there is no gate, so these arms always return something.
+With vectors, the nearest passages are results even if they share no word with the question; that is the default of
+the library. So the arms with vectors, other than "order only", always return something.
 
 The graph arm does not apply to LongMemEval. Its speakers are only `user` and `assistant`, which no question names, so
 the graph would have nothing to link.
@@ -102,29 +119,42 @@ was returned. Rankings are taken 50 deep and without a budget, with the gate of 
 - **share@k**: the share of the evidence among the first k. This is the recall of the LoCoMo code.
 - **MRR**: one divided by the rank of the first evidence, 0 if it is not among the first 50.
 - **nDCG@10**: gain 1 for evidence, discount `1 / log2(rank + 1)`, divided by the best possible value.
-- **ask, inject**: a search with the default limit of 10 hits and budget of 4000 characters. `any` and `share` are the
-  evidence turns in the result, `characters` its size, `nothing` how often it was empty.
+- **ask, inject**: a search with a budget of 4000 characters and otherwise default settings. The library then has no
+  limit on the number of hits. `any` and `share` are the evidence turns in the result, `characters` its size,
+  `nothing` how often it was empty. **The baseline stops at ten hits**, so on LoCoMo, with its short turns, it uses
+  only a third of the budget and this column is unfair to it. `comparison.md` gives plain FTS5 the whole budget: 0.594
+  there.
 - **foreign nothing**: how often a question about another history of the same benchmark returns nothing.
 
 Differences to the original code of the benchmarks:
 
 - LongMemEval ranks only the turns of the user and leaves out questions whose evidence is in a turn of the assistant.
   Here all turns are stored and ranked, as an application would, and those questions count.
-- LongMemEval's nDCG does not discount the second rank, and its session ranking counts a session once per turn. Here the
-  usual discount is used and a session counts once.
-- LoCoMo counts questions without evidence labels as found. Here they are left out of recall. Labels with several ids in
-  one string are taken apart; labels that name no turn are dropped and counted.
+- LongMemEval's nDCG does not discount the second rank, and its session ranking counts a session once per turn. Here
+  the usual discount is used and a session counts once.
+- LoCoMo counts questions without evidence labels as found. Here they are left out of recall. Labels with several ids
+  in one string are taken apart; labels that name no turn are dropped and counted.
 - Adversarial questions of LoCoMo ask about something that was said, but attribute it to the wrong person. They have
   evidence and are listed as a type of their own, but are not part of `all answerable`.
 - The 30 questions of LongMemEval without an answer are left out of recall, as in the original.
 
 ## Tuning
 
-`bench/src/tune.rs` changes one constant at a time to a value of a fixed grid, judged on the development half, and
-repeats that until nothing changes. `k` and the weight of the vectors are tried in pairs. A value is taken only if the
-mean over both benchmarks rises by 0.002 or more, neither benchmark loses more than 0.002, and each fixture loses at
-most one question. Of values within 0.001 of the best, the closest to the current one is taken. The settings before are
-in `bench/untuned-settings.json`.
+The constants were chosen in two steps, both on the development halves and the fixtures only.
+
+**First step**, with the search of commit `d542534a1f`. The table below and [Tuning, development
+half](#tuning-development-half) have every value that was tried. **Second step**, after the search was reworked: the
+weighted sum, vectors that find on their own, the turns beside a hit, dates, and the preference for the speaker a
+question names. Its values were chosen by another author than the one who ran the test halves, and `decisions.md` has
+them with the alternatives and what they measured. It replaced some values of the first: `k` and the weight of the
+vectors belong to reciprocal rank fusion, which is no longer the default; the weight of the vectors is 1;
+`min_collection` is 1000; `length_penalty` is 1 together with the new `length_prior` of 20.
+
+In the first step, `bench/src/tune.rs` changes one constant at a time to a value of a fixed grid, judged on the
+development half, and repeats that until nothing changes. `k` and the weight of the vectors are tried in pairs. A
+value is taken only if the mean over both benchmarks rises by 0.002 or more, neither benchmark loses more than 0.002,
+and each fixture loses at most one question. Of values within 0.001 of the best, the closest to the current one is
+taken.
 
 | constant | before | after | evidence |
 |---|---:|---:|---|
@@ -142,85 +172,92 @@ Tried and left alone: `length_penalty`, `common_term_share`, `max_query_terms`, 
 `columns.author`, the passage sizes, and the weights of the graph and of recency. Not tried: the weights of titles and
 headings, because neither benchmark has any, and the constants that bound the work of a search.
 
-**`per_source` and `k` rest on two conversational benchmarks alone.** The fixtures, which have documents, give the same
-numbers with the old and the new values, so they neither contradict nor confirm them. These two are the first to check
-again when a benchmark with many documents is added.
+**`per_source` and `k` rest on two conversational benchmarks alone.** The fixtures, which have documents, give the
+same numbers with the old and the new values, so they neither contradict nor confirm them. These two are the first to
+check again when a benchmark with many documents is added.
 
-**The length penalty is a stalemate.** LongMemEval, with its long turns, prefers more of it and LoCoMo, with its short
-ones, less. The default stays where it was.
+**The length penalty was a stalemate.** LongMemEval, with its long turns, prefers more of it and LoCoMo, with its
+short ones, less. That is why the second step made it depend on the average length.
 
-**A threshold for vectors alone** (`ask_similarity`, `inject_similarity`) is not set by default. For asking, none was
-better than having none, with either model. For injecting, 0.6 with the static model and 0.75 with the transformer find
-more questions on LongMemEval, none on LoCoMo, and still keep 95% of the unrelated ones silent.
+**A threshold for vectors alone** (`ask_similarity`, `inject_similarity`) is not set by default. In the first step,
+for asking, none was better than having none, with either model. For injecting, 0.6 with the static model and 0.75
+with the transformer find more questions on LongMemEval, none on LoCoMo, and still keep 95% of the unrelated ones
+silent.
 
 ### What injection trades
 
-`Mode::Inject` adds text nobody asked for, so a wrong text costs more than a missing one. The gate is the point with the
-most questions found among those that return nothing for at least 95% of the unrelated questions, on both benchmarks and
-both fixtures. The table for `Mode::Inject` under [Tuning, development half](#tuning-development-half) is the whole
-curve. At the chosen gate the first piece of evidence comes back for about a third of the questions of LongMemEval and a
-fifth of those of LoCoMo. A gate of 0.45 would find about twice as many, and bring up something for a third of the
-unrelated questions of LongMemEval.
+`Mode::Inject` adds text nobody asked for, so a wrong text costs more than a missing one. The gate is the point with
+the most questions found among those that return nothing for at least 95% of the unrelated questions, on both
+benchmarks and both fixtures. The table for `Mode::Inject` under [Tuning, development half](#tuning-development-half)
+is the whole curve. At the chosen gate the first piece of evidence comes back for about a third of the questions of
+LongMemEval and a fifth of those of LoCoMo. A gate of 0.45 would find about twice as many, and bring up something for
+a third of the unrelated questions of LongMemEval.
 
-The same 95% cannot be reached for the benchmarks' own unanswerable questions, at any gate. They are close to something
-that was said: LongMemEval stops at 0.933, which is 14 of 15, and LoCoMo at 0.831, or 0.879 with three terms required.
+The same 95% cannot be reached for the benchmarks' own unanswerable questions, at any gate. They are close to
+something that was said: LongMemEval stops at 0.933, which is 14 of 15, and LoCoMo at 0.831, or 0.879 with three terms
+required.
 
 ### What was seen before
 
-The harness was built on an earlier version of the library, and the tables of the test half were seen in those trial
-runs. What changed afterwards: the library's evidence, gates and graph channel were rewritten; the cap per source moved
-to the front of the tuning, because it limits what the ranking can reach; passage sizes got an objective that includes
-the budget; a tie goes to the closer value; grids were narrowed for `common_term_share`, `evidence_terms` and
-`per_source`, for the reasons in `decisions.md`; and injection got its rule. These changes were made on development
-numbers and on what the constants mean, but the test half was not unseen. The final settings ran on it twice, because
-the arms with vectors alone had a mistake in the search with a budget. All other metrics were identical in both runs.
+The test halves are not untouched:
+
+- The harness was built on an earlier version of the library, and the tables of the test half were seen in those trial
+  runs. The first step was then tuned on development numbers, and its settings ran on the test half twice, because the
+  arms with vectors alone had a mistake in the search with a budget.
+- The reworked library ran on it three times: commit `6b650f8`, which was the planned run, then `ce62a62` and
+  `33b8894` after further changes. All three are side by side in
+  [comparison.md](comparison.md#the-test-halves-were-read-three-times).
+- The tables below are from one more run of the code of `33b8894`, with more arms. For the same arms it gives the same
+  rankings as the third.
+
+Every choice was made on development numbers. Still, the test halves had been seen by then, and an influence cannot be
+ruled out.
 
 ## Where memoryd is weak
 
-- **Questions that need several pieces.** Multi-hop questions of LoCoMo get a third of their evidence into the first ten
-  turns, open-domain ones a quarter.
-- **Questions that share no words with the answer.** Preference questions of LongMemEval have the lowest nDCG@10 of all
-  types there, 0.299. This is where vectors help most, 0.398 with the static model, but there are only 19 of these
-  questions.
-- **Order on long turns.** On LongMemEval plain FTS5 puts evidence first slightly more often.
-- **Asking is lenient.** `Mode::Ask` returned something for every unrelated question of LongMemEval and for most of
-  LoCoMo, and for every unanswerable one. An agent has to judge what it gets, or set `min_evidence`.
+- **Questions that need several pieces.** Multi-hop questions of LoCoMo get 0.443 of their evidence into the first ten
+  turns by words and 0.481 with bge-small, open-domain ones 0.328 and 0.418.
+- **Questions that share no words with the answer.** Preference questions of LongMemEval have the lowest nDCG@10 of
+  all types there without vectors, 0.481. With bge-small it is 0.616, but there are only 19 of these questions.
+- **Questions about the wrong person.** For the adversarial questions of LoCoMo the turn that misleads is in 4000
+  characters for 0.856 of them by words and for 0.833 with bge-small.
+- **Asking is lenient.** `Mode::Ask` returned something for every unrelated question of LongMemEval, for most of
+  LoCoMo, and for every unanswerable one. With vectors it always does. An agent has to judge what it gets, or set
+  `Query::min_confidence`.
 - **Injecting is quiet.** It misses most of what asking finds.
-- **Names in a conversation of two.** The author of a turn is searched, but a name that is in more than a quarter of all
-  turns is dropped as a common word. Between two people that is every name, so the weight of the column made no
-  difference.
-- **Common words are slow in large stores.** With a million passages the slowest short queries take about ten times the
-  median.
+- **Common words are slow in large stores.** With a million passages the slowest twentieth of the short queries takes
+  about five times the median.
 
 ## What these numbers are not
 
 - **Not question-answering accuracy.** No model reads the hits and no judge grades an answer. Finding the evidence is
-  necessary for a correct answer, not sufficient.
+  necessary for a correct answer, not sufficient. `comparison.md` has answers.
 - **Not comparable with numbers other projects publish.** Most of those are answer accuracy, which depends on the
-  answering model, the judge and the prompt. Where recall is published, the unit (session or turn), the definition (any,
-  all or share), the turns that are indexed and the version of the dataset differ. The baseline here ran in the same
-  harness and is the only fair comparison on this page.
+  answering model, the judge and the prompt. Where recall is published, the unit (session or turn), the definition
+  (any, all or share), the turns that are indexed and the version of the dataset differ. Only systems that ran in the
+  same harness can be compared: the baseline here and those in `comparison.md`.
 - **Not a statement about other data.** Both benchmarks are English chats, largely written by models. The fixtures are
   small and invented.
-- **Narrower than the intervals suggest on LoCoMo.** Its questions come from ten conversations, and the bootstrap treats
-  them as independent.
+- **Narrower than the intervals suggest on LoCoMo.** Its questions come from ten conversations, and the bootstrap
+  treats them as independent.
 - **Not a full measure of long turns.** A turn counts as found with any of its pieces, which need not be the one with
   the answer.
 
 ## Results
 
-`current` are the defaults of the library, `untuned` those before the tuning, `fixed` has no settings. In the tables of
-gates, `foreign` are questions about other histories, and for the fixtures their own questions without an answer.
+`current` are the defaults of the library, `fixed` has no settings. In the tables of gates, `foreign` are questions
+about other histories, and for the fixtures their own questions without an answer.
 
 Speed is measured on invented words whose frequencies follow Zipf's law, in documents of ten paragraphs of 110 words.
 Short queries have 3 words and long ones 20, drawn like the text, 200 of each. The vectors are random and have 384
-dimensions. The baseline joins all words by `OR`, so it reads the lists of common words, which memoryd drops.
+dimensions, so the time to embed a question is not included. The reranker reads the first 50 passages. The baseline
+joins all words by `OR`, so it reads the lists of common words, which memoryd drops. Nothing else was running.
 
 <!-- results: begin -->
 
 ### Configuration
 
-- Commit: `8c368b13d5`, sources `d9acae1cc99cf022`
+- Commit: `d59950fca7`, sources `e7ecb04d93ad7f83`
 - Date: 2026-12-24
 - Machine: Apple M5 Ultra, 30 cores, 96 GiB, macOS 27.2.1
 - Compiler: rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
@@ -244,13 +281,15 @@ dimensions. The baseline joins all words by `OR`, so it reads the lists of commo
       "author": 1.0
     },
     "saturation": 0.9,
-    "length_penalty": 0.75,
+    "length_penalty": 1.0,
+    "length_prior": 20.0,
     "common_term_share": 0.25,
+    "common_matches": 2000,
     "max_query_terms": 12,
     "max_matches": 200000,
     "min_prefix_chars": 6,
     "prefix_weight": 0.5,
-    "min_collection": 100,
+    "min_collection": 1000,
     "evidence_terms": 6,
     "ask_gate": 0.15,
     "inject_gate": 0.75,
@@ -259,64 +298,18 @@ dimensions. The baseline joins all words by `OR`, so it reads the lists of commo
     "inject_similarity": null,
     "candidates": 100,
     "candidates_per_source": 10,
+    "other_speakers": 0.6,
     "graph_edges": 8
   },
   "per_source": 8,
-  "rrf_k": 5.0,
-  "weights": {
-    "lexical": 1.0,
-    "dense": 0.25,
-    "graph": 0.5,
-    "recency": 0.05
-  }
-}
-```
-
-</details>
-
-<details><summary>Settings: untuned</summary>
-
-```json
-{
-  "tuning": {
-    "passages": {
-      "tail": 200,
-      "target_min": 400,
-      "target_max": 900,
-      "max": 1300
-    },
-    "columns": {
-      "title": 4.0,
-      "heading": 3.0,
-      "body": 1.0,
-      "exact": 2.0,
-      "author": 1.0
-    },
-    "saturation": 1.2,
-    "length_penalty": 0.75,
-    "common_term_share": 0.25,
-    "max_query_terms": 12,
-    "max_matches": 200000,
-    "min_prefix_chars": 4,
-    "prefix_weight": 0.5,
-    "min_collection": 100,
-    "evidence_terms": 3,
-    "ask_gate": 0.25,
-    "inject_gate": 0.6,
-    "inject_min_terms": 2,
-    "ask_similarity": null,
-    "inject_similarity": null,
-    "candidates": 100,
-    "candidates_per_source": 10,
-    "graph_edges": 8
-  },
-  "per_source": 2,
-  "rrf_k": 60.0,
+  "rrf_k": null,
   "weights": {
     "lexical": 1.0,
     "dense": 1.0,
     "graph": 0.5,
-    "recency": 0.05
+    "recency": 0.05,
+    "dates": 0.3,
+    "neighbours": 0.5
   }
 }
 ```
@@ -327,8 +320,9 @@ Embedding models, on passages of at most 900 characters.
 
 | model | threads | passages/s | question, ms |
 |---|---:|---:|---:|
-| minishlab/potion-retrieval-32M | 30 | 740809 | 0.001 |
-| Snowflake/snowflake-arctic-embed-xs | 20 | 389 | 7.934 |
+| minishlab/potion-retrieval-32M | 30 | 718369 | 0.001 |
+| Snowflake/snowflake-arctic-embed-xs | 20 | 404 | 8.140 |
+| BAAI/bge-small-en-v1.5 | 20 | 213 | 15.302 |
 
 ### Overview, test half
 
@@ -336,25 +330,35 @@ LongMemEval-S (cleaned)
 
 | arm | settings | questions | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters |
 |---|---|---:|---:|---:|---:|---:|
-| lexical | current | 233 | 0.876 | 0.773 | 0.633 | 0.718 |
-| lexical + recency | current | 233 | 0.876 | 0.775 | 0.633 | 0.718 |
-| lexical + recency + static | current | 233 | 0.884 | 0.794 | 0.647 | 0.732 |
-| static only | current | 233 | 0.910 | 0.810 | 0.631 | 0.757 |
-| lexical + recency + transformer | current | 233 | 0.884 | 0.791 | 0.639 | 0.717 |
-| transformer only | current | 233 | 0.888 | 0.713 | 0.524 | 0.620 |
+| lexical | current | 233 | 0.880 | 0.813 | 0.681 | 0.767 |
+| lexical + recency | current | 233 | 0.880 | 0.816 | 0.682 | 0.772 |
+| words (default without vectors) | current | 233 | 0.871 | 0.826 | 0.686 | 0.807 |
+| words + static | current | 233 | 0.918 | 0.846 | 0.702 | 0.846 |
+| static only | current | 233 | 0.910 | 0.810 | 0.631 | 0.772 |
+| words + arctic-embed-xs | current | 233 | 0.936 | 0.847 | 0.697 | 0.832 |
+| arctic-embed-xs only | current | 233 | 0.888 | 0.713 | 0.524 | 0.662 |
+| words + bge-small | current | 233 | 0.940 | 0.866 | 0.707 | 0.858 |
+| bge-small only | current | 233 | 0.927 | 0.793 | 0.580 | 0.755 |
+| words + bge-small, order only | current | 233 | 0.914 | 0.845 | 0.698 | 0.832 |
+| words + bge-small, RRF | current | 233 | 0.927 | 0.888 | 0.694 | 0.861 |
 | FTS5 baseline | fixed | 233 | 0.828 | 0.770 | 0.641 | 0.666 |
 
 LoCoMo
 
 | arm | settings | questions | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters |
 |---|---|---:|---:|---:|---:|---:|
-| lexical | current | 762 | 0.782 | 0.606 | 0.472 | 0.606 |
-| lexical + recency | current | 762 | 0.782 | 0.606 | 0.472 | 0.606 |
-| lexical + recency + graph | current | 762 | 0.800 | 0.604 | 0.472 | 0.604 |
-| lexical + recency + static | current | 762 | 0.776 | 0.601 | 0.467 | 0.601 |
-| static only | current | 762 | 0.500 | 0.247 | 0.165 | 0.247 |
-| lexical + recency + transformer | current | 762 | 0.778 | 0.608 | 0.471 | 0.608 |
-| transformer only | current | 762 | 0.557 | 0.299 | 0.193 | 0.299 |
+| lexical | current | 762 | 0.768 | 0.652 | 0.522 | 0.718 |
+| lexical + recency | current | 762 | 0.771 | 0.647 | 0.520 | 0.718 |
+| words (default without vectors) | current | 762 | 0.786 | 0.692 | 0.559 | 0.775 |
+| words + graph | current | 762 | 0.793 | 0.691 | 0.559 | 0.775 |
+| words + static | current | 762 | 0.763 | 0.668 | 0.516 | 0.789 |
+| static only | current | 762 | 0.513 | 0.357 | 0.247 | 0.609 |
+| words + arctic-embed-xs | current | 762 | 0.786 | 0.727 | 0.572 | 0.824 |
+| arctic-embed-xs only | current | 762 | 0.700 | 0.606 | 0.454 | 0.715 |
+| words + bge-small | current | 762 | 0.808 | 0.763 | 0.596 | 0.853 |
+| bge-small only | current | 762 | 0.688 | 0.587 | 0.424 | 0.746 |
+| words + bge-small, order only | current | 762 | 0.793 | 0.699 | 0.570 | 0.736 |
+| words + bge-small, RRF | current | 762 | 0.804 | 0.752 | 0.579 | 0.853 |
 | FTS5 baseline | fixed | 762 | 0.686 | 0.486 | 0.357 | 0.486 |
 
 ### LongMemEval-S (cleaned)
@@ -365,102 +369,134 @@ LoCoMo
 
 | arm | settings | questions | any@1 | any@5 | all@1 | all@3 | all@5 | all@10 | share@5 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 233 | 0.897 | 0.987 | 0.288 | 0.798 | 0.876 | 0.931 | 0.942 | 0.932 | 0.921 |
-| lexical + recency | current | 233 | 0.897 | 0.987 | 0.288 | 0.798 | 0.876 | 0.931 | 0.942 | 0.932 | 0.921 |
-| lexical + recency + static | current | 233 | 0.914 | 0.987 | 0.296 | 0.811 | 0.884 | 0.931 | 0.947 | 0.941 | 0.927 |
+| lexical | current | 233 | 0.931 | 0.979 | 0.305 | 0.828 | 0.880 | 0.923 | 0.943 | 0.948 | 0.931 |
+| lexical + recency | current | 233 | 0.931 | 0.979 | 0.305 | 0.828 | 0.880 | 0.923 | 0.941 | 0.948 | 0.932 |
+| words (default without vectors) | current | 233 | 0.914 | 0.974 | 0.300 | 0.828 | 0.871 | 0.927 | 0.934 | 0.942 | 0.930 |
+| words + static | current | 233 | 0.940 | 0.983 | 0.318 | 0.845 | 0.918 | 0.970 | 0.958 | 0.962 | 0.959 |
 | static only | current | 233 | 0.897 | 0.983 | 0.292 | 0.828 | 0.910 | 0.970 | 0.956 | 0.938 | 0.938 |
-| lexical + recency + transformer | current | 233 | 0.901 | 0.987 | 0.296 | 0.824 | 0.884 | 0.931 | 0.946 | 0.935 | 0.927 |
-| transformer only | current | 233 | 0.888 | 0.983 | 0.305 | 0.811 | 0.888 | 0.961 | 0.945 | 0.932 | 0.932 |
+| words + arctic-embed-xs | current | 233 | 0.927 | 0.991 | 0.305 | 0.858 | 0.936 | 0.961 | 0.970 | 0.957 | 0.952 |
+| arctic-embed-xs only | current | 233 | 0.888 | 0.983 | 0.305 | 0.811 | 0.888 | 0.961 | 0.945 | 0.932 | 0.932 |
+| words + bge-small | current | 233 | 0.931 | 0.996 | 0.305 | 0.867 | 0.940 | 0.974 | 0.976 | 0.961 | 0.958 |
+| bge-small only | current | 233 | 0.897 | 0.996 | 0.288 | 0.820 | 0.927 | 0.979 | 0.972 | 0.936 | 0.938 |
+| words + bge-small, order only | current | 233 | 0.931 | 0.991 | 0.305 | 0.858 | 0.914 | 0.944 | 0.965 | 0.959 | 0.950 |
+| words + bge-small, RRF | current | 233 | 0.918 | 0.991 | 0.300 | 0.858 | 0.927 | 0.966 | 0.968 | 0.954 | 0.953 |
 | FTS5 baseline | fixed | 233 | 0.893 | 0.957 | 0.296 | 0.781 | 0.828 | 0.910 | 0.902 | 0.923 | 0.909 |
-| lexical | untuned | 233 | 0.906 | 0.983 | 0.292 | 0.807 | 0.884 | 0.927 | 0.943 | 0.936 | 0.922 |
-| lexical + recency | untuned | 233 | 0.897 | 0.983 | 0.288 | 0.807 | 0.880 | 0.931 | 0.941 | 0.931 | 0.920 |
-| lexical + recency + static | untuned | 233 | 0.936 | 0.979 | 0.313 | 0.828 | 0.880 | 0.936 | 0.942 | 0.956 | 0.943 |
-| static only | untuned | 233 | 0.897 | 0.983 | 0.292 | 0.828 | 0.910 | 0.970 | 0.956 | 0.938 | 0.938 |
-| lexical + recency + transformer | untuned | 233 | 0.906 | 0.987 | 0.305 | 0.841 | 0.897 | 0.931 | 0.953 | 0.943 | 0.937 |
-| transformer only | untuned | 233 | 0.888 | 0.983 | 0.305 | 0.811 | 0.888 | 0.961 | 0.945 | 0.932 | 0.932 |
 
 #### turns, test half
 
 | arm | settings | questions | any@1 | any@5 | all@5 | all@10 | share@1 | share@3 | share@5 | share@10 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 233 | 0.515 | 0.833 | 0.567 | 0.678 | 0.337 | 0.579 | 0.694 | 0.773 | 0.643 | 0.633 |
-| lexical + recency | current | 233 | 0.515 | 0.833 | 0.567 | 0.682 | 0.337 | 0.579 | 0.694 | 0.775 | 0.643 | 0.633 |
-| lexical + recency + static | current | 233 | 0.528 | 0.824 | 0.562 | 0.700 | 0.340 | 0.587 | 0.691 | 0.794 | 0.658 | 0.647 |
+| lexical | current | 233 | 0.584 | 0.854 | 0.601 | 0.725 | 0.367 | 0.621 | 0.721 | 0.813 | 0.697 | 0.681 |
+| lexical + recency | current | 233 | 0.584 | 0.854 | 0.601 | 0.730 | 0.367 | 0.626 | 0.721 | 0.816 | 0.696 | 0.682 |
+| words (default without vectors) | current | 233 | 0.575 | 0.863 | 0.605 | 0.734 | 0.348 | 0.644 | 0.729 | 0.826 | 0.705 | 0.686 |
+| words + static | current | 233 | 0.584 | 0.893 | 0.631 | 0.751 | 0.350 | 0.659 | 0.761 | 0.846 | 0.720 | 0.702 |
 | static only | current | 233 | 0.489 | 0.858 | 0.554 | 0.695 | 0.297 | 0.556 | 0.704 | 0.810 | 0.641 | 0.631 |
-| lexical + recency + transformer | current | 233 | 0.506 | 0.837 | 0.554 | 0.695 | 0.332 | 0.578 | 0.689 | 0.791 | 0.644 | 0.639 |
-| transformer only | current | 233 | 0.348 | 0.760 | 0.416 | 0.584 | 0.231 | 0.454 | 0.581 | 0.713 | 0.521 | 0.524 |
+| words + arctic-embed-xs | current | 233 | 0.579 | 0.884 | 0.622 | 0.760 | 0.350 | 0.657 | 0.751 | 0.847 | 0.718 | 0.697 |
+| arctic-embed-xs only | current | 233 | 0.348 | 0.760 | 0.416 | 0.584 | 0.231 | 0.454 | 0.581 | 0.713 | 0.521 | 0.524 |
+| words + bge-small | current | 233 | 0.562 | 0.918 | 0.631 | 0.773 | 0.345 | 0.652 | 0.772 | 0.866 | 0.720 | 0.707 |
+| bge-small only | current | 233 | 0.373 | 0.811 | 0.476 | 0.691 | 0.242 | 0.496 | 0.635 | 0.793 | 0.559 | 0.580 |
+| words + bge-small, order only | current | 233 | 0.558 | 0.906 | 0.627 | 0.755 | 0.344 | 0.648 | 0.765 | 0.845 | 0.712 | 0.698 |
+| words + bge-small, RRF | current | 233 | 0.519 | 0.893 | 0.627 | 0.807 | 0.317 | 0.637 | 0.755 | 0.888 | 0.687 | 0.694 |
 | FTS5 baseline | fixed | 233 | 0.541 | 0.777 | 0.567 | 0.682 | 0.354 | 0.582 | 0.669 | 0.770 | 0.658 | 0.641 |
-| lexical | untuned | 233 | 0.511 | 0.760 | 0.498 | 0.528 | 0.335 | 0.563 | 0.625 | 0.655 | 0.613 | 0.579 |
-| lexical + recency | untuned | 233 | 0.498 | 0.760 | 0.498 | 0.528 | 0.326 | 0.562 | 0.625 | 0.655 | 0.607 | 0.576 |
-| lexical + recency + static | untuned | 233 | 0.524 | 0.798 | 0.494 | 0.498 | 0.334 | 0.585 | 0.639 | 0.652 | 0.640 | 0.590 |
-| static only | untuned | 233 | 0.489 | 0.794 | 0.472 | 0.506 | 0.297 | 0.553 | 0.632 | 0.668 | 0.618 | 0.573 |
-| lexical + recency + transformer | untuned | 233 | 0.442 | 0.730 | 0.438 | 0.446 | 0.287 | 0.515 | 0.578 | 0.598 | 0.563 | 0.520 |
-| transformer only | untuned | 233 | 0.348 | 0.682 | 0.373 | 0.408 | 0.231 | 0.454 | 0.523 | 0.549 | 0.487 | 0.455 |
 
 #### delivered, test half
 
 | arm | settings | questions | ask any | ask share | ask characters | ask nothing | ask foreign nothing | inject any | inject characters | inject nothing | inject foreign nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 233 | 0.833 | 0.718 | 3897 | 0.000 | 0.000 | 0.373 | 580 | 0.549 | 0.983 |
-| lexical + recency | current | 233 | 0.833 | 0.718 | 3899 | 0.000 | 0.000 | 0.373 | 580 | 0.549 | 0.983 |
-| lexical + recency + static | current | 233 | 0.841 | 0.732 | 3896 | 0.000 | 0.000 | 0.373 | 580 | 0.549 | 0.983 |
-| static only | current | 233 | 0.880 | 0.757 | 3761 | 0.000 | 0.000 | 0.880 | 3761 | 0.000 | 0.000 |
-| lexical + recency + transformer | current | 233 | 0.833 | 0.717 | 3907 | 0.000 | 0.000 | 0.369 | 581 | 0.549 | 0.983 |
-| transformer only | current | 233 | 0.790 | 0.620 | 3882 | 0.000 | 0.000 | 0.790 | 3882 | 0.000 | 0.000 |
+| lexical | current | 233 | 0.871 | 0.767 | 3933 | 0.000 | 0.000 | 0.373 | 583 | 0.549 | 0.983 |
+| lexical + recency | current | 233 | 0.876 | 0.772 | 3932 | 0.000 | 0.000 | 0.373 | 583 | 0.549 | 0.983 |
+| words (default without vectors) | current | 233 | 0.906 | 0.807 | 3937 | 0.000 | 0.000 | 0.378 | 584 | 0.549 | 0.983 |
+| words + static | current | 233 | 0.936 | 0.846 | 3948 | 0.000 | 0.000 | 0.378 | 585 | 0.549 | 0.983 |
+| static only | current | 233 | 0.888 | 0.772 | 3941 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + arctic-embed-xs | current | 233 | 0.927 | 0.832 | 3938 | 0.000 | 0.000 | 0.378 | 585 | 0.549 | 0.983 |
+| arctic-embed-xs only | current | 233 | 0.820 | 0.662 | 3943 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small | current | 233 | 0.948 | 0.858 | 3949 | 0.000 | 0.000 | 0.378 | 584 | 0.549 | 0.983 |
+| bge-small only | current | 233 | 0.876 | 0.755 | 3943 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small, order only | current | 233 | 0.923 | 0.832 | 3937 | 0.000 | 0.000 | 0.378 | 584 | 0.549 | 0.983 |
+| words + bge-small, RRF | current | 233 | 0.944 | 0.861 | 3942 | 0.000 | 0.000 | 0.373 | 586 | 0.549 | 0.983 |
 | FTS5 baseline | fixed | 233 | 0.777 | 0.666 | 3982 | 0.000 | - | - | - | - | - |
-| lexical | untuned | 233 | 0.785 | 0.653 | 3836 | 0.000 | 0.009 | 0.695 | 2046 | 0.077 | 0.485 |
-| lexical + recency | untuned | 233 | 0.781 | 0.653 | 3834 | 0.000 | 0.009 | 0.695 | 2046 | 0.077 | 0.485 |
-| lexical + recency + static | untuned | 233 | 0.807 | 0.652 | 3816 | 0.000 | 0.009 | 0.708 | 2031 | 0.077 | 0.485 |
-| static only | untuned | 233 | 0.803 | 0.651 | 3614 | 0.000 | 0.000 | 0.803 | 3614 | 0.000 | 0.000 |
-| lexical + recency + transformer | untuned | 233 | 0.738 | 0.592 | 3858 | 0.000 | 0.009 | 0.674 | 2051 | 0.077 | 0.485 |
-| transformer only | untuned | 233 | 0.695 | 0.540 | 3611 | 0.000 | 0.000 | 0.695 | 3611 | 0.000 | 0.000 |
 
 #### by question type, test half
 
 | arm | type | questions | session all@5 | session share@10 | turn share@5 | turn share@10 | turn nDCG@10 | ask share | ask nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | knowledge-update | 40 | 0.950 | 0.988 | 0.804 | 0.875 | 0.688 | 0.838 | 0.000 |
-| lexical | multi-session | 61 | 0.754 | 0.954 | 0.513 | 0.659 | 0.522 | 0.573 | 0.000 |
-| lexical | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.833 | 0.753 | 0.833 | 0.000 |
-| lexical | single-session-preference | 19 | 0.947 | 0.947 | 0.404 | 0.447 | 0.299 | 0.430 | 0.000 |
-| lexical | single-session-user | 30 | 1.000 | 1.000 | 0.933 | 0.967 | 0.836 | 0.900 | 0.000 |
-| lexical | temporal-reasoning | 59 | 0.814 | 0.933 | 0.721 | 0.804 | 0.665 | 0.739 | 0.000 |
+| lexical | knowledge-update | 40 | 0.975 | 0.988 | 0.817 | 0.912 | 0.750 | 0.863 | 0.000 |
+| lexical | multi-session | 61 | 0.754 | 0.954 | 0.553 | 0.709 | 0.573 | 0.640 | 0.000 |
+| lexical | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.875 | 0.734 | 0.833 | 0.000 |
+| lexical | single-session-preference | 19 | 0.895 | 0.895 | 0.447 | 0.553 | 0.423 | 0.482 | 0.000 |
+| lexical | single-session-user | 30 | 1.000 | 1.000 | 0.967 | 0.967 | 0.864 | 0.933 | 0.000 |
+| lexical | temporal-reasoning | 59 | 0.831 | 0.933 | 0.747 | 0.835 | 0.715 | 0.815 | 0.000 |
 | lexical | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| lexical + recency | knowledge-update | 40 | 0.950 | 0.988 | 0.804 | 0.875 | 0.688 | 0.838 | 0.000 |
-| lexical + recency | multi-session | 61 | 0.754 | 0.954 | 0.513 | 0.667 | 0.525 | 0.573 | 0.000 |
-| lexical + recency | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.833 | 0.753 | 0.833 | 0.000 |
-| lexical + recency | single-session-preference | 19 | 0.947 | 0.947 | 0.404 | 0.447 | 0.299 | 0.430 | 0.000 |
-| lexical + recency | single-session-user | 30 | 1.000 | 1.000 | 0.933 | 0.967 | 0.836 | 0.900 | 0.000 |
-| lexical + recency | temporal-reasoning | 59 | 0.814 | 0.933 | 0.721 | 0.804 | 0.665 | 0.739 | 0.000 |
+| lexical + recency | knowledge-update | 40 | 0.975 | 0.988 | 0.829 | 0.912 | 0.749 | 0.863 | 0.000 |
+| lexical + recency | multi-session | 61 | 0.754 | 0.954 | 0.545 | 0.717 | 0.574 | 0.640 | 0.000 |
+| lexical + recency | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.875 | 0.735 | 0.875 | 0.000 |
+| lexical + recency | single-session-preference | 19 | 0.895 | 0.895 | 0.447 | 0.553 | 0.422 | 0.482 | 0.000 |
+| lexical + recency | single-session-user | 30 | 1.000 | 1.000 | 0.967 | 0.967 | 0.866 | 0.933 | 0.000 |
+| lexical + recency | temporal-reasoning | 59 | 0.831 | 0.942 | 0.747 | 0.835 | 0.716 | 0.815 | 0.000 |
 | lexical + recency | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| lexical + recency + static | knowledge-update | 40 | 0.975 | 0.988 | 0.779 | 0.900 | 0.706 | 0.838 | 0.000 |
-| lexical + recency + static | multi-session | 61 | 0.770 | 0.954 | 0.509 | 0.689 | 0.545 | 0.578 | 0.000 |
-| lexical + recency + static | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.833 | 0.737 | 0.833 | 0.000 |
-| lexical + recency + static | single-session-preference | 19 | 0.947 | 0.947 | 0.447 | 0.579 | 0.398 | 0.500 | 0.000 |
-| lexical + recency + static | single-session-user | 30 | 1.000 | 1.000 | 0.933 | 0.967 | 0.825 | 0.900 | 0.000 |
-| lexical + recency + static | temporal-reasoning | 59 | 0.814 | 0.933 | 0.716 | 0.798 | 0.667 | 0.770 | 0.000 |
-| lexical + recency + static | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| static only | knowledge-update | 40 | 0.950 | 0.988 | 0.792 | 0.875 | 0.657 | 0.863 | 0.000 |
-| static only | multi-session | 61 | 0.869 | 0.984 | 0.620 | 0.754 | 0.600 | 0.673 | 0.000 |
+| words (default without vectors) | knowledge-update | 40 | 0.950 | 0.988 | 0.875 | 0.912 | 0.758 | 0.912 | 0.000 |
+| words (default without vectors) | multi-session | 61 | 0.754 | 0.957 | 0.556 | 0.715 | 0.599 | 0.681 | 0.000 |
+| words (default without vectors) | single-session-assistant | 24 | 1.000 | 1.000 | 0.750 | 0.917 | 0.648 | 0.875 | 0.000 |
+| words (default without vectors) | single-session-preference | 19 | 0.895 | 0.895 | 0.465 | 0.649 | 0.481 | 0.596 | 0.000 |
+| words (default without vectors) | single-session-user | 30 | 1.000 | 1.000 | 0.967 | 0.967 | 0.864 | 0.967 | 0.000 |
+| words (default without vectors) | temporal-reasoning | 59 | 0.814 | 0.942 | 0.767 | 0.829 | 0.717 | 0.827 | 0.000 |
+| words (default without vectors) | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + static | knowledge-update | 40 | 1.000 | 1.000 | 0.879 | 0.938 | 0.750 | 0.925 | 0.000 |
+| words + static | multi-session | 61 | 0.885 | 0.984 | 0.629 | 0.773 | 0.654 | 0.752 | 0.000 |
+| words + static | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.917 | 0.632 | 0.917 | 0.000 |
+| words + static | single-session-preference | 19 | 0.947 | 1.000 | 0.544 | 0.719 | 0.550 | 0.719 | 0.000 |
+| words + static | single-session-user | 30 | 1.000 | 1.000 | 0.933 | 0.967 | 0.860 | 0.967 | 0.000 |
+| words + static | temporal-reasoning | 59 | 0.814 | 0.966 | 0.769 | 0.812 | 0.715 | 0.840 | 0.000 |
+| words + static | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| static only | knowledge-update | 40 | 0.950 | 0.988 | 0.792 | 0.875 | 0.657 | 0.887 | 0.000 |
+| static only | multi-session | 61 | 0.869 | 0.984 | 0.620 | 0.754 | 0.600 | 0.689 | 0.000 |
 | static only | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.833 | 0.626 | 0.833 | 0.000 |
-| static only | single-session-preference | 19 | 0.947 | 1.000 | 0.491 | 0.675 | 0.421 | 0.596 | 0.000 |
+| static only | single-session-preference | 19 | 0.947 | 1.000 | 0.491 | 0.675 | 0.421 | 0.649 | 0.000 |
 | static only | single-session-user | 30 | 1.000 | 1.000 | 0.833 | 0.933 | 0.761 | 0.900 | 0.000 |
-| static only | temporal-reasoning | 59 | 0.831 | 0.974 | 0.682 | 0.795 | 0.650 | 0.721 | 0.000 |
+| static only | temporal-reasoning | 59 | 0.831 | 0.974 | 0.682 | 0.795 | 0.650 | 0.730 | 0.000 |
 | static only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| lexical + recency + transformer | knowledge-update | 40 | 0.975 | 0.988 | 0.767 | 0.900 | 0.700 | 0.812 | 0.000 |
-| lexical + recency + transformer | multi-session | 61 | 0.770 | 0.957 | 0.523 | 0.675 | 0.526 | 0.573 | 0.000 |
-| lexical + recency + transformer | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.833 | 0.750 | 0.833 | 0.000 |
-| lexical + recency + transformer | single-session-preference | 19 | 0.947 | 0.947 | 0.430 | 0.605 | 0.377 | 0.430 | 0.000 |
-| lexical + recency + transformer | single-session-user | 30 | 1.000 | 1.000 | 0.933 | 0.967 | 0.820 | 0.900 | 0.000 |
-| lexical + recency + transformer | temporal-reasoning | 59 | 0.814 | 0.933 | 0.707 | 0.790 | 0.662 | 0.753 | 0.000 |
-| lexical + recency + transformer | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| transformer only | knowledge-update | 40 | 0.975 | 1.000 | 0.613 | 0.879 | 0.552 | 0.667 | 0.000 |
-| transformer only | multi-session | 61 | 0.820 | 0.980 | 0.496 | 0.638 | 0.483 | 0.528 | 0.000 |
-| transformer only | single-session-assistant | 24 | 1.000 | 1.000 | 0.875 | 0.958 | 0.777 | 0.917 | 0.000 |
-| transformer only | single-session-preference | 19 | 1.000 | 1.000 | 0.500 | 0.632 | 0.396 | 0.561 | 0.000 |
-| transformer only | single-session-user | 30 | 0.967 | 1.000 | 0.750 | 0.783 | 0.653 | 0.750 | 0.000 |
-| transformer only | temporal-reasoning | 59 | 0.780 | 0.949 | 0.469 | 0.569 | 0.421 | 0.514 | 0.000 |
-| transformer only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + arctic-embed-xs | knowledge-update | 40 | 0.975 | 0.988 | 0.879 | 0.963 | 0.765 | 0.938 | 0.000 |
+| words + arctic-embed-xs | multi-session | 61 | 0.918 | 0.980 | 0.598 | 0.734 | 0.640 | 0.699 | 0.000 |
+| words + arctic-embed-xs | single-session-assistant | 24 | 1.000 | 1.000 | 0.875 | 1.000 | 0.697 | 1.000 | 0.000 |
+| words + arctic-embed-xs | single-session-preference | 19 | 1.000 | 1.000 | 0.675 | 0.728 | 0.569 | 0.728 | 0.000 |
+| words + arctic-embed-xs | single-session-user | 30 | 1.000 | 1.000 | 0.950 | 0.950 | 0.855 | 0.967 | 0.000 |
+| words + arctic-embed-xs | temporal-reasoning | 59 | 0.847 | 0.968 | 0.694 | 0.810 | 0.672 | 0.793 | 0.000 |
+| words + arctic-embed-xs | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| arctic-embed-xs only | knowledge-update | 40 | 0.975 | 1.000 | 0.613 | 0.879 | 0.552 | 0.729 | 0.000 |
+| arctic-embed-xs only | multi-session | 61 | 0.820 | 0.980 | 0.496 | 0.638 | 0.483 | 0.578 | 0.000 |
+| arctic-embed-xs only | single-session-assistant | 24 | 1.000 | 1.000 | 0.875 | 0.958 | 0.777 | 0.958 | 0.000 |
+| arctic-embed-xs only | single-session-preference | 19 | 1.000 | 1.000 | 0.500 | 0.632 | 0.396 | 0.632 | 0.000 |
+| arctic-embed-xs only | single-session-user | 30 | 0.967 | 1.000 | 0.750 | 0.783 | 0.653 | 0.783 | 0.000 |
+| arctic-embed-xs only | temporal-reasoning | 59 | 0.780 | 0.949 | 0.469 | 0.569 | 0.421 | 0.531 | 0.000 |
+| arctic-embed-xs only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + bge-small | knowledge-update | 40 | 1.000 | 1.000 | 0.892 | 0.963 | 0.745 | 0.950 | 0.000 |
+| words + bge-small | multi-session | 61 | 0.902 | 0.984 | 0.628 | 0.775 | 0.656 | 0.742 | 0.000 |
+| words + bge-small | single-session-assistant | 24 | 1.000 | 1.000 | 0.875 | 0.958 | 0.678 | 0.958 | 0.000 |
+| words + bge-small | single-session-preference | 19 | 1.000 | 1.000 | 0.623 | 0.798 | 0.616 | 0.798 | 0.000 |
+| words + bge-small | single-session-user | 30 | 1.000 | 1.000 | 0.967 | 0.967 | 0.851 | 0.967 | 0.000 |
+| words + bge-small | temporal-reasoning | 59 | 0.864 | 0.971 | 0.747 | 0.827 | 0.703 | 0.838 | 0.000 |
+| words + bge-small | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| bge-small only | knowledge-update | 40 | 1.000 | 1.000 | 0.633 | 0.879 | 0.547 | 0.792 | 0.000 |
+| bge-small only | multi-session | 61 | 0.852 | 0.984 | 0.575 | 0.768 | 0.556 | 0.691 | 0.000 |
+| bge-small only | single-session-assistant | 24 | 1.000 | 1.000 | 0.875 | 0.917 | 0.736 | 0.917 | 0.000 |
+| bge-small only | single-session-preference | 19 | 1.000 | 1.000 | 0.588 | 0.825 | 0.626 | 0.877 | 0.000 |
+| bge-small only | single-session-user | 30 | 1.000 | 1.000 | 0.767 | 0.800 | 0.626 | 0.800 | 0.000 |
+| bge-small only | temporal-reasoning | 59 | 0.864 | 0.972 | 0.549 | 0.698 | 0.526 | 0.670 | 0.000 |
+| bge-small only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + bge-small, order only | knowledge-update | 40 | 0.975 | 0.988 | 0.879 | 0.938 | 0.734 | 0.925 | 0.000 |
+| words + bge-small, order only | multi-session | 61 | 0.852 | 0.975 | 0.638 | 0.781 | 0.654 | 0.749 | 0.000 |
+| words + bge-small, order only | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.875 | 0.637 | 0.875 | 0.000 |
+| words + bge-small, order only | single-session-preference | 19 | 0.947 | 0.947 | 0.570 | 0.675 | 0.571 | 0.623 | 0.000 |
+| words + bge-small, order only | single-session-user | 30 | 1.000 | 1.000 | 0.967 | 0.967 | 0.856 | 0.967 | 0.000 |
+| words + bge-small, order only | temporal-reasoning | 59 | 0.847 | 0.953 | 0.750 | 0.829 | 0.703 | 0.835 | 0.000 |
+| words + bge-small, order only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + bge-small, RRF | knowledge-update | 40 | 1.000 | 1.000 | 0.842 | 0.975 | 0.704 | 0.925 | 0.000 |
+| words + bge-small, RRF | multi-session | 61 | 0.902 | 0.971 | 0.608 | 0.803 | 0.648 | 0.761 | 0.000 |
+| words + bge-small, RRF | single-session-assistant | 24 | 1.000 | 1.000 | 0.833 | 0.958 | 0.688 | 0.958 | 0.000 |
+| words + bge-small, RRF | single-session-preference | 19 | 0.947 | 1.000 | 0.667 | 0.877 | 0.651 | 0.825 | 0.000 |
+| words + bge-small, RRF | single-session-user | 30 | 1.000 | 1.000 | 0.933 | 0.967 | 0.808 | 0.967 | 0.000 |
+| words + bge-small, RRF | temporal-reasoning | 59 | 0.831 | 0.977 | 0.753 | 0.850 | 0.692 | 0.838 | 0.000 |
+| words + bge-small, RRF | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
 | FTS5 baseline | knowledge-update | 40 | 0.950 | 0.988 | 0.779 | 0.850 | 0.689 | 0.775 | 0.000 |
 | FTS5 baseline | multi-session | 61 | 0.672 | 0.932 | 0.478 | 0.645 | 0.511 | 0.474 | 0.000 |
 | FTS5 baseline | single-session-assistant | 24 | 1.000 | 1.000 | 0.792 | 0.833 | 0.767 | 0.833 | 0.000 |
@@ -475,102 +511,134 @@ LoCoMo
 
 | arm | settings | questions | any@1 | any@5 | all@1 | all@3 | all@5 | all@10 | share@5 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 237 | 0.852 | 0.954 | 0.312 | 0.747 | 0.810 | 0.886 | 0.893 | 0.897 | 0.884 |
-| lexical + recency | current | 237 | 0.852 | 0.954 | 0.312 | 0.751 | 0.810 | 0.882 | 0.893 | 0.897 | 0.882 |
-| lexical + recency + static | current | 237 | 0.865 | 0.954 | 0.316 | 0.768 | 0.823 | 0.907 | 0.898 | 0.905 | 0.894 |
+| lexical | current | 237 | 0.865 | 0.949 | 0.321 | 0.747 | 0.810 | 0.899 | 0.890 | 0.904 | 0.891 |
+| lexical + recency | current | 237 | 0.869 | 0.954 | 0.321 | 0.743 | 0.814 | 0.903 | 0.894 | 0.907 | 0.893 |
+| words (default without vectors) | current | 237 | 0.878 | 0.962 | 0.325 | 0.764 | 0.831 | 0.903 | 0.905 | 0.917 | 0.901 |
+| words + static | current | 237 | 0.899 | 0.979 | 0.321 | 0.835 | 0.890 | 0.970 | 0.942 | 0.935 | 0.935 |
 | static only | current | 237 | 0.869 | 0.979 | 0.316 | 0.806 | 0.895 | 0.954 | 0.943 | 0.915 | 0.917 |
-| lexical + recency + transformer | current | 237 | 0.865 | 0.954 | 0.312 | 0.772 | 0.814 | 0.911 | 0.896 | 0.905 | 0.893 |
-| transformer only | current | 237 | 0.865 | 0.966 | 0.321 | 0.789 | 0.861 | 0.937 | 0.927 | 0.912 | 0.910 |
+| words + arctic-embed-xs | current | 237 | 0.903 | 0.979 | 0.338 | 0.827 | 0.899 | 0.949 | 0.949 | 0.936 | 0.934 |
+| arctic-embed-xs only | current | 237 | 0.865 | 0.966 | 0.321 | 0.789 | 0.861 | 0.937 | 0.927 | 0.912 | 0.910 |
+| words + bge-small | current | 237 | 0.920 | 0.992 | 0.346 | 0.840 | 0.920 | 0.966 | 0.961 | 0.946 | 0.944 |
+| bge-small only | current | 237 | 0.899 | 0.979 | 0.325 | 0.814 | 0.911 | 0.958 | 0.952 | 0.938 | 0.931 |
+| words + bge-small, order only | current | 237 | 0.920 | 0.979 | 0.346 | 0.823 | 0.886 | 0.937 | 0.940 | 0.946 | 0.935 |
+| words + bge-small, RRF | current | 237 | 0.907 | 0.983 | 0.333 | 0.840 | 0.903 | 0.962 | 0.950 | 0.940 | 0.937 |
 | FTS5 baseline | fixed | 237 | 0.823 | 0.945 | 0.316 | 0.726 | 0.772 | 0.865 | 0.864 | 0.872 | 0.858 |
-| lexical | untuned | 237 | 0.848 | 0.949 | 0.312 | 0.743 | 0.810 | 0.882 | 0.887 | 0.896 | 0.883 |
-| lexical + recency | untuned | 237 | 0.844 | 0.954 | 0.312 | 0.738 | 0.814 | 0.882 | 0.891 | 0.895 | 0.882 |
-| lexical + recency + static | untuned | 237 | 0.873 | 0.970 | 0.321 | 0.810 | 0.869 | 0.920 | 0.929 | 0.915 | 0.912 |
-| static only | untuned | 237 | 0.869 | 0.979 | 0.316 | 0.806 | 0.895 | 0.954 | 0.943 | 0.915 | 0.917 |
-| lexical + recency + transformer | untuned | 237 | 0.865 | 0.979 | 0.321 | 0.810 | 0.878 | 0.911 | 0.939 | 0.911 | 0.907 |
-| transformer only | untuned | 237 | 0.865 | 0.966 | 0.321 | 0.789 | 0.861 | 0.937 | 0.927 | 0.913 | 0.910 |
 
 #### turns, development half
 
 | arm | settings | questions | any@1 | any@5 | all@5 | all@10 | share@1 | share@3 | share@5 | share@10 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 237 | 0.468 | 0.797 | 0.565 | 0.692 | 0.325 | 0.569 | 0.678 | 0.783 | 0.611 | 0.618 |
-| lexical + recency | current | 237 | 0.468 | 0.797 | 0.565 | 0.696 | 0.325 | 0.567 | 0.678 | 0.787 | 0.611 | 0.619 |
-| lexical + recency + static | current | 237 | 0.468 | 0.819 | 0.591 | 0.722 | 0.325 | 0.597 | 0.699 | 0.802 | 0.616 | 0.630 |
+| lexical | current | 237 | 0.561 | 0.823 | 0.608 | 0.743 | 0.382 | 0.640 | 0.713 | 0.820 | 0.681 | 0.677 |
+| lexical + recency | current | 237 | 0.561 | 0.823 | 0.599 | 0.743 | 0.382 | 0.642 | 0.710 | 0.819 | 0.681 | 0.677 |
+| words (default without vectors) | current | 237 | 0.591 | 0.852 | 0.637 | 0.764 | 0.400 | 0.670 | 0.742 | 0.832 | 0.708 | 0.700 |
+| words + static | current | 237 | 0.612 | 0.873 | 0.654 | 0.776 | 0.401 | 0.675 | 0.763 | 0.849 | 0.723 | 0.717 |
 | static only | current | 237 | 0.481 | 0.823 | 0.565 | 0.717 | 0.309 | 0.566 | 0.685 | 0.804 | 0.621 | 0.627 |
-| lexical + recency + transformer | current | 237 | 0.460 | 0.806 | 0.561 | 0.705 | 0.323 | 0.576 | 0.682 | 0.792 | 0.611 | 0.623 |
-| transformer only | current | 237 | 0.283 | 0.730 | 0.426 | 0.599 | 0.208 | 0.472 | 0.564 | 0.707 | 0.479 | 0.500 |
+| words + arctic-embed-xs | current | 237 | 0.578 | 0.861 | 0.633 | 0.759 | 0.386 | 0.650 | 0.747 | 0.837 | 0.705 | 0.695 |
+| arctic-embed-xs only | current | 237 | 0.283 | 0.730 | 0.426 | 0.599 | 0.208 | 0.472 | 0.564 | 0.707 | 0.479 | 0.500 |
+| words + bge-small | current | 237 | 0.603 | 0.869 | 0.671 | 0.806 | 0.400 | 0.676 | 0.772 | 0.875 | 0.725 | 0.725 |
+| bge-small only | current | 237 | 0.384 | 0.819 | 0.506 | 0.696 | 0.259 | 0.525 | 0.660 | 0.797 | 0.566 | 0.585 |
+| words + bge-small, order only | current | 237 | 0.603 | 0.869 | 0.650 | 0.785 | 0.400 | 0.671 | 0.761 | 0.855 | 0.722 | 0.717 |
+| words + bge-small, RRF | current | 237 | 0.536 | 0.882 | 0.658 | 0.810 | 0.356 | 0.654 | 0.768 | 0.877 | 0.687 | 0.700 |
 | FTS5 baseline | fixed | 237 | 0.549 | 0.797 | 0.565 | 0.696 | 0.382 | 0.596 | 0.677 | 0.772 | 0.662 | 0.645 |
-| lexical | untuned | 237 | 0.451 | 0.751 | 0.511 | 0.540 | 0.310 | 0.563 | 0.627 | 0.652 | 0.580 | 0.557 |
-| lexical + recency | untuned | 237 | 0.447 | 0.751 | 0.506 | 0.540 | 0.308 | 0.563 | 0.625 | 0.652 | 0.579 | 0.557 |
-| lexical + recency + static | untuned | 237 | 0.502 | 0.789 | 0.549 | 0.561 | 0.334 | 0.603 | 0.662 | 0.683 | 0.630 | 0.600 |
-| static only | untuned | 237 | 0.481 | 0.785 | 0.515 | 0.544 | 0.309 | 0.563 | 0.641 | 0.673 | 0.602 | 0.575 |
-| lexical + recency + transformer | untuned | 237 | 0.418 | 0.722 | 0.460 | 0.481 | 0.301 | 0.527 | 0.583 | 0.616 | 0.551 | 0.525 |
-| transformer only | untuned | 237 | 0.283 | 0.629 | 0.354 | 0.376 | 0.208 | 0.440 | 0.480 | 0.512 | 0.436 | 0.415 |
 
 #### delivered, development half
 
 | arm | settings | questions | ask any | ask share | ask characters | ask nothing | ask foreign nothing | inject any | inject characters | inject nothing | inject foreign nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 237 | 0.806 | 0.708 | 3928 | 0.000 | 0.000 | 0.367 | 558 | 0.536 | 0.983 |
-| lexical + recency | current | 237 | 0.810 | 0.713 | 3927 | 0.000 | 0.000 | 0.367 | 558 | 0.536 | 0.983 |
-| lexical + recency + static | current | 237 | 0.840 | 0.733 | 3925 | 0.000 | 0.000 | 0.367 | 558 | 0.536 | 0.983 |
-| static only | current | 237 | 0.865 | 0.753 | 3802 | 0.000 | 0.000 | 0.865 | 3802 | 0.000 | 0.000 |
-| lexical + recency + transformer | current | 237 | 0.814 | 0.717 | 3933 | 0.000 | 0.000 | 0.367 | 558 | 0.536 | 0.983 |
-| transformer only | current | 237 | 0.734 | 0.611 | 3868 | 0.000 | 0.000 | 0.734 | 3868 | 0.000 | 0.000 |
+| lexical | current | 237 | 0.848 | 0.768 | 3940 | 0.000 | 0.000 | 0.367 | 564 | 0.532 | 0.983 |
+| lexical + recency | current | 237 | 0.852 | 0.772 | 3939 | 0.000 | 0.000 | 0.367 | 564 | 0.532 | 0.983 |
+| words (default without vectors) | current | 237 | 0.886 | 0.809 | 3945 | 0.000 | 0.000 | 0.367 | 564 | 0.532 | 0.983 |
+| words + static | current | 237 | 0.907 | 0.837 | 3936 | 0.000 | 0.000 | 0.367 | 565 | 0.532 | 0.983 |
+| static only | current | 237 | 0.865 | 0.758 | 3949 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + arctic-embed-xs | current | 237 | 0.895 | 0.805 | 3939 | 0.000 | 0.000 | 0.367 | 565 | 0.532 | 0.983 |
+| arctic-embed-xs only | current | 237 | 0.776 | 0.642 | 3947 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small | current | 237 | 0.920 | 0.850 | 3949 | 0.000 | 0.000 | 0.367 | 564 | 0.532 | 0.983 |
+| bge-small only | current | 237 | 0.844 | 0.732 | 3944 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small, order only | current | 237 | 0.899 | 0.828 | 3944 | 0.000 | 0.000 | 0.367 | 564 | 0.532 | 0.983 |
+| words + bge-small, RRF | current | 237 | 0.924 | 0.853 | 3941 | 0.000 | 0.000 | 0.367 | 564 | 0.532 | 0.983 |
 | FTS5 baseline | fixed | 237 | 0.789 | 0.676 | 3977 | 0.000 | - | - | - | - | - |
-| lexical | untuned | 237 | 0.759 | 0.647 | 3878 | 0.000 | 0.000 | 0.679 | 2274 | 0.059 | 0.468 |
-| lexical + recency | untuned | 237 | 0.759 | 0.647 | 3880 | 0.000 | 0.000 | 0.679 | 2274 | 0.059 | 0.468 |
-| lexical + recency + static | untuned | 237 | 0.802 | 0.681 | 3837 | 0.000 | 0.000 | 0.696 | 2230 | 0.059 | 0.468 |
-| static only | untuned | 237 | 0.806 | 0.670 | 3642 | 0.000 | 0.000 | 0.806 | 3642 | 0.000 | 0.000 |
-| lexical + recency + transformer | untuned | 237 | 0.747 | 0.609 | 3890 | 0.000 | 0.000 | 0.671 | 2272 | 0.059 | 0.468 |
-| transformer only | untuned | 237 | 0.654 | 0.507 | 3697 | 0.000 | 0.000 | 0.654 | 3697 | 0.000 | 0.000 |
 
 #### by question type, development half
 
 | arm | type | questions | session all@5 | session share@10 | turn share@5 | turn share@10 | turn nDCG@10 | ask share | ask nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | knowledge-update | 32 | 0.969 | 1.000 | 0.844 | 0.922 | 0.748 | 0.859 | 0.000 |
-| lexical | multi-session | 60 | 0.650 | 0.889 | 0.524 | 0.674 | 0.502 | 0.549 | 0.000 |
-| lexical | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.969 | 0.851 | 0.906 | 0.000 |
-| lexical | single-session-preference | 11 | 0.636 | 0.909 | 0.409 | 0.455 | 0.305 | 0.455 | 0.000 |
-| lexical | single-session-user | 34 | 0.971 | 1.000 | 0.853 | 0.941 | 0.703 | 0.912 | 0.000 |
-| lexical | temporal-reasoning | 68 | 0.735 | 0.914 | 0.599 | 0.700 | 0.557 | 0.624 | 0.000 |
+| lexical | knowledge-update | 32 | 0.969 | 1.000 | 0.891 | 0.969 | 0.799 | 0.969 | 0.000 |
+| lexical | multi-session | 60 | 0.650 | 0.905 | 0.573 | 0.713 | 0.578 | 0.637 | 0.000 |
+| lexical | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.938 | 0.841 | 0.906 | 0.000 |
+| lexical | single-session-preference | 11 | 0.545 | 0.909 | 0.409 | 0.500 | 0.353 | 0.500 | 0.000 |
+| lexical | single-session-user | 34 | 0.971 | 1.000 | 0.853 | 0.941 | 0.776 | 0.912 | 0.000 |
+| lexical | temporal-reasoning | 68 | 0.750 | 0.914 | 0.655 | 0.780 | 0.631 | 0.695 | 0.000 |
 | lexical | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| lexical + recency | knowledge-update | 32 | 0.969 | 1.000 | 0.844 | 0.922 | 0.747 | 0.859 | 0.000 |
-| lexical + recency | multi-session | 60 | 0.650 | 0.876 | 0.524 | 0.674 | 0.502 | 0.549 | 0.000 |
-| lexical + recency | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.969 | 0.851 | 0.906 | 0.000 |
-| lexical + recency | single-session-preference | 11 | 0.636 | 0.909 | 0.409 | 0.455 | 0.305 | 0.455 | 0.000 |
-| lexical + recency | single-session-user | 34 | 0.971 | 1.000 | 0.853 | 0.941 | 0.703 | 0.912 | 0.000 |
-| lexical + recency | temporal-reasoning | 68 | 0.735 | 0.914 | 0.599 | 0.714 | 0.561 | 0.638 | 0.000 |
+| lexical + recency | knowledge-update | 32 | 0.969 | 1.000 | 0.875 | 0.938 | 0.789 | 0.953 | 0.000 |
+| lexical + recency | multi-session | 60 | 0.650 | 0.905 | 0.564 | 0.713 | 0.579 | 0.637 | 0.000 |
+| lexical + recency | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.938 | 0.841 | 0.906 | 0.000 |
+| lexical + recency | single-session-preference | 11 | 0.636 | 0.909 | 0.409 | 0.500 | 0.354 | 0.500 | 0.000 |
+| lexical + recency | single-session-user | 34 | 0.971 | 1.000 | 0.853 | 0.941 | 0.776 | 0.912 | 0.000 |
+| lexical + recency | temporal-reasoning | 68 | 0.750 | 0.921 | 0.661 | 0.792 | 0.637 | 0.717 | 0.000 |
 | lexical + recency | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| lexical + recency + static | knowledge-update | 32 | 1.000 | 1.000 | 0.844 | 0.938 | 0.753 | 0.859 | 0.000 |
-| lexical + recency + static | multi-session | 60 | 0.667 | 0.911 | 0.561 | 0.715 | 0.528 | 0.580 | 0.000 |
-| lexical + recency + static | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.906 | 0.831 | 0.875 | 0.000 |
-| lexical + recency + static | single-session-preference | 11 | 0.636 | 0.909 | 0.409 | 0.500 | 0.330 | 0.500 | 0.000 |
-| lexical + recency + static | single-session-user | 34 | 0.971 | 1.000 | 0.882 | 0.941 | 0.713 | 0.912 | 0.000 |
-| lexical + recency + static | temporal-reasoning | 68 | 0.750 | 0.921 | 0.626 | 0.744 | 0.576 | 0.690 | 0.000 |
-| lexical + recency + static | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words (default without vectors) | knowledge-update | 32 | 0.969 | 1.000 | 0.906 | 0.969 | 0.809 | 0.969 | 0.000 |
+| words (default without vectors) | multi-session | 60 | 0.650 | 0.909 | 0.581 | 0.712 | 0.602 | 0.686 | 0.000 |
+| words (default without vectors) | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.938 | 0.776 | 0.906 | 0.000 |
+| words (default without vectors) | single-session-preference | 11 | 0.727 | 0.909 | 0.409 | 0.591 | 0.427 | 0.591 | 0.000 |
+| words (default without vectors) | single-session-user | 34 | 1.000 | 1.000 | 0.912 | 0.941 | 0.840 | 0.941 | 0.000 |
+| words (default without vectors) | temporal-reasoning | 68 | 0.779 | 0.921 | 0.713 | 0.809 | 0.676 | 0.765 | 0.000 |
+| words (default without vectors) | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + static | knowledge-update | 32 | 1.000 | 1.000 | 0.906 | 1.000 | 0.857 | 1.000 | 0.000 |
+| words + static | multi-session | 60 | 0.817 | 0.975 | 0.665 | 0.783 | 0.665 | 0.777 | 0.000 |
+| words + static | single-session-assistant | 32 | 1.000 | 1.000 | 0.844 | 0.875 | 0.697 | 0.875 | 0.000 |
+| words + static | single-session-preference | 11 | 0.909 | 1.000 | 0.485 | 0.697 | 0.448 | 0.697 | 0.000 |
+| words + static | single-session-user | 34 | 1.000 | 1.000 | 0.941 | 0.941 | 0.868 | 0.941 | 0.000 |
+| words + static | temporal-reasoning | 68 | 0.794 | 0.966 | 0.700 | 0.803 | 0.674 | 0.767 | 0.000 |
+| words + static | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
 | static only | knowledge-update | 32 | 1.000 | 1.000 | 0.812 | 0.922 | 0.765 | 0.859 | 0.000 |
-| static only | multi-session | 60 | 0.833 | 0.975 | 0.620 | 0.781 | 0.602 | 0.732 | 0.000 |
+| static only | multi-session | 60 | 0.833 | 0.975 | 0.620 | 0.781 | 0.602 | 0.740 | 0.000 |
 | static only | single-session-assistant | 32 | 1.000 | 1.000 | 0.812 | 0.844 | 0.616 | 0.844 | 0.000 |
 | static only | single-session-preference | 11 | 0.909 | 0.909 | 0.424 | 0.561 | 0.375 | 0.561 | 0.000 |
 | static only | single-session-user | 34 | 1.000 | 1.000 | 0.824 | 0.882 | 0.717 | 0.853 | 0.000 |
-| static only | temporal-reasoning | 68 | 0.794 | 0.929 | 0.594 | 0.751 | 0.586 | 0.660 | 0.000 |
+| static only | temporal-reasoning | 68 | 0.794 | 0.929 | 0.594 | 0.751 | 0.586 | 0.670 | 0.000 |
 | static only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| lexical + recency + transformer | knowledge-update | 32 | 0.969 | 1.000 | 0.828 | 0.953 | 0.740 | 0.891 | 0.000 |
-| lexical + recency + transformer | multi-session | 60 | 0.650 | 0.927 | 0.521 | 0.693 | 0.509 | 0.548 | 0.000 |
-| lexical + recency + transformer | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.906 | 0.831 | 0.906 | 0.000 |
-| lexical + recency + transformer | single-session-preference | 11 | 0.727 | 0.909 | 0.409 | 0.455 | 0.330 | 0.409 | 0.000 |
-| lexical + recency + transformer | single-session-user | 34 | 0.971 | 1.000 | 0.882 | 0.941 | 0.717 | 0.912 | 0.000 |
-| lexical + recency + transformer | temporal-reasoning | 68 | 0.735 | 0.921 | 0.608 | 0.729 | 0.569 | 0.648 | 0.000 |
-| lexical + recency + transformer | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
-| transformer only | knowledge-update | 32 | 0.969 | 1.000 | 0.609 | 0.891 | 0.567 | 0.719 | 0.000 |
-| transformer only | multi-session | 60 | 0.783 | 0.969 | 0.389 | 0.580 | 0.392 | 0.426 | 0.000 |
-| transformer only | single-session-assistant | 32 | 1.000 | 1.000 | 0.938 | 0.969 | 0.853 | 0.938 | 0.000 |
-| transformer only | single-session-preference | 11 | 0.909 | 0.909 | 0.530 | 0.530 | 0.369 | 0.530 | 0.000 |
-| transformer only | single-session-user | 34 | 0.971 | 0.971 | 0.794 | 0.882 | 0.583 | 0.853 | 0.000 |
-| transformer only | temporal-reasoning | 68 | 0.750 | 0.928 | 0.412 | 0.550 | 0.378 | 0.461 | 0.000 |
-| transformer only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + arctic-embed-xs | knowledge-update | 32 | 1.000 | 1.000 | 0.891 | 0.953 | 0.784 | 0.953 | 0.000 |
+| words + arctic-embed-xs | multi-session | 60 | 0.817 | 0.968 | 0.619 | 0.734 | 0.619 | 0.689 | 0.000 |
+| words + arctic-embed-xs | single-session-assistant | 32 | 1.000 | 1.000 | 0.875 | 0.938 | 0.755 | 0.938 | 0.000 |
+| words + arctic-embed-xs | single-session-preference | 11 | 1.000 | 1.000 | 0.485 | 0.667 | 0.512 | 0.576 | 0.000 |
+| words + arctic-embed-xs | single-session-user | 34 | 1.000 | 1.000 | 0.941 | 0.971 | 0.823 | 0.971 | 0.000 |
+| words + arctic-embed-xs | temporal-reasoning | 68 | 0.809 | 0.942 | 0.677 | 0.786 | 0.656 | 0.729 | 0.000 |
+| words + arctic-embed-xs | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| arctic-embed-xs only | knowledge-update | 32 | 0.969 | 1.000 | 0.609 | 0.891 | 0.567 | 0.750 | 0.000 |
+| arctic-embed-xs only | multi-session | 60 | 0.783 | 0.969 | 0.389 | 0.580 | 0.392 | 0.504 | 0.000 |
+| arctic-embed-xs only | single-session-assistant | 32 | 1.000 | 1.000 | 0.938 | 0.969 | 0.853 | 0.938 | 0.000 |
+| arctic-embed-xs only | single-session-preference | 11 | 0.909 | 0.909 | 0.530 | 0.530 | 0.369 | 0.530 | 0.000 |
+| arctic-embed-xs only | single-session-user | 34 | 0.971 | 0.971 | 0.794 | 0.882 | 0.583 | 0.882 | 0.000 |
+| arctic-embed-xs only | temporal-reasoning | 68 | 0.750 | 0.928 | 0.412 | 0.550 | 0.378 | 0.471 | 0.000 |
+| arctic-embed-xs only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + bge-small | knowledge-update | 32 | 1.000 | 1.000 | 0.859 | 0.953 | 0.802 | 0.938 | 0.000 |
+| words + bge-small | multi-session | 60 | 0.850 | 0.976 | 0.657 | 0.772 | 0.653 | 0.723 | 0.000 |
+| words + bge-small | single-session-assistant | 32 | 1.000 | 1.000 | 0.906 | 0.938 | 0.740 | 0.938 | 0.000 |
+| words + bge-small | single-session-preference | 11 | 1.000 | 1.000 | 0.712 | 0.833 | 0.636 | 0.833 | 0.000 |
+| words + bge-small | single-session-user | 34 | 1.000 | 1.000 | 0.912 | 0.971 | 0.859 | 0.971 | 0.000 |
+| words + bge-small | temporal-reasoning | 68 | 0.853 | 0.955 | 0.709 | 0.857 | 0.692 | 0.823 | 0.000 |
+| words + bge-small | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| bge-small only | knowledge-update | 32 | 1.000 | 1.000 | 0.656 | 0.844 | 0.563 | 0.766 | 0.000 |
+| bge-small only | multi-session | 60 | 0.917 | 0.988 | 0.541 | 0.757 | 0.566 | 0.668 | 0.000 |
+| bge-small only | single-session-assistant | 32 | 1.000 | 1.000 | 0.906 | 0.969 | 0.758 | 0.969 | 0.000 |
+| bge-small only | single-session-preference | 11 | 0.909 | 0.909 | 0.697 | 0.742 | 0.618 | 0.697 | 0.000 |
+| bge-small only | single-session-user | 34 | 0.971 | 0.971 | 0.853 | 0.912 | 0.659 | 0.882 | 0.000 |
+| bge-small only | temporal-reasoning | 68 | 0.794 | 0.940 | 0.547 | 0.680 | 0.489 | 0.594 | 0.000 |
+| bge-small only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + bge-small, order only | knowledge-update | 32 | 1.000 | 1.000 | 0.859 | 0.953 | 0.801 | 0.922 | 0.000 |
+| words + bge-small, order only | multi-session | 60 | 0.800 | 0.947 | 0.634 | 0.773 | 0.652 | 0.725 | 0.000 |
+| words + bge-small, order only | single-session-assistant | 32 | 1.000 | 1.000 | 0.906 | 0.938 | 0.741 | 0.938 | 0.000 |
+| words + bge-small, order only | single-session-preference | 11 | 0.909 | 1.000 | 0.591 | 0.682 | 0.564 | 0.682 | 0.000 |
+| words + bge-small, order only | single-session-user | 34 | 1.000 | 1.000 | 0.912 | 0.941 | 0.849 | 0.941 | 0.000 |
+| words + bge-small, order only | temporal-reasoning | 68 | 0.794 | 0.928 | 0.712 | 0.825 | 0.681 | 0.791 | 0.000 |
+| words + bge-small, order only | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
+| words + bge-small, RRF | knowledge-update | 32 | 1.000 | 1.000 | 0.859 | 0.969 | 0.770 | 0.969 | 0.000 |
+| words + bge-small, RRF | multi-session | 60 | 0.833 | 0.984 | 0.628 | 0.800 | 0.637 | 0.754 | 0.000 |
+| words + bge-small, RRF | single-session-assistant | 32 | 1.000 | 1.000 | 0.906 | 0.938 | 0.732 | 0.938 | 0.000 |
+| words + bge-small, RRF | single-session-preference | 11 | 1.000 | 1.000 | 0.712 | 0.742 | 0.606 | 0.742 | 0.000 |
+| words + bge-small, RRF | single-session-user | 34 | 1.000 | 1.000 | 0.971 | 0.971 | 0.834 | 0.971 | 0.000 |
+| words + bge-small, RRF | temporal-reasoning | 68 | 0.809 | 0.950 | 0.692 | 0.850 | 0.657 | 0.805 | 0.000 |
+| words + bge-small, RRF | unanswerable | 15 | - | - | - | - | - | - | 0.000 |
 | FTS5 baseline | knowledge-update | 32 | 0.938 | 1.000 | 0.859 | 0.938 | 0.786 | 0.859 | 0.000 |
 | FTS5 baseline | multi-session | 60 | 0.567 | 0.868 | 0.483 | 0.629 | 0.498 | 0.461 | 0.000 |
 | FTS5 baseline | single-session-assistant | 32 | 1.000 | 1.000 | 0.906 | 0.969 | 0.854 | 0.906 | 0.000 |
@@ -587,70 +655,82 @@ Mean of the paired differences with a 95% bootstrap interval.
 
 | system | compared with | metric | difference | interval |
 |---|---|---|---:|---:|
-| lexical, current | FTS5 baseline | session.all@5 | +0.047 | +0.013 to +0.082 |
-| lexical, current | FTS5 baseline | turn.share@10 | +0.004 | -0.027 to +0.034 |
-| lexical, current | FTS5 baseline | turn.ndcg@10 | -0.008 | -0.036 to +0.020 |
-| lexical, current | FTS5 baseline | ask.turn.share | +0.052 | +0.015 to +0.088 |
-| lexical, current | lexical, untuned | session.all@5 | -0.009 | -0.021 to +0.000 |
-| lexical, current | lexical, untuned | turn.share@10 | +0.118 | +0.079 to +0.159 |
-| lexical, current | lexical, untuned | turn.ndcg@10 | +0.053 | +0.035 to +0.074 |
-| lexical, current | lexical, untuned | ask.turn.share | +0.064 | +0.029 to +0.102 |
-| lexical + recency, current | FTS5 baseline | session.all@5 | +0.047 | +0.013 to +0.082 |
-| lexical + recency, current | FTS5 baseline | turn.share@10 | +0.006 | -0.024 to +0.036 |
-| lexical + recency, current | FTS5 baseline | turn.ndcg@10 | -0.007 | -0.035 to +0.021 |
-| lexical + recency, current | FTS5 baseline | ask.turn.share | +0.052 | +0.015 to +0.088 |
-| lexical + recency, current | lexical + recency, untuned | session.all@5 | -0.004 | -0.013 to +0.000 |
-| lexical + recency, current | lexical + recency, untuned | turn.share@10 | +0.120 | +0.081 to +0.161 |
-| lexical + recency, current | lexical + recency, untuned | turn.ndcg@10 | +0.058 | +0.038 to +0.078 |
-| lexical + recency, current | lexical + recency, untuned | ask.turn.share | +0.065 | +0.029 to +0.102 |
-| lexical + recency + static, current | FTS5 baseline | session.all@5 | +0.056 | +0.021 to +0.090 |
-| lexical + recency + static, current | FTS5 baseline | turn.share@10 | +0.025 | -0.006 to +0.056 |
-| lexical + recency + static, current | FTS5 baseline | turn.ndcg@10 | +0.007 | -0.021 to +0.035 |
-| lexical + recency + static, current | FTS5 baseline | ask.turn.share | +0.067 | +0.029 to +0.105 |
-| lexical + recency + static, current | lexical + recency, current | session.all@5 | +0.009 | +0.000 to +0.021 |
-| lexical + recency + static, current | lexical + recency, current | turn.share@10 | +0.019 | +0.004 to +0.037 |
-| lexical + recency + static, current | lexical + recency, current | turn.ndcg@10 | +0.014 | +0.005 to +0.024 |
-| lexical + recency + static, current | lexical + recency, current | ask.turn.share | +0.015 | +0.003 to +0.029 |
-| lexical + recency + static, current | lexical + recency + static, untuned | session.all@5 | +0.004 | -0.017 to +0.026 |
-| lexical + recency + static, current | lexical + recency + static, untuned | turn.share@10 | +0.142 | +0.103 to +0.183 |
-| lexical + recency + static, current | lexical + recency + static, untuned | turn.ndcg@10 | +0.058 | +0.032 to +0.085 |
-| lexical + recency + static, current | lexical + recency + static, untuned | ask.turn.share | +0.081 | +0.042 to +0.121 |
+| lexical, current | FTS5 baseline | session.all@5 | +0.052 | +0.021 to +0.086 |
+| lexical, current | FTS5 baseline | turn.share@10 | +0.044 | +0.014 to +0.075 |
+| lexical, current | FTS5 baseline | turn.ndcg@10 | +0.040 | +0.013 to +0.067 |
+| lexical, current | FTS5 baseline | ask.turn.share | +0.101 | +0.065 to +0.138 |
+| lexical + recency, current | FTS5 baseline | session.all@5 | +0.052 | +0.021 to +0.086 |
+| lexical + recency, current | FTS5 baseline | turn.share@10 | +0.046 | +0.016 to +0.078 |
+| lexical + recency, current | FTS5 baseline | turn.ndcg@10 | +0.041 | +0.013 to +0.069 |
+| lexical + recency, current | FTS5 baseline | ask.turn.share | +0.106 | +0.069 to +0.144 |
+| words (default without vectors), current | FTS5 baseline | session.all@5 | +0.043 | +0.009 to +0.077 |
+| words (default without vectors), current | FTS5 baseline | turn.share@10 | +0.056 | +0.024 to +0.090 |
+| words (default without vectors), current | FTS5 baseline | turn.ndcg@10 | +0.045 | +0.015 to +0.076 |
+| words (default without vectors), current | FTS5 baseline | ask.turn.share | +0.141 | +0.100 to +0.183 |
+| words + static, current | FTS5 baseline | session.all@5 | +0.090 | +0.052 to +0.129 |
+| words + static, current | FTS5 baseline | turn.share@10 | +0.077 | +0.041 to +0.113 |
+| words + static, current | FTS5 baseline | turn.ndcg@10 | +0.061 | +0.028 to +0.093 |
+| words + static, current | FTS5 baseline | ask.turn.share | +0.180 | +0.135 to +0.227 |
+| words + static, current | words (default without vectors), current | session.all@5 | +0.047 | +0.017 to +0.082 |
+| words + static, current | words (default without vectors), current | turn.share@10 | +0.021 | -0.006 to +0.047 |
+| words + static, current | words (default without vectors), current | turn.ndcg@10 | +0.016 | -0.003 to +0.034 |
+| words + static, current | words (default without vectors), current | ask.turn.share | +0.039 | +0.011 to +0.069 |
 | static only, current | FTS5 baseline | session.all@5 | +0.082 | +0.039 to +0.124 |
 | static only, current | FTS5 baseline | turn.share@10 | +0.040 | -0.001 to +0.082 |
 | static only, current | FTS5 baseline | turn.ndcg@10 | -0.010 | -0.047 to +0.027 |
-| static only, current | FTS5 baseline | ask.turn.share | +0.091 | +0.043 to +0.140 |
-| static only, current | lexical + recency, current | session.all@5 | +0.034 | +0.000 to +0.069 |
-| static only, current | lexical + recency, current | turn.share@10 | +0.035 | -0.004 to +0.073 |
-| static only, current | lexical + recency, current | turn.ndcg@10 | -0.002 | -0.038 to +0.033 |
-| static only, current | lexical + recency, current | ask.turn.share | +0.039 | -0.001 to +0.081 |
-| static only, current | static only, untuned | session.all@5 | +0.000 | +0.000 to +0.000 |
-| static only, current | static only, untuned | turn.share@10 | +0.142 | +0.098 to +0.188 |
-| static only, current | static only, untuned | turn.ndcg@10 | +0.059 | +0.039 to +0.080 |
-| static only, current | static only, untuned | ask.turn.share | +0.106 | +0.064 to +0.151 |
-| lexical + recency + transformer, current | FTS5 baseline | session.all@5 | +0.056 | +0.021 to +0.090 |
-| lexical + recency + transformer, current | FTS5 baseline | turn.share@10 | +0.021 | -0.009 to +0.052 |
-| lexical + recency + transformer, current | FTS5 baseline | turn.ndcg@10 | -0.002 | -0.029 to +0.026 |
-| lexical + recency + transformer, current | FTS5 baseline | ask.turn.share | +0.051 | +0.014 to +0.088 |
-| lexical + recency + transformer, current | lexical + recency, current | session.all@5 | +0.009 | +0.000 to +0.021 |
-| lexical + recency + transformer, current | lexical + recency, current | turn.share@10 | +0.016 | -0.001 to +0.035 |
-| lexical + recency + transformer, current | lexical + recency, current | turn.ndcg@10 | +0.006 | -0.003 to +0.015 |
-| lexical + recency + transformer, current | lexical + recency, current | ask.turn.share | -0.001 | -0.014 to +0.012 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | session.all@5 | -0.013 | -0.034 to +0.004 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | turn.share@10 | +0.193 | +0.149 to +0.239 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | turn.ndcg@10 | +0.119 | +0.088 to +0.151 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | ask.turn.share | +0.126 | +0.082 to +0.169 |
-| transformer only, current | FTS5 baseline | session.all@5 | +0.060 | +0.017 to +0.103 |
-| transformer only, current | FTS5 baseline | turn.share@10 | -0.057 | -0.112 to -0.003 |
-| transformer only, current | FTS5 baseline | turn.ndcg@10 | -0.117 | -0.163 to -0.070 |
-| transformer only, current | FTS5 baseline | ask.turn.share | -0.046 | -0.104 to +0.013 |
-| transformer only, current | lexical + recency, current | session.all@5 | +0.013 | -0.026 to +0.047 |
-| transformer only, current | lexical + recency, current | turn.share@10 | -0.062 | -0.113 to -0.011 |
-| transformer only, current | lexical + recency, current | turn.ndcg@10 | -0.109 | -0.155 to -0.063 |
-| transformer only, current | lexical + recency, current | ask.turn.share | -0.098 | -0.155 to -0.042 |
-| transformer only, current | transformer only, untuned | session.all@5 | +0.000 | +0.000 to +0.000 |
-| transformer only, current | transformer only, untuned | turn.share@10 | +0.164 | +0.124 to +0.204 |
-| transformer only, current | transformer only, untuned | turn.ndcg@10 | +0.069 | +0.051 to +0.088 |
-| transformer only, current | transformer only, untuned | ask.turn.share | +0.079 | +0.043 to +0.118 |
+| static only, current | FTS5 baseline | ask.turn.share | +0.106 | +0.058 to +0.155 |
+| static only, current | words (default without vectors), current | session.all@5 | +0.039 | +0.004 to +0.073 |
+| static only, current | words (default without vectors), current | turn.share@10 | -0.016 | -0.051 to +0.020 |
+| static only, current | words (default without vectors), current | turn.ndcg@10 | -0.055 | -0.087 to -0.022 |
+| static only, current | words (default without vectors), current | ask.turn.share | -0.035 | -0.075 to +0.004 |
+| words + arctic-embed-xs, current | FTS5 baseline | session.all@5 | +0.107 | +0.069 to +0.146 |
+| words + arctic-embed-xs, current | FTS5 baseline | turn.share@10 | +0.078 | +0.038 to +0.117 |
+| words + arctic-embed-xs, current | FTS5 baseline | turn.ndcg@10 | +0.056 | +0.022 to +0.092 |
+| words + arctic-embed-xs, current | FTS5 baseline | ask.turn.share | +0.166 | +0.119 to +0.212 |
+| words + arctic-embed-xs, current | words (default without vectors), current | session.all@5 | +0.064 | +0.034 to +0.099 |
+| words + arctic-embed-xs, current | words (default without vectors), current | turn.share@10 | +0.021 | -0.005 to +0.049 |
+| words + arctic-embed-xs, current | words (default without vectors), current | turn.ndcg@10 | +0.011 | -0.013 to +0.036 |
+| words + arctic-embed-xs, current | words (default without vectors), current | ask.turn.share | +0.024 | -0.004 to +0.054 |
+| arctic-embed-xs only, current | FTS5 baseline | session.all@5 | +0.060 | +0.017 to +0.103 |
+| arctic-embed-xs only, current | FTS5 baseline | turn.share@10 | -0.057 | -0.112 to -0.003 |
+| arctic-embed-xs only, current | FTS5 baseline | turn.ndcg@10 | -0.117 | -0.163 to -0.070 |
+| arctic-embed-xs only, current | FTS5 baseline | ask.turn.share | -0.004 | -0.063 to +0.054 |
+| arctic-embed-xs only, current | words (default without vectors), current | session.all@5 | +0.017 | -0.021 to +0.056 |
+| arctic-embed-xs only, current | words (default without vectors), current | turn.share@10 | -0.113 | -0.159 to -0.067 |
+| arctic-embed-xs only, current | words (default without vectors), current | turn.ndcg@10 | -0.162 | -0.207 to -0.116 |
+| arctic-embed-xs only, current | words (default without vectors), current | ask.turn.share | -0.145 | -0.195 to -0.095 |
+| words + bge-small, current | FTS5 baseline | session.all@5 | +0.112 | +0.073 to +0.155 |
+| words + bge-small, current | FTS5 baseline | turn.share@10 | +0.096 | +0.059 to +0.134 |
+| words + bge-small, current | FTS5 baseline | turn.ndcg@10 | +0.067 | +0.032 to +0.102 |
+| words + bge-small, current | FTS5 baseline | ask.turn.share | +0.192 | +0.145 to +0.240 |
+| words + bge-small, current | words (default without vectors), current | session.all@5 | +0.069 | +0.039 to +0.103 |
+| words + bge-small, current | words (default without vectors), current | turn.share@10 | +0.040 | +0.012 to +0.069 |
+| words + bge-small, current | words (default without vectors), current | turn.ndcg@10 | +0.022 | -0.001 to +0.044 |
+| words + bge-small, current | words (default without vectors), current | ask.turn.share | +0.051 | +0.023 to +0.080 |
+| bge-small only, current | FTS5 baseline | session.all@5 | +0.099 | +0.056 to +0.142 |
+| bge-small only, current | FTS5 baseline | turn.share@10 | +0.024 | -0.033 to +0.080 |
+| bge-small only, current | FTS5 baseline | turn.ndcg@10 | -0.061 | -0.111 to -0.011 |
+| bge-small only, current | FTS5 baseline | ask.turn.share | +0.090 | +0.028 to +0.149 |
+| bge-small only, current | words (default without vectors), current | session.all@5 | +0.056 | +0.021 to +0.094 |
+| bge-small only, current | words (default without vectors), current | turn.share@10 | -0.032 | -0.084 to +0.020 |
+| bge-small only, current | words (default without vectors), current | turn.ndcg@10 | -0.106 | -0.152 to -0.059 |
+| bge-small only, current | words (default without vectors), current | ask.turn.share | -0.052 | -0.109 to +0.004 |
+| words + bge-small, order only, current | FTS5 baseline | session.all@5 | +0.086 | +0.052 to +0.124 |
+| words + bge-small, order only, current | FTS5 baseline | turn.share@10 | +0.076 | +0.041 to +0.111 |
+| words + bge-small, order only, current | FTS5 baseline | turn.ndcg@10 | +0.057 | +0.022 to +0.091 |
+| words + bge-small, order only, current | FTS5 baseline | ask.turn.share | +0.166 | +0.123 to +0.210 |
+| words + bge-small, order only, current | words (default without vectors), current | session.all@5 | +0.043 | +0.017 to +0.069 |
+| words + bge-small, order only, current | words (default without vectors), current | turn.share@10 | +0.019 | -0.003 to +0.042 |
+| words + bge-small, order only, current | words (default without vectors), current | turn.ndcg@10 | +0.012 | -0.009 to +0.032 |
+| words + bge-small, order only, current | words (default without vectors), current | ask.turn.share | +0.024 | +0.005 to +0.045 |
+| words + bge-small, RRF, current | FTS5 baseline | session.all@5 | +0.099 | +0.060 to +0.137 |
+| words + bge-small, RRF, current | FTS5 baseline | turn.share@10 | +0.118 | +0.079 to +0.157 |
+| words + bge-small, RRF, current | FTS5 baseline | turn.ndcg@10 | +0.053 | +0.016 to +0.091 |
+| words + bge-small, RRF, current | FTS5 baseline | ask.turn.share | +0.195 | +0.147 to +0.242 |
+| words + bge-small, RRF, current | words (default without vectors), current | session.all@5 | +0.056 | +0.030 to +0.086 |
+| words + bge-small, RRF, current | words (default without vectors), current | turn.share@10 | +0.062 | +0.034 to +0.091 |
+| words + bge-small, RRF, current | words (default without vectors), current | turn.ndcg@10 | +0.008 | -0.017 to +0.033 |
+| words + bge-small, RRF, current | words (default without vectors), current | ask.turn.share | +0.053 | +0.023 to +0.085 |
 
 #### Time
 
@@ -658,19 +738,18 @@ Milliseconds per history (ingest, without computing vectors) and per question wi
 
 | arm | settings | ingest p50 | query p50 | query p95 |
 |---|---|---:|---:|---:|
-| lexical | current | 49.9 | 0.44 | 0.76 |
-| lexical + recency | current | 49.9 | 0.42 | 0.74 |
-| lexical + recency + static | current | 61.7 | 0.55 | 0.88 |
-| static only | current | 61.7 | 0.11 | 0.12 |
-| lexical + recency + transformer | current | 56.9 | 0.54 | 0.86 |
-| transformer only | current | 56.9 | 0.10 | 0.12 |
-| FTS5 baseline | fixed | 11.6 | 0.51 | 1.49 |
-| lexical | untuned | 49.9 | 0.52 | 0.89 |
-| lexical + recency | untuned | 49.9 | 0.50 | 0.86 |
-| lexical + recency + static | untuned | 61.6 | 0.64 | 1.00 |
-| static only | untuned | 61.6 | 0.10 | 0.12 |
-| lexical + recency + transformer | untuned | 56.9 | 0.61 | 1.00 |
-| transformer only | untuned | 56.9 | 0.10 | 0.12 |
+| lexical | current | 60.7 | 0.70 | 1.05 |
+| lexical + recency | current | 60.7 | 0.69 | 1.04 |
+| words (default without vectors) | current | 60.7 | 0.84 | 1.19 |
+| words + static | current | 70.3 | 1.17 | 1.56 |
+| static only | current | 70.3 | 0.12 | 0.14 |
+| words + arctic-embed-xs | current | 66.8 | 1.21 | 1.67 |
+| arctic-embed-xs only | current | 66.8 | 0.12 | 0.14 |
+| words + bge-small | current | 68.1 | 1.18 | 1.54 |
+| bge-small only | current | 68.1 | 0.12 | 0.14 |
+| words + bge-small, order only | current | 68.1 | 0.96 | 1.28 |
+| words + bge-small, RRF | current | 68.1 | 1.11 | 1.48 |
+| FTS5 baseline | fixed | 12.5 | 0.55 | 1.57 |
 
 ### LoCoMo
 
@@ -680,101 +759,120 @@ Milliseconds per history (ingest, without computing vectors) and per question wi
 
 | arm | settings | questions | any@1 | any@5 | all@1 | all@3 | all@5 | all@10 | share@5 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 762 | 0.653 | 0.901 | 0.551 | 0.726 | 0.782 | 0.836 | 0.834 | 0.757 | 0.770 |
-| lexical + recency | current | 762 | 0.653 | 0.900 | 0.551 | 0.726 | 0.782 | 0.834 | 0.833 | 0.757 | 0.769 |
-| lexical + recency + graph | current | 762 | 0.651 | 0.918 | 0.551 | 0.728 | 0.800 | 0.853 | 0.852 | 0.761 | 0.777 |
-| lexical + recency + static | current | 762 | 0.653 | 0.897 | 0.553 | 0.724 | 0.776 | 0.834 | 0.830 | 0.757 | 0.770 |
-| static only | current | 762 | 0.312 | 0.626 | 0.254 | 0.392 | 0.500 | 0.650 | 0.556 | 0.453 | 0.490 |
-| lexical + recency + transformer | current | 762 | 0.659 | 0.897 | 0.555 | 0.728 | 0.778 | 0.837 | 0.830 | 0.761 | 0.773 |
-| transformer only | current | 762 | 0.364 | 0.675 | 0.297 | 0.450 | 0.557 | 0.705 | 0.612 | 0.508 | 0.546 |
+| lexical | current | 762 | 0.642 | 0.891 | 0.539 | 0.720 | 0.768 | 0.842 | 0.824 | 0.752 | 0.767 |
+| lexical + recency | current | 762 | 0.643 | 0.893 | 0.539 | 0.716 | 0.771 | 0.843 | 0.827 | 0.753 | 0.767 |
+| words (default without vectors) | current | 762 | 0.676 | 0.909 | 0.570 | 0.737 | 0.786 | 0.847 | 0.842 | 0.777 | 0.787 |
+| words + graph | current | 762 | 0.679 | 0.914 | 0.572 | 0.741 | 0.793 | 0.854 | 0.848 | 0.781 | 0.792 |
+| words + static | current | 762 | 0.634 | 0.891 | 0.530 | 0.687 | 0.763 | 0.845 | 0.822 | 0.742 | 0.759 |
+| static only | current | 762 | 0.321 | 0.636 | 0.262 | 0.407 | 0.513 | 0.675 | 0.566 | 0.464 | 0.504 |
+| words + arctic-embed-xs | current | 762 | 0.683 | 0.903 | 0.578 | 0.743 | 0.786 | 0.871 | 0.840 | 0.783 | 0.798 |
+| arctic-embed-xs only | current | 762 | 0.517 | 0.818 | 0.432 | 0.636 | 0.700 | 0.813 | 0.754 | 0.651 | 0.684 |
+| words + bge-small | current | 762 | 0.696 | 0.926 | 0.583 | 0.766 | 0.808 | 0.880 | 0.864 | 0.798 | 0.811 |
+| bge-small only | current | 762 | 0.487 | 0.804 | 0.399 | 0.601 | 0.688 | 0.807 | 0.742 | 0.629 | 0.666 |
+| words + bge-small, order only | current | 762 | 0.688 | 0.912 | 0.580 | 0.759 | 0.793 | 0.858 | 0.848 | 0.788 | 0.800 |
+| words + bge-small, RRF | current | 762 | 0.659 | 0.925 | 0.554 | 0.759 | 0.804 | 0.880 | 0.860 | 0.775 | 0.796 |
 | FTS5 baseline | fixed | 762 | 0.521 | 0.817 | 0.447 | 0.617 | 0.686 | 0.796 | 0.746 | 0.649 | 0.677 |
-| lexical | untuned | 762 | 0.647 | 0.897 | 0.547 | 0.718 | 0.770 | 0.828 | 0.826 | 0.753 | 0.764 |
-| lexical + recency | untuned | 762 | 0.647 | 0.895 | 0.547 | 0.721 | 0.770 | 0.825 | 0.825 | 0.753 | 0.764 |
-| lexical + recency + graph | untuned | 762 | 0.645 | 0.914 | 0.543 | 0.730 | 0.789 | 0.851 | 0.845 | 0.760 | 0.775 |
-| lexical + recency + static | untuned | 762 | 0.562 | 0.857 | 0.468 | 0.664 | 0.737 | 0.820 | 0.790 | 0.689 | 0.715 |
-| static only | untuned | 762 | 0.312 | 0.626 | 0.254 | 0.392 | 0.500 | 0.650 | 0.556 | 0.454 | 0.490 |
-| lexical + recency + transformer | untuned | 762 | 0.572 | 0.867 | 0.479 | 0.671 | 0.753 | 0.832 | 0.805 | 0.697 | 0.726 |
-| transformer only | untuned | 762 | 0.364 | 0.675 | 0.297 | 0.450 | 0.557 | 0.705 | 0.612 | 0.509 | 0.546 |
 
 #### turns, test half
 
 | arm | settings | questions | any@1 | any@5 | all@5 | all@10 | share@1 | share@3 | share@5 | share@10 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 762 | 0.345 | 0.587 | 0.486 | 0.555 | 0.312 | 0.467 | 0.528 | 0.606 | 0.457 | 0.472 |
-| lexical + recency | current | 762 | 0.345 | 0.587 | 0.486 | 0.555 | 0.312 | 0.467 | 0.528 | 0.606 | 0.457 | 0.472 |
-| lexical + recency + graph | current | 762 | 0.345 | 0.588 | 0.486 | 0.553 | 0.312 | 0.467 | 0.529 | 0.604 | 0.457 | 0.472 |
-| lexical + recency + static | current | 762 | 0.334 | 0.588 | 0.484 | 0.553 | 0.303 | 0.467 | 0.528 | 0.601 | 0.451 | 0.467 |
-| static only | current | 762 | 0.097 | 0.218 | 0.188 | 0.228 | 0.089 | 0.154 | 0.201 | 0.247 | 0.157 | 0.165 |
-| lexical + recency + transformer | current | 762 | 0.337 | 0.593 | 0.492 | 0.557 | 0.304 | 0.467 | 0.535 | 0.608 | 0.454 | 0.471 |
-| transformer only | current | 762 | 0.108 | 0.261 | 0.209 | 0.272 | 0.096 | 0.173 | 0.231 | 0.299 | 0.182 | 0.193 |
+| lexical | current | 762 | 0.404 | 0.647 | 0.530 | 0.599 | 0.358 | 0.518 | 0.582 | 0.652 | 0.511 | 0.522 |
+| lexical + recency | current | 762 | 0.401 | 0.650 | 0.532 | 0.596 | 0.358 | 0.515 | 0.584 | 0.647 | 0.510 | 0.520 |
+| words (default without vectors) | current | 762 | 0.426 | 0.693 | 0.576 | 0.637 | 0.384 | 0.564 | 0.626 | 0.692 | 0.547 | 0.559 |
+| words + graph | current | 762 | 0.426 | 0.689 | 0.574 | 0.637 | 0.383 | 0.565 | 0.623 | 0.691 | 0.547 | 0.559 |
+| words + static | current | 762 | 0.384 | 0.638 | 0.528 | 0.614 | 0.342 | 0.507 | 0.574 | 0.668 | 0.501 | 0.516 |
+| static only | current | 762 | 0.154 | 0.309 | 0.253 | 0.328 | 0.139 | 0.235 | 0.276 | 0.357 | 0.237 | 0.247 |
+| words + arctic-embed-xs | current | 762 | 0.428 | 0.722 | 0.595 | 0.668 | 0.379 | 0.575 | 0.650 | 0.727 | 0.556 | 0.572 |
+| arctic-embed-xs only | current | 762 | 0.324 | 0.575 | 0.461 | 0.551 | 0.285 | 0.448 | 0.508 | 0.606 | 0.441 | 0.454 |
+| words + bge-small | current | 762 | 0.443 | 0.746 | 0.622 | 0.709 | 0.390 | 0.595 | 0.677 | 0.763 | 0.574 | 0.596 |
+| bge-small only | current | 762 | 0.274 | 0.551 | 0.450 | 0.532 | 0.243 | 0.410 | 0.495 | 0.587 | 0.401 | 0.424 |
+| words + bge-small, order only | current | 762 | 0.443 | 0.711 | 0.588 | 0.642 | 0.390 | 0.585 | 0.642 | 0.699 | 0.559 | 0.570 |
+| words + bge-small, RRF | current | 762 | 0.417 | 0.730 | 0.609 | 0.695 | 0.367 | 0.581 | 0.662 | 0.752 | 0.556 | 0.579 |
 | FTS5 baseline | fixed | 762 | 0.243 | 0.451 | 0.387 | 0.449 | 0.222 | 0.350 | 0.414 | 0.486 | 0.341 | 0.357 |
-| lexical | untuned | 762 | 0.337 | 0.561 | 0.454 | 0.487 | 0.304 | 0.453 | 0.499 | 0.539 | 0.437 | 0.443 |
-| lexical + recency | untuned | 762 | 0.337 | 0.563 | 0.457 | 0.487 | 0.304 | 0.453 | 0.501 | 0.539 | 0.436 | 0.442 |
-| lexical + recency + graph | untuned | 762 | 0.328 | 0.564 | 0.457 | 0.486 | 0.294 | 0.452 | 0.502 | 0.539 | 0.432 | 0.439 |
-| lexical + recency + static | untuned | 762 | 0.232 | 0.474 | 0.389 | 0.442 | 0.207 | 0.359 | 0.426 | 0.489 | 0.338 | 0.360 |
-| static only | untuned | 762 | 0.097 | 0.211 | 0.179 | 0.212 | 0.089 | 0.151 | 0.193 | 0.233 | 0.149 | 0.159 |
-| lexical + recency + transformer | untuned | 762 | 0.251 | 0.511 | 0.416 | 0.474 | 0.224 | 0.394 | 0.458 | 0.522 | 0.366 | 0.388 |
-| transformer only | untuned | 762 | 0.108 | 0.241 | 0.189 | 0.239 | 0.096 | 0.167 | 0.211 | 0.267 | 0.171 | 0.180 |
 
 #### delivered, test half
 
 | arm | settings | questions | ask any | ask share | ask characters | ask nothing | ask foreign nothing | inject any | inject characters | inject nothing | inject foreign nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 762 | 0.670 | 0.606 | 1426 | 0.009 | 0.121 | 0.186 | 106 | 0.694 | 1.000 |
-| lexical + recency | current | 762 | 0.670 | 0.606 | 1425 | 0.009 | 0.121 | 0.186 | 106 | 0.694 | 1.000 |
-| lexical + recency + graph | current | 762 | 0.668 | 0.604 | 1437 | 0.007 | 0.121 | 0.186 | 150 | 0.549 | 1.000 |
-| lexical + recency + static | current | 762 | 0.664 | 0.601 | 1420 | 0.009 | 0.121 | 0.186 | 106 | 0.694 | 1.000 |
-| static only | current | 762 | 0.274 | 0.247 | 1012 | 0.000 | 0.000 | 0.274 | 1012 | 0.000 | 0.000 |
-| lexical + recency + transformer | current | 762 | 0.674 | 0.608 | 1432 | 0.009 | 0.121 | 0.186 | 106 | 0.694 | 1.000 |
-| transformer only | current | 762 | 0.334 | 0.299 | 1487 | 0.000 | 0.000 | 0.334 | 1487 | 0.000 | 0.000 |
+| lexical | current | 762 | 0.782 | 0.718 | 3336 | 0.007 | 0.096 | 0.209 | 135 | 0.669 | 1.000 |
+| lexical + recency | current | 762 | 0.782 | 0.718 | 3336 | 0.007 | 0.096 | 0.209 | 135 | 0.669 | 1.000 |
+| words (default without vectors) | current | 762 | 0.837 | 0.775 | 3725 | 0.007 | 0.096 | 0.209 | 135 | 0.669 | 1.000 |
+| words + graph | current | 762 | 0.837 | 0.775 | 3732 | 0.007 | 0.096 | 0.211 | 180 | 0.550 | 1.000 |
+| words + static | current | 762 | 0.858 | 0.789 | 3974 | 0.000 | 0.000 | 0.209 | 135 | 0.669 | 1.000 |
+| static only | current | 762 | 0.680 | 0.609 | 3974 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + arctic-embed-xs | current | 762 | 0.884 | 0.824 | 3969 | 0.000 | 0.000 | 0.209 | 135 | 0.669 | 1.000 |
+| arctic-embed-xs only | current | 762 | 0.787 | 0.715 | 3970 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small | current | 762 | 0.904 | 0.853 | 3969 | 0.000 | 0.000 | 0.209 | 135 | 0.669 | 1.000 |
+| bge-small only | current | 762 | 0.812 | 0.746 | 3968 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small, order only | current | 762 | 0.799 | 0.736 | 3335 | 0.007 | 0.096 | 0.209 | 135 | 0.669 | 1.000 |
+| words + bge-small, RRF | current | 762 | 0.913 | 0.853 | 3969 | 0.000 | 0.000 | 0.209 | 135 | 0.669 | 1.000 |
 | FTS5 baseline | fixed | 762 | 0.538 | 0.486 | 1389 | 0.000 | - | - | - | - | - |
-| lexical | untuned | 762 | 0.603 | 0.539 | 1352 | 0.012 | 0.136 | 0.397 | 329 | 0.349 | 0.949 |
-| lexical + recency | untuned | 762 | 0.603 | 0.539 | 1352 | 0.012 | 0.136 | 0.397 | 329 | 0.349 | 0.949 |
-| lexical + recency + graph | untuned | 762 | 0.603 | 0.539 | 1382 | 0.005 | 0.136 | 0.397 | 372 | 0.245 | 0.949 |
-| lexical + recency + static | untuned | 762 | 0.550 | 0.489 | 1443 | 0.012 | 0.136 | 0.388 | 335 | 0.349 | 0.949 |
-| static only | untuned | 762 | 0.261 | 0.233 | 1008 | 0.000 | 0.000 | 0.261 | 1008 | 0.000 | 0.000 |
-| lexical + recency + transformer | untuned | 762 | 0.584 | 0.522 | 1464 | 0.012 | 0.136 | 0.399 | 333 | 0.349 | 0.949 |
-| transformer only | untuned | 762 | 0.301 | 0.267 | 1479 | 0.000 | 0.000 | 0.301 | 1479 | 0.000 | 0.000 |
 
 #### by question type, test half
 
 | arm | type | questions | session all@5 | session share@10 | turn share@5 | turn share@10 | turn nDCG@10 | ask share | ask nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | adversarial | 215 | 0.949 | 0.981 | 0.626 | 0.716 | 0.547 | 0.716 | 0.000 |
-| lexical | multi-hop | 127 | 0.307 | 0.682 | 0.258 | 0.344 | 0.278 | 0.344 | 0.008 |
-| lexical | open-domain | 48 | 0.447 | 0.606 | 0.227 | 0.260 | 0.192 | 0.260 | 0.062 |
-| lexical | single-hop | 418 | 0.957 | 0.981 | 0.607 | 0.700 | 0.537 | 0.700 | 0.002 |
-| lexical | temporal | 169 | 0.798 | 0.872 | 0.623 | 0.665 | 0.536 | 0.665 | 0.012 |
-| lexical + recency | adversarial | 215 | 0.949 | 0.981 | 0.626 | 0.712 | 0.546 | 0.712 | 0.000 |
-| lexical + recency | multi-hop | 127 | 0.307 | 0.676 | 0.258 | 0.344 | 0.278 | 0.344 | 0.008 |
-| lexical + recency | open-domain | 48 | 0.447 | 0.606 | 0.227 | 0.260 | 0.192 | 0.260 | 0.062 |
-| lexical + recency | single-hop | 418 | 0.955 | 0.981 | 0.607 | 0.700 | 0.537 | 0.700 | 0.002 |
-| lexical + recency | temporal | 169 | 0.804 | 0.872 | 0.623 | 0.665 | 0.536 | 0.665 | 0.012 |
-| lexical + recency + graph | adversarial | 215 | 0.949 | 0.977 | 0.626 | 0.702 | 0.541 | 0.702 | 0.000 |
-| lexical + recency + graph | multi-hop | 127 | 0.315 | 0.692 | 0.258 | 0.344 | 0.278 | 0.344 | 0.008 |
-| lexical + recency + graph | open-domain | 48 | 0.511 | 0.659 | 0.227 | 0.260 | 0.191 | 0.260 | 0.062 |
-| lexical + recency + graph | single-hop | 418 | 0.969 | 0.990 | 0.607 | 0.695 | 0.536 | 0.695 | 0.000 |
-| lexical + recency + graph | temporal | 169 | 0.827 | 0.902 | 0.625 | 0.669 | 0.538 | 0.669 | 0.006 |
-| lexical + recency + static | adversarial | 215 | 0.949 | 0.981 | 0.640 | 0.716 | 0.545 | 0.716 | 0.000 |
-| lexical + recency + static | multi-hop | 127 | 0.291 | 0.684 | 0.260 | 0.334 | 0.268 | 0.334 | 0.008 |
-| lexical + recency + static | open-domain | 48 | 0.447 | 0.606 | 0.227 | 0.259 | 0.190 | 0.259 | 0.062 |
-| lexical + recency + static | single-hop | 418 | 0.950 | 0.978 | 0.604 | 0.695 | 0.532 | 0.695 | 0.002 |
-| lexical + recency + static | temporal | 169 | 0.804 | 0.872 | 0.625 | 0.665 | 0.531 | 0.665 | 0.012 |
-| static only | adversarial | 215 | 0.647 | 0.805 | 0.263 | 0.381 | 0.238 | 0.381 | 0.000 |
-| static only | multi-hop | 127 | 0.094 | 0.543 | 0.046 | 0.090 | 0.056 | 0.090 | 0.000 |
-| static only | open-domain | 48 | 0.234 | 0.492 | 0.115 | 0.117 | 0.065 | 0.117 | 0.000 |
-| static only | single-hop | 418 | 0.651 | 0.787 | 0.248 | 0.299 | 0.204 | 0.299 | 0.000 |
-| static only | temporal | 169 | 0.506 | 0.744 | 0.226 | 0.273 | 0.178 | 0.273 | 0.000 |
-| lexical + recency + transformer | adversarial | 215 | 0.958 | 0.981 | 0.644 | 0.730 | 0.558 | 0.730 | 0.000 |
-| lexical + recency + transformer | multi-hop | 127 | 0.291 | 0.696 | 0.260 | 0.341 | 0.272 | 0.341 | 0.008 |
-| lexical + recency + transformer | open-domain | 48 | 0.447 | 0.606 | 0.227 | 0.270 | 0.194 | 0.270 | 0.062 |
-| lexical + recency + transformer | single-hop | 418 | 0.952 | 0.978 | 0.614 | 0.705 | 0.536 | 0.705 | 0.002 |
-| lexical + recency + transformer | temporal | 169 | 0.804 | 0.872 | 0.631 | 0.665 | 0.536 | 0.665 | 0.012 |
-| transformer only | adversarial | 215 | 0.712 | 0.837 | 0.349 | 0.421 | 0.308 | 0.421 | 0.000 |
-| transformer only | multi-hop | 127 | 0.134 | 0.602 | 0.077 | 0.112 | 0.074 | 0.112 | 0.000 |
-| transformer only | open-domain | 48 | 0.277 | 0.470 | 0.120 | 0.125 | 0.106 | 0.125 | 0.000 |
-| transformer only | single-hop | 418 | 0.713 | 0.840 | 0.285 | 0.357 | 0.234 | 0.357 | 0.000 |
-| transformer only | temporal | 169 | 0.565 | 0.779 | 0.243 | 0.346 | 0.207 | 0.346 | 0.000 |
+| lexical | adversarial | 215 | 0.935 | 0.981 | 0.567 | 0.656 | 0.463 | 0.774 | 0.000 |
+| lexical | multi-hop | 127 | 0.291 | 0.708 | 0.320 | 0.420 | 0.349 | 0.503 | 0.008 |
+| lexical | open-domain | 48 | 0.447 | 0.642 | 0.264 | 0.319 | 0.252 | 0.359 | 0.062 |
+| lexical | single-hop | 418 | 0.933 | 0.969 | 0.667 | 0.730 | 0.573 | 0.789 | 0.000 |
+| lexical | temporal | 169 | 0.810 | 0.910 | 0.656 | 0.725 | 0.601 | 0.807 | 0.006 |
+| lexical + recency | adversarial | 215 | 0.935 | 0.981 | 0.567 | 0.651 | 0.464 | 0.770 | 0.000 |
+| lexical + recency | multi-hop | 127 | 0.291 | 0.705 | 0.317 | 0.419 | 0.345 | 0.503 | 0.008 |
+| lexical + recency | open-domain | 48 | 0.447 | 0.642 | 0.264 | 0.317 | 0.253 | 0.359 | 0.062 |
+| lexical + recency | single-hop | 418 | 0.938 | 0.971 | 0.671 | 0.722 | 0.572 | 0.789 | 0.000 |
+| lexical + recency | temporal | 169 | 0.810 | 0.910 | 0.656 | 0.728 | 0.598 | 0.807 | 0.006 |
+| words (default without vectors) | adversarial | 215 | 0.953 | 0.977 | 0.607 | 0.730 | 0.476 | 0.856 | 0.000 |
+| words (default without vectors) | multi-hop | 127 | 0.315 | 0.711 | 0.334 | 0.443 | 0.365 | 0.536 | 0.008 |
+| words (default without vectors) | open-domain | 48 | 0.468 | 0.642 | 0.285 | 0.328 | 0.250 | 0.412 | 0.062 |
+| words (default without vectors) | single-hop | 418 | 0.943 | 0.974 | 0.732 | 0.789 | 0.631 | 0.866 | 0.000 |
+| words (default without vectors) | temporal | 169 | 0.839 | 0.920 | 0.679 | 0.741 | 0.614 | 0.830 | 0.006 |
+| words + graph | adversarial | 215 | 0.953 | 0.977 | 0.602 | 0.721 | 0.465 | 0.851 | 0.000 |
+| words + graph | multi-hop | 127 | 0.323 | 0.711 | 0.334 | 0.443 | 0.364 | 0.536 | 0.008 |
+| words + graph | open-domain | 48 | 0.489 | 0.652 | 0.285 | 0.328 | 0.250 | 0.412 | 0.062 |
+| words + graph | single-hop | 418 | 0.950 | 0.981 | 0.730 | 0.789 | 0.630 | 0.866 | 0.000 |
+| words + graph | temporal | 169 | 0.845 | 0.926 | 0.671 | 0.739 | 0.614 | 0.829 | 0.006 |
+| words + static | adversarial | 215 | 0.907 | 0.958 | 0.442 | 0.556 | 0.316 | 0.770 | 0.000 |
+| words + static | multi-hop | 127 | 0.244 | 0.718 | 0.286 | 0.385 | 0.309 | 0.549 | 0.000 |
+| words + static | open-domain | 48 | 0.447 | 0.701 | 0.248 | 0.305 | 0.204 | 0.467 | 0.000 |
+| words + static | single-hop | 418 | 0.928 | 0.967 | 0.685 | 0.784 | 0.600 | 0.876 | 0.000 |
+| words + static | temporal | 169 | 0.833 | 0.922 | 0.605 | 0.695 | 0.550 | 0.845 | 0.000 |
+| static only | adversarial | 215 | 0.614 | 0.758 | 0.093 | 0.133 | 0.077 | 0.365 | 0.000 |
+| static only | multi-hop | 127 | 0.126 | 0.584 | 0.119 | 0.193 | 0.131 | 0.366 | 0.000 |
+| static only | open-domain | 48 | 0.319 | 0.551 | 0.074 | 0.133 | 0.079 | 0.342 | 0.000 |
+| static only | single-hop | 418 | 0.648 | 0.804 | 0.340 | 0.427 | 0.294 | 0.699 | 0.000 |
+| static only | temporal | 169 | 0.524 | 0.730 | 0.294 | 0.371 | 0.265 | 0.643 | 0.000 |
+| words + arctic-embed-xs | adversarial | 215 | 0.944 | 0.977 | 0.453 | 0.605 | 0.357 | 0.784 | 0.000 |
+| words + arctic-embed-xs | multi-hop | 127 | 0.323 | 0.747 | 0.356 | 0.462 | 0.386 | 0.618 | 0.000 |
+| words + arctic-embed-xs | open-domain | 48 | 0.489 | 0.774 | 0.312 | 0.397 | 0.261 | 0.548 | 0.000 |
+| words + arctic-embed-xs | single-hop | 418 | 0.933 | 0.974 | 0.754 | 0.821 | 0.642 | 0.887 | 0.000 |
+| words + arctic-embed-xs | temporal | 169 | 0.851 | 0.933 | 0.710 | 0.788 | 0.628 | 0.898 | 0.000 |
+| arctic-embed-xs only | adversarial | 215 | 0.781 | 0.888 | 0.205 | 0.293 | 0.175 | 0.402 | 0.000 |
+| arctic-embed-xs only | multi-hop | 127 | 0.260 | 0.690 | 0.281 | 0.387 | 0.306 | 0.532 | 0.000 |
+| arctic-embed-xs only | open-domain | 48 | 0.404 | 0.707 | 0.248 | 0.313 | 0.200 | 0.491 | 0.000 |
+| arctic-embed-xs only | single-hop | 418 | 0.852 | 0.933 | 0.569 | 0.675 | 0.498 | 0.765 | 0.000 |
+| arctic-embed-xs only | temporal | 169 | 0.738 | 0.881 | 0.600 | 0.682 | 0.529 | 0.790 | 0.000 |
+| words + bge-small | adversarial | 215 | 0.935 | 0.986 | 0.486 | 0.642 | 0.364 | 0.833 | 0.000 |
+| words + bge-small | multi-hop | 127 | 0.323 | 0.767 | 0.383 | 0.481 | 0.400 | 0.670 | 0.000 |
+| words + bge-small | open-domain | 48 | 0.574 | 0.747 | 0.319 | 0.418 | 0.285 | 0.582 | 0.000 |
+| words + bge-small | single-hop | 418 | 0.952 | 0.976 | 0.780 | 0.864 | 0.664 | 0.916 | 0.000 |
+| words + bge-small | temporal | 169 | 0.881 | 0.971 | 0.741 | 0.822 | 0.659 | 0.910 | 0.000 |
+| bge-small only | adversarial | 215 | 0.740 | 0.870 | 0.128 | 0.247 | 0.124 | 0.502 | 0.000 |
+| bge-small only | multi-hop | 127 | 0.283 | 0.736 | 0.333 | 0.427 | 0.324 | 0.596 | 0.000 |
+| bge-small only | open-domain | 48 | 0.447 | 0.611 | 0.181 | 0.324 | 0.170 | 0.543 | 0.000 |
+| bge-small only | single-hop | 418 | 0.813 | 0.907 | 0.540 | 0.628 | 0.449 | 0.792 | 0.000 |
+| bge-small only | temporal | 169 | 0.750 | 0.896 | 0.595 | 0.678 | 0.510 | 0.800 | 0.000 |
+| words + bge-small, order only | adversarial | 215 | 0.949 | 0.991 | 0.570 | 0.723 | 0.424 | 0.788 | 0.000 |
+| words + bge-small, order only | multi-hop | 127 | 0.331 | 0.725 | 0.365 | 0.437 | 0.382 | 0.533 | 0.008 |
+| words + bge-small, order only | open-domain | 48 | 0.468 | 0.642 | 0.303 | 0.333 | 0.244 | 0.348 | 0.062 |
+| words + bge-small, order only | single-hop | 418 | 0.947 | 0.974 | 0.738 | 0.783 | 0.632 | 0.805 | 0.000 |
+| words + bge-small, order only | temporal | 169 | 0.851 | 0.956 | 0.706 | 0.790 | 0.650 | 0.823 | 0.006 |
+| words + bge-small, RRF | adversarial | 215 | 0.926 | 0.991 | 0.537 | 0.728 | 0.389 | 0.874 | 0.000 |
+| words + bge-small, RRF | multi-hop | 127 | 0.362 | 0.777 | 0.372 | 0.478 | 0.402 | 0.649 | 0.000 |
+| words + bge-small, RRF | open-domain | 48 | 0.468 | 0.739 | 0.308 | 0.377 | 0.258 | 0.526 | 0.000 |
+| words + bge-small, RRF | single-hop | 418 | 0.950 | 0.981 | 0.766 | 0.857 | 0.647 | 0.927 | 0.000 |
+| words + bge-small, RRF | temporal | 169 | 0.869 | 0.963 | 0.723 | 0.805 | 0.633 | 0.913 | 0.000 |
 | FTS5 baseline | adversarial | 215 | 0.888 | 0.949 | 0.535 | 0.633 | 0.459 | 0.633 | 0.000 |
 | FTS5 baseline | multi-hop | 127 | 0.173 | 0.629 | 0.110 | 0.179 | 0.126 | 0.179 | 0.000 |
 | FTS5 baseline | open-domain | 48 | 0.319 | 0.627 | 0.131 | 0.164 | 0.126 | 0.164 | 0.000 |
@@ -787,101 +885,120 @@ Milliseconds per history (ingest, without computing vectors) and per question wi
 
 | arm | settings | questions | any@1 | any@5 | all@1 | all@3 | all@5 | all@10 | share@5 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 778 | 0.661 | 0.895 | 0.547 | 0.724 | 0.766 | 0.853 | 0.830 | 0.764 | 0.779 |
-| lexical + recency | current | 778 | 0.657 | 0.895 | 0.545 | 0.724 | 0.766 | 0.849 | 0.830 | 0.761 | 0.777 |
-| lexical + recency + graph | current | 778 | 0.666 | 0.911 | 0.552 | 0.734 | 0.779 | 0.867 | 0.844 | 0.773 | 0.790 |
-| lexical + recency + static | current | 778 | 0.663 | 0.897 | 0.546 | 0.726 | 0.768 | 0.853 | 0.830 | 0.766 | 0.780 |
-| static only | current | 778 | 0.329 | 0.635 | 0.267 | 0.417 | 0.525 | 0.689 | 0.572 | 0.470 | 0.513 |
-| lexical + recency + transformer | current | 778 | 0.667 | 0.895 | 0.551 | 0.726 | 0.769 | 0.853 | 0.830 | 0.768 | 0.782 |
-| transformer only | current | 778 | 0.385 | 0.726 | 0.319 | 0.511 | 0.600 | 0.721 | 0.657 | 0.537 | 0.576 |
+| lexical | current | 778 | 0.670 | 0.899 | 0.557 | 0.729 | 0.775 | 0.855 | 0.835 | 0.773 | 0.786 |
+| lexical + recency | current | 778 | 0.666 | 0.898 | 0.556 | 0.728 | 0.778 | 0.855 | 0.835 | 0.770 | 0.785 |
+| words (default without vectors) | current | 778 | 0.724 | 0.921 | 0.603 | 0.751 | 0.800 | 0.867 | 0.858 | 0.811 | 0.816 |
+| words + graph | current | 778 | 0.728 | 0.925 | 0.606 | 0.752 | 0.803 | 0.871 | 0.861 | 0.814 | 0.819 |
+| words + static | current | 778 | 0.657 | 0.898 | 0.555 | 0.710 | 0.766 | 0.862 | 0.829 | 0.765 | 0.781 |
+| static only | current | 778 | 0.328 | 0.632 | 0.267 | 0.395 | 0.512 | 0.666 | 0.567 | 0.464 | 0.503 |
+| words + arctic-embed-xs | current | 778 | 0.734 | 0.928 | 0.608 | 0.760 | 0.804 | 0.894 | 0.864 | 0.821 | 0.831 |
+| arctic-embed-xs only | current | 778 | 0.554 | 0.834 | 0.448 | 0.636 | 0.711 | 0.817 | 0.771 | 0.679 | 0.705 |
+| words + bge-small | current | 778 | 0.734 | 0.943 | 0.604 | 0.764 | 0.825 | 0.902 | 0.884 | 0.821 | 0.835 |
+| bge-small only | current | 778 | 0.498 | 0.818 | 0.394 | 0.601 | 0.701 | 0.837 | 0.756 | 0.638 | 0.678 |
+| words + bge-small, order only | current | 778 | 0.725 | 0.919 | 0.595 | 0.756 | 0.804 | 0.871 | 0.860 | 0.811 | 0.819 |
+| words + bge-small, RRF | current | 778 | 0.677 | 0.937 | 0.560 | 0.747 | 0.815 | 0.902 | 0.875 | 0.788 | 0.812 |
 | FTS5 baseline | fixed | 778 | 0.551 | 0.835 | 0.459 | 0.617 | 0.711 | 0.803 | 0.766 | 0.675 | 0.696 |
-| lexical | untuned | 778 | 0.655 | 0.885 | 0.541 | 0.719 | 0.763 | 0.834 | 0.823 | 0.755 | 0.767 |
-| lexical + recency | untuned | 778 | 0.655 | 0.885 | 0.541 | 0.717 | 0.763 | 0.832 | 0.823 | 0.755 | 0.767 |
-| lexical + recency + graph | untuned | 778 | 0.658 | 0.901 | 0.542 | 0.723 | 0.775 | 0.854 | 0.837 | 0.762 | 0.777 |
-| lexical + recency + static | untuned | 778 | 0.573 | 0.872 | 0.468 | 0.675 | 0.748 | 0.832 | 0.807 | 0.700 | 0.725 |
-| static only | untuned | 778 | 0.329 | 0.635 | 0.267 | 0.417 | 0.525 | 0.689 | 0.572 | 0.470 | 0.513 |
-| lexical + recency + transformer | untuned | 778 | 0.577 | 0.899 | 0.475 | 0.694 | 0.765 | 0.835 | 0.831 | 0.712 | 0.737 |
-| transformer only | untuned | 778 | 0.385 | 0.726 | 0.319 | 0.511 | 0.600 | 0.721 | 0.657 | 0.538 | 0.576 |
 
 #### turns, development half
 
 | arm | settings | questions | any@1 | any@5 | all@5 | all@10 | share@1 | share@3 | share@5 | share@10 | MRR | nDCG@10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 778 | 0.348 | 0.590 | 0.483 | 0.554 | 0.309 | 0.469 | 0.530 | 0.615 | 0.459 | 0.474 |
-| lexical + recency | current | 778 | 0.348 | 0.591 | 0.483 | 0.552 | 0.309 | 0.472 | 0.531 | 0.614 | 0.459 | 0.474 |
-| lexical + recency + graph | current | 778 | 0.351 | 0.590 | 0.481 | 0.550 | 0.312 | 0.472 | 0.529 | 0.611 | 0.460 | 0.474 |
-| lexical + recency + static | current | 778 | 0.341 | 0.592 | 0.484 | 0.552 | 0.301 | 0.472 | 0.532 | 0.613 | 0.456 | 0.471 |
-| static only | current | 778 | 0.099 | 0.241 | 0.197 | 0.246 | 0.091 | 0.168 | 0.217 | 0.271 | 0.165 | 0.177 |
-| lexical + recency + transformer | current | 778 | 0.342 | 0.595 | 0.486 | 0.556 | 0.301 | 0.469 | 0.534 | 0.617 | 0.456 | 0.472 |
-| transformer only | current | 778 | 0.112 | 0.266 | 0.214 | 0.268 | 0.100 | 0.204 | 0.236 | 0.298 | 0.191 | 0.200 |
+| lexical | current | 778 | 0.434 | 0.644 | 0.514 | 0.591 | 0.385 | 0.525 | 0.573 | 0.655 | 0.533 | 0.537 |
+| lexical + recency | current | 778 | 0.437 | 0.644 | 0.514 | 0.590 | 0.389 | 0.528 | 0.573 | 0.653 | 0.534 | 0.538 |
+| words (default without vectors) | current | 778 | 0.472 | 0.705 | 0.560 | 0.623 | 0.417 | 0.568 | 0.626 | 0.694 | 0.575 | 0.577 |
+| words + graph | current | 778 | 0.471 | 0.702 | 0.559 | 0.623 | 0.416 | 0.567 | 0.624 | 0.694 | 0.573 | 0.576 |
+| words + static | current | 778 | 0.405 | 0.663 | 0.525 | 0.592 | 0.362 | 0.529 | 0.584 | 0.656 | 0.521 | 0.527 |
+| static only | current | 778 | 0.170 | 0.333 | 0.271 | 0.332 | 0.152 | 0.234 | 0.297 | 0.367 | 0.249 | 0.257 |
+| words + arctic-embed-xs | current | 778 | 0.474 | 0.733 | 0.585 | 0.684 | 0.414 | 0.587 | 0.654 | 0.753 | 0.594 | 0.604 |
+| arctic-embed-xs only | current | 778 | 0.342 | 0.590 | 0.459 | 0.532 | 0.292 | 0.448 | 0.516 | 0.600 | 0.458 | 0.461 |
+| words + bge-small | current | 778 | 0.479 | 0.761 | 0.609 | 0.692 | 0.418 | 0.595 | 0.679 | 0.760 | 0.598 | 0.610 |
+| bge-small only | current | 778 | 0.307 | 0.556 | 0.439 | 0.532 | 0.261 | 0.416 | 0.491 | 0.597 | 0.426 | 0.439 |
+| words + bge-small, order only | current | 778 | 0.474 | 0.716 | 0.572 | 0.618 | 0.413 | 0.582 | 0.638 | 0.686 | 0.577 | 0.578 |
+| words + bge-small, RRF | current | 778 | 0.431 | 0.738 | 0.603 | 0.697 | 0.375 | 0.587 | 0.664 | 0.762 | 0.570 | 0.590 |
 | FTS5 baseline | fixed | 778 | 0.239 | 0.461 | 0.377 | 0.445 | 0.213 | 0.356 | 0.412 | 0.492 | 0.344 | 0.357 |
-| lexical | untuned | 778 | 0.339 | 0.547 | 0.434 | 0.470 | 0.301 | 0.442 | 0.485 | 0.532 | 0.430 | 0.434 |
-| lexical + recency | untuned | 778 | 0.341 | 0.547 | 0.434 | 0.468 | 0.302 | 0.445 | 0.485 | 0.531 | 0.430 | 0.434 |
-| lexical + recency + graph | untuned | 778 | 0.341 | 0.547 | 0.434 | 0.470 | 0.302 | 0.446 | 0.485 | 0.532 | 0.430 | 0.434 |
-| lexical + recency + static | untuned | 778 | 0.245 | 0.508 | 0.401 | 0.459 | 0.217 | 0.377 | 0.450 | 0.517 | 0.357 | 0.377 |
-| static only | untuned | 778 | 0.099 | 0.227 | 0.185 | 0.223 | 0.091 | 0.166 | 0.203 | 0.248 | 0.157 | 0.168 |
-| lexical + recency + transformer | untuned | 778 | 0.255 | 0.532 | 0.423 | 0.475 | 0.223 | 0.415 | 0.474 | 0.531 | 0.372 | 0.394 |
-| transformer only | untuned | 778 | 0.112 | 0.253 | 0.203 | 0.234 | 0.100 | 0.196 | 0.224 | 0.260 | 0.180 | 0.185 |
 
 #### delivered, development half
 
 | arm | settings | questions | ask any | ask share | ask characters | ask nothing | ask foreign nothing | inject any | inject characters | inject nothing | inject foreign nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | current | 778 | 0.685 | 0.615 | 1404 | 0.006 | 0.111 | 0.225 | 122 | 0.657 | 1.000 |
-| lexical + recency | current | 778 | 0.685 | 0.614 | 1404 | 0.006 | 0.111 | 0.225 | 122 | 0.657 | 1.000 |
-| lexical + recency + graph | current | 778 | 0.681 | 0.611 | 1415 | 0.001 | 0.111 | 0.227 | 156 | 0.536 | 1.000 |
-| lexical + recency + static | current | 778 | 0.681 | 0.613 | 1404 | 0.006 | 0.111 | 0.225 | 122 | 0.657 | 1.000 |
-| static only | current | 778 | 0.303 | 0.271 | 982 | 0.000 | 0.000 | 0.303 | 982 | 0.000 | 0.000 |
-| lexical + recency + transformer | current | 778 | 0.686 | 0.617 | 1412 | 0.006 | 0.111 | 0.225 | 122 | 0.657 | 1.000 |
-| transformer only | current | 778 | 0.335 | 0.298 | 1458 | 0.000 | 0.000 | 0.335 | 1458 | 0.000 | 0.000 |
+| lexical | current | 778 | 0.783 | 0.713 | 3229 | 0.000 | 0.086 | 0.243 | 139 | 0.640 | 1.000 |
+| lexical + recency | current | 778 | 0.786 | 0.716 | 3229 | 0.000 | 0.086 | 0.243 | 139 | 0.640 | 1.000 |
+| words (default without vectors) | current | 778 | 0.843 | 0.780 | 3657 | 0.000 | 0.086 | 0.243 | 139 | 0.640 | 1.000 |
+| words + graph | current | 778 | 0.843 | 0.779 | 3664 | 0.000 | 0.086 | 0.245 | 174 | 0.536 | 1.000 |
+| words + static | current | 778 | 0.867 | 0.790 | 3974 | 0.000 | 0.000 | 0.243 | 139 | 0.640 | 1.000 |
+| static only | current | 778 | 0.672 | 0.592 | 3974 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + arctic-embed-xs | current | 778 | 0.907 | 0.841 | 3970 | 0.000 | 0.000 | 0.243 | 139 | 0.640 | 1.000 |
+| arctic-embed-xs only | current | 778 | 0.812 | 0.738 | 3972 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small | current | 778 | 0.914 | 0.852 | 3970 | 0.000 | 0.000 | 0.243 | 139 | 0.640 | 1.000 |
+| bge-small only | current | 778 | 0.830 | 0.756 | 3969 | 0.000 | 0.000 | 0.000 | 0 | 1.000 | 1.000 |
+| words + bge-small, order only | current | 778 | 0.795 | 0.725 | 3228 | 0.000 | 0.086 | 0.243 | 139 | 0.640 | 1.000 |
+| words + bge-small, RRF | current | 778 | 0.924 | 0.864 | 3970 | 0.000 | 0.000 | 0.243 | 139 | 0.640 | 1.000 |
 | FTS5 baseline | fixed | 778 | 0.546 | 0.492 | 1369 | 0.000 | - | - | - | - | - |
-| lexical | untuned | 778 | 0.604 | 0.532 | 1315 | 0.008 | 0.147 | 0.392 | 314 | 0.343 | 0.958 |
-| lexical + recency | untuned | 778 | 0.603 | 0.531 | 1315 | 0.008 | 0.147 | 0.392 | 314 | 0.343 | 0.958 |
-| lexical + recency + graph | untuned | 778 | 0.604 | 0.532 | 1344 | 0.003 | 0.147 | 0.394 | 347 | 0.260 | 0.958 |
-| lexical + recency + static | untuned | 778 | 0.588 | 0.517 | 1392 | 0.008 | 0.147 | 0.392 | 317 | 0.343 | 0.958 |
-| static only | untuned | 778 | 0.283 | 0.248 | 976 | 0.000 | 0.000 | 0.283 | 976 | 0.000 | 0.000 |
-| lexical + recency + transformer | untuned | 778 | 0.601 | 0.531 | 1409 | 0.008 | 0.147 | 0.394 | 317 | 0.343 | 0.958 |
-| transformer only | untuned | 778 | 0.295 | 0.260 | 1453 | 0.000 | 0.000 | 0.295 | 1453 | 0.000 | 0.000 |
 
 #### by question type, development half
 
 | arm | type | questions | session all@5 | session share@10 | turn share@5 | turn share@10 | turn nDCG@10 | ask share | ask nothing |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| lexical | adversarial | 231 | 0.974 | 0.983 | 0.628 | 0.723 | 0.536 | 0.723 | 0.000 |
-| lexical | multi-hop | 155 | 0.316 | 0.770 | 0.221 | 0.348 | 0.262 | 0.348 | 0.006 |
-| lexical | open-domain | 48 | 0.444 | 0.611 | 0.294 | 0.370 | 0.259 | 0.370 | 0.021 |
-| lexical | single-hop | 423 | 0.931 | 0.969 | 0.612 | 0.688 | 0.525 | 0.688 | 0.005 |
-| lexical | temporal | 152 | 0.862 | 0.918 | 0.689 | 0.753 | 0.610 | 0.753 | 0.007 |
-| lexical + recency | adversarial | 231 | 0.970 | 0.983 | 0.628 | 0.723 | 0.536 | 0.723 | 0.000 |
-| lexical + recency | multi-hop | 155 | 0.316 | 0.764 | 0.224 | 0.347 | 0.261 | 0.347 | 0.006 |
-| lexical + recency | open-domain | 48 | 0.444 | 0.611 | 0.294 | 0.359 | 0.256 | 0.359 | 0.021 |
-| lexical + recency | single-hop | 423 | 0.931 | 0.969 | 0.612 | 0.688 | 0.526 | 0.688 | 0.005 |
-| lexical + recency | temporal | 152 | 0.862 | 0.911 | 0.689 | 0.753 | 0.610 | 0.753 | 0.007 |
-| lexical + recency + graph | adversarial | 231 | 0.970 | 0.983 | 0.628 | 0.723 | 0.536 | 0.723 | 0.000 |
-| lexical + recency + graph | multi-hop | 155 | 0.316 | 0.771 | 0.224 | 0.345 | 0.260 | 0.345 | 0.000 |
-| lexical + recency + graph | open-domain | 48 | 0.444 | 0.611 | 0.294 | 0.359 | 0.256 | 0.359 | 0.021 |
-| lexical + recency + graph | single-hop | 423 | 0.948 | 0.986 | 0.609 | 0.686 | 0.527 | 0.686 | 0.000 |
-| lexical + recency + graph | temporal | 152 | 0.882 | 0.951 | 0.689 | 0.747 | 0.608 | 0.747 | 0.000 |
-| lexical + recency + static | adversarial | 231 | 0.970 | 0.987 | 0.641 | 0.719 | 0.533 | 0.719 | 0.000 |
-| lexical + recency + static | multi-hop | 155 | 0.316 | 0.767 | 0.222 | 0.345 | 0.258 | 0.345 | 0.006 |
-| lexical + recency + static | open-domain | 48 | 0.444 | 0.619 | 0.294 | 0.370 | 0.268 | 0.370 | 0.021 |
-| lexical + recency + static | single-hop | 423 | 0.934 | 0.972 | 0.614 | 0.686 | 0.523 | 0.686 | 0.005 |
-| lexical + recency + static | temporal | 152 | 0.862 | 0.911 | 0.689 | 0.753 | 0.603 | 0.753 | 0.007 |
-| static only | adversarial | 231 | 0.632 | 0.788 | 0.286 | 0.411 | 0.261 | 0.411 | 0.000 |
-| static only | multi-hop | 155 | 0.090 | 0.511 | 0.049 | 0.076 | 0.054 | 0.076 | 0.000 |
-| static only | open-domain | 48 | 0.289 | 0.663 | 0.080 | 0.169 | 0.100 | 0.169 | 0.000 |
-| static only | single-hop | 423 | 0.674 | 0.837 | 0.273 | 0.329 | 0.210 | 0.329 | 0.000 |
-| static only | temporal | 152 | 0.625 | 0.807 | 0.271 | 0.338 | 0.230 | 0.338 | 0.000 |
-| lexical + recency + transformer | adversarial | 231 | 0.970 | 0.983 | 0.652 | 0.723 | 0.537 | 0.723 | 0.000 |
-| lexical + recency + transformer | multi-hop | 155 | 0.323 | 0.764 | 0.225 | 0.342 | 0.258 | 0.342 | 0.006 |
-| lexical + recency + transformer | open-domain | 48 | 0.444 | 0.619 | 0.306 | 0.370 | 0.260 | 0.370 | 0.021 |
-| lexical + recency + transformer | single-hop | 423 | 0.936 | 0.972 | 0.619 | 0.693 | 0.525 | 0.693 | 0.005 |
-| lexical + recency + transformer | temporal | 152 | 0.855 | 0.911 | 0.682 | 0.758 | 0.602 | 0.758 | 0.007 |
-| transformer only | adversarial | 231 | 0.697 | 0.823 | 0.355 | 0.424 | 0.289 | 0.424 | 0.000 |
-| transformer only | multi-hop | 155 | 0.194 | 0.652 | 0.064 | 0.090 | 0.067 | 0.090 | 0.000 |
-| transformer only | open-domain | 48 | 0.489 | 0.711 | 0.174 | 0.185 | 0.128 | 0.185 | 0.000 |
-| transformer only | single-hop | 423 | 0.726 | 0.844 | 0.267 | 0.347 | 0.231 | 0.347 | 0.000 |
-| transformer only | temporal | 152 | 0.697 | 0.821 | 0.346 | 0.407 | 0.272 | 0.407 | 0.000 |
+| lexical | adversarial | 231 | 0.939 | 0.970 | 0.502 | 0.641 | 0.431 | 0.749 | 0.000 |
+| lexical | multi-hop | 155 | 0.348 | 0.763 | 0.293 | 0.410 | 0.320 | 0.520 | 0.000 |
+| lexical | open-domain | 48 | 0.422 | 0.617 | 0.306 | 0.400 | 0.314 | 0.422 | 0.000 |
+| lexical | single-hop | 423 | 0.927 | 0.972 | 0.639 | 0.715 | 0.584 | 0.771 | 0.000 |
+| lexical | temporal | 152 | 0.895 | 0.938 | 0.754 | 0.811 | 0.696 | 0.836 | 0.000 |
+| lexical + recency | adversarial | 231 | 0.939 | 0.970 | 0.500 | 0.645 | 0.432 | 0.749 | 0.000 |
+| lexical + recency | multi-hop | 155 | 0.361 | 0.765 | 0.290 | 0.410 | 0.318 | 0.520 | 0.000 |
+| lexical + recency | open-domain | 48 | 0.422 | 0.617 | 0.306 | 0.400 | 0.316 | 0.422 | 0.000 |
+| lexical + recency | single-hop | 423 | 0.927 | 0.972 | 0.639 | 0.713 | 0.587 | 0.775 | 0.000 |
+| lexical + recency | temporal | 152 | 0.895 | 0.938 | 0.758 | 0.811 | 0.695 | 0.836 | 0.000 |
+| words (default without vectors) | adversarial | 231 | 0.948 | 0.970 | 0.569 | 0.727 | 0.441 | 0.861 | 0.000 |
+| words (default without vectors) | multi-hop | 155 | 0.387 | 0.767 | 0.320 | 0.427 | 0.334 | 0.565 | 0.000 |
+| words (default without vectors) | open-domain | 48 | 0.422 | 0.635 | 0.350 | 0.400 | 0.338 | 0.456 | 0.000 |
+| words (default without vectors) | single-hop | 423 | 0.953 | 0.983 | 0.707 | 0.775 | 0.640 | 0.872 | 0.000 |
+| words (default without vectors) | temporal | 152 | 0.908 | 0.951 | 0.794 | 0.825 | 0.719 | 0.840 | 0.000 |
+| words + graph | adversarial | 231 | 0.957 | 0.974 | 0.565 | 0.727 | 0.434 | 0.857 | 0.000 |
+| words + graph | multi-hop | 155 | 0.387 | 0.767 | 0.317 | 0.427 | 0.334 | 0.565 | 0.000 |
+| words + graph | open-domain | 48 | 0.422 | 0.635 | 0.350 | 0.400 | 0.338 | 0.444 | 0.000 |
+| words + graph | single-hop | 423 | 0.955 | 0.986 | 0.704 | 0.775 | 0.639 | 0.872 | 0.000 |
+| words + graph | temporal | 152 | 0.914 | 0.964 | 0.794 | 0.825 | 0.716 | 0.840 | 0.000 |
+| words + static | adversarial | 231 | 0.900 | 0.948 | 0.344 | 0.494 | 0.272 | 0.792 | 0.000 |
+| words + static | multi-hop | 155 | 0.297 | 0.759 | 0.274 | 0.378 | 0.284 | 0.564 | 0.000 |
+| words + static | open-domain | 48 | 0.444 | 0.691 | 0.328 | 0.411 | 0.322 | 0.504 | 0.000 |
+| words + static | single-hop | 423 | 0.931 | 0.974 | 0.667 | 0.733 | 0.588 | 0.865 | 0.000 |
+| words + static | temporal | 152 | 0.882 | 0.955 | 0.747 | 0.797 | 0.668 | 0.895 | 0.000 |
+| static only | adversarial | 231 | 0.632 | 0.810 | 0.102 | 0.132 | 0.077 | 0.340 | 0.000 |
+| static only | multi-hop | 155 | 0.077 | 0.500 | 0.090 | 0.140 | 0.100 | 0.351 | 0.000 |
+| static only | open-domain | 48 | 0.311 | 0.596 | 0.163 | 0.163 | 0.120 | 0.415 | 0.000 |
+| static only | single-hop | 423 | 0.648 | 0.818 | 0.346 | 0.429 | 0.297 | 0.656 | 0.000 |
+| static only | temporal | 152 | 0.638 | 0.788 | 0.411 | 0.487 | 0.344 | 0.708 | 0.000 |
+| words + arctic-embed-xs | adversarial | 231 | 0.909 | 0.957 | 0.390 | 0.539 | 0.309 | 0.755 | 0.000 |
+| words + arctic-embed-xs | multi-hop | 155 | 0.400 | 0.821 | 0.332 | 0.489 | 0.388 | 0.644 | 0.000 |
+| words + arctic-embed-xs | open-domain | 48 | 0.489 | 0.730 | 0.411 | 0.498 | 0.397 | 0.606 | 0.000 |
+| words + arctic-embed-xs | single-hop | 423 | 0.946 | 0.988 | 0.734 | 0.838 | 0.658 | 0.913 | 0.000 |
+| words + arctic-embed-xs | temporal | 152 | 0.914 | 0.974 | 0.828 | 0.859 | 0.734 | 0.909 | 0.000 |
+| arctic-embed-xs only | adversarial | 231 | 0.749 | 0.874 | 0.149 | 0.210 | 0.133 | 0.338 | 0.000 |
+| arctic-embed-xs only | multi-hop | 155 | 0.329 | 0.763 | 0.281 | 0.394 | 0.314 | 0.556 | 0.000 |
+| arctic-embed-xs only | open-domain | 48 | 0.511 | 0.672 | 0.350 | 0.415 | 0.299 | 0.550 | 0.000 |
+| arctic-embed-xs only | single-hop | 423 | 0.823 | 0.924 | 0.561 | 0.651 | 0.485 | 0.799 | 0.000 |
+| arctic-embed-xs only | temporal | 152 | 0.849 | 0.898 | 0.679 | 0.721 | 0.593 | 0.809 | 0.000 |
+| words + bge-small | adversarial | 231 | 0.926 | 0.974 | 0.418 | 0.621 | 0.340 | 0.807 | 0.000 |
+| words + bge-small | multi-hop | 155 | 0.432 | 0.846 | 0.387 | 0.495 | 0.383 | 0.661 | 0.000 |
+| words + bge-small | open-domain | 48 | 0.467 | 0.780 | 0.485 | 0.561 | 0.443 | 0.630 | 0.000 |
+| words + bge-small | single-hop | 423 | 0.960 | 0.983 | 0.764 | 0.833 | 0.661 | 0.925 | 0.000 |
+| words + bge-small | temporal | 152 | 0.954 | 0.997 | 0.799 | 0.883 | 0.749 | 0.908 | 0.000 |
+| bge-small only | adversarial | 231 | 0.810 | 0.892 | 0.154 | 0.229 | 0.130 | 0.444 | 0.000 |
+| bge-small only | multi-hop | 155 | 0.323 | 0.787 | 0.289 | 0.403 | 0.300 | 0.586 | 0.000 |
+| bge-small only | open-domain | 48 | 0.444 | 0.796 | 0.324 | 0.426 | 0.321 | 0.591 | 0.000 |
+| bge-small only | single-hop | 423 | 0.820 | 0.920 | 0.541 | 0.651 | 0.460 | 0.802 | 0.000 |
+| bge-small only | temporal | 152 | 0.829 | 0.911 | 0.609 | 0.697 | 0.559 | 0.849 | 0.000 |
+| words + bge-small, order only | adversarial | 231 | 0.922 | 0.970 | 0.487 | 0.695 | 0.395 | 0.801 | 0.000 |
+| words + bge-small, order only | multi-hop | 155 | 0.419 | 0.791 | 0.350 | 0.442 | 0.360 | 0.523 | 0.000 |
+| words + bge-small, order only | open-domain | 48 | 0.444 | 0.656 | 0.370 | 0.393 | 0.337 | 0.430 | 0.000 |
+| words + bge-small, order only | single-hop | 423 | 0.943 | 0.983 | 0.714 | 0.757 | 0.627 | 0.786 | 0.000 |
+| words + bge-small, order only | temporal | 152 | 0.914 | 0.938 | 0.798 | 0.826 | 0.733 | 0.846 | 0.000 |
+| words + bge-small, RRF | adversarial | 231 | 0.926 | 0.983 | 0.500 | 0.734 | 0.380 | 0.924 | 0.000 |
+| words + bge-small, RRF | multi-hop | 155 | 0.387 | 0.832 | 0.333 | 0.482 | 0.369 | 0.651 | 0.000 |
+| words + bge-small, RRF | open-domain | 48 | 0.511 | 0.780 | 0.472 | 0.531 | 0.413 | 0.637 | 0.000 |
+| words + bge-small, RRF | single-hop | 423 | 0.957 | 0.993 | 0.756 | 0.858 | 0.646 | 0.948 | 0.000 |
+| words + bge-small, RRF | temporal | 152 | 0.947 | 0.990 | 0.804 | 0.849 | 0.712 | 0.911 | 0.000 |
 | FTS5 baseline | adversarial | 231 | 0.892 | 0.939 | 0.519 | 0.602 | 0.427 | 0.602 | 0.000 |
 | FTS5 baseline | multi-hop | 155 | 0.206 | 0.641 | 0.123 | 0.193 | 0.142 | 0.193 | 0.000 |
 | FTS5 baseline | open-domain | 48 | 0.422 | 0.694 | 0.198 | 0.302 | 0.176 | 0.302 | 0.000 |
@@ -896,82 +1013,90 @@ Mean of the paired differences with a 95% bootstrap interval.
 
 | system | compared with | metric | difference | interval |
 |---|---|---|---:|---:|
-| lexical, current | FTS5 baseline | session.all@5 | +0.096 | +0.070 to +0.122 |
-| lexical, current | FTS5 baseline | turn.share@10 | +0.120 | +0.094 to +0.145 |
-| lexical, current | FTS5 baseline | turn.ndcg@10 | +0.115 | +0.097 to +0.134 |
-| lexical, current | FTS5 baseline | ask.turn.share | +0.120 | +0.094 to +0.145 |
-| lexical, current | lexical, untuned | session.all@5 | +0.012 | +0.003 to +0.021 |
-| lexical, current | lexical, untuned | turn.share@10 | +0.067 | +0.048 to +0.086 |
-| lexical, current | lexical, untuned | turn.ndcg@10 | +0.030 | +0.022 to +0.038 |
-| lexical, current | lexical, untuned | ask.turn.share | +0.067 | +0.048 to +0.086 |
-| lexical + recency, current | FTS5 baseline | session.all@5 | +0.096 | +0.070 to +0.122 |
-| lexical + recency, current | FTS5 baseline | turn.share@10 | +0.120 | +0.094 to +0.145 |
-| lexical + recency, current | FTS5 baseline | turn.ndcg@10 | +0.115 | +0.097 to +0.134 |
-| lexical + recency, current | FTS5 baseline | ask.turn.share | +0.120 | +0.094 to +0.145 |
-| lexical + recency, current | lexical + recency, untuned | session.all@5 | +0.012 | +0.003 to +0.021 |
-| lexical + recency, current | lexical + recency, untuned | turn.share@10 | +0.067 | +0.048 to +0.086 |
-| lexical + recency, current | lexical + recency, untuned | turn.ndcg@10 | +0.030 | +0.022 to +0.038 |
-| lexical + recency, current | lexical + recency, untuned | ask.turn.share | +0.067 | +0.048 to +0.086 |
-| lexical + recency + graph, current | FTS5 baseline | session.all@5 | +0.114 | +0.088 to +0.141 |
-| lexical + recency + graph, current | FTS5 baseline | turn.share@10 | +0.118 | +0.092 to +0.143 |
-| lexical + recency + graph, current | FTS5 baseline | turn.ndcg@10 | +0.115 | +0.096 to +0.134 |
-| lexical + recency + graph, current | FTS5 baseline | ask.turn.share | +0.118 | +0.092 to +0.143 |
-| lexical + recency + graph, current | lexical + recency, current | session.all@5 | +0.018 | +0.009 to +0.029 |
-| lexical + recency + graph, current | lexical + recency, current | turn.share@10 | -0.002 | -0.007 to +0.002 |
-| lexical + recency + graph, current | lexical + recency, current | turn.ndcg@10 | -0.001 | -0.002 to +0.001 |
-| lexical + recency + graph, current | lexical + recency, current | ask.turn.share | -0.002 | -0.007 to +0.002 |
-| lexical + recency + graph, current | lexical + recency + graph, untuned | session.all@5 | +0.011 | +0.000 to +0.021 |
-| lexical + recency + graph, current | lexical + recency + graph, untuned | turn.share@10 | +0.065 | +0.046 to +0.085 |
-| lexical + recency + graph, current | lexical + recency + graph, untuned | turn.ndcg@10 | +0.033 | +0.025 to +0.041 |
-| lexical + recency + graph, current | lexical + recency + graph, untuned | ask.turn.share | +0.065 | +0.046 to +0.085 |
-| lexical + recency + static, current | FTS5 baseline | session.all@5 | +0.091 | +0.064 to +0.117 |
-| lexical + recency + static, current | FTS5 baseline | turn.share@10 | +0.115 | +0.090 to +0.141 |
-| lexical + recency + static, current | FTS5 baseline | turn.ndcg@10 | +0.110 | +0.091 to +0.129 |
-| lexical + recency + static, current | FTS5 baseline | ask.turn.share | +0.115 | +0.090 to +0.141 |
-| lexical + recency + static, current | lexical + recency, current | session.all@5 | -0.005 | -0.012 to +0.000 |
-| lexical + recency + static, current | lexical + recency, current | turn.share@10 | -0.004 | -0.009 to -0.001 |
-| lexical + recency + static, current | lexical + recency, current | turn.ndcg@10 | -0.006 | -0.010 to -0.002 |
-| lexical + recency + static, current | lexical + recency, current | ask.turn.share | -0.004 | -0.009 to -0.001 |
-| lexical + recency + static, current | lexical + recency + static, untuned | session.all@5 | +0.039 | +0.021 to +0.058 |
-| lexical + recency + static, current | lexical + recency + static, untuned | turn.share@10 | +0.112 | +0.088 to +0.137 |
-| lexical + recency + static, current | lexical + recency + static, untuned | turn.ndcg@10 | +0.107 | +0.089 to +0.124 |
-| lexical + recency + static, current | lexical + recency + static, untuned | ask.turn.share | +0.112 | +0.088 to +0.137 |
-| static only, current | FTS5 baseline | session.all@5 | -0.186 | -0.220 to -0.150 |
-| static only, current | FTS5 baseline | turn.share@10 | -0.239 | -0.273 to -0.207 |
-| static only, current | FTS5 baseline | turn.ndcg@10 | -0.192 | -0.217 to -0.167 |
-| static only, current | FTS5 baseline | ask.turn.share | -0.239 | -0.273 to -0.207 |
-| static only, current | lexical + recency, current | session.all@5 | -0.282 | -0.317 to -0.246 |
-| static only, current | lexical + recency, current | turn.share@10 | -0.358 | -0.393 to -0.324 |
-| static only, current | lexical + recency, current | turn.ndcg@10 | -0.308 | -0.335 to -0.281 |
-| static only, current | lexical + recency, current | ask.turn.share | -0.358 | -0.393 to -0.324 |
-| static only, current | static only, untuned | session.all@5 | +0.000 | +0.000 to +0.000 |
-| static only, current | static only, untuned | turn.share@10 | +0.015 | +0.006 to +0.024 |
-| static only, current | static only, untuned | turn.ndcg@10 | +0.006 | +0.002 to +0.009 |
-| static only, current | static only, untuned | ask.turn.share | +0.015 | +0.006 to +0.024 |
-| lexical + recency + transformer, current | FTS5 baseline | session.all@5 | +0.092 | +0.067 to +0.118 |
-| lexical + recency + transformer, current | FTS5 baseline | turn.share@10 | +0.122 | +0.097 to +0.148 |
-| lexical + recency + transformer, current | FTS5 baseline | turn.ndcg@10 | +0.114 | +0.095 to +0.133 |
-| lexical + recency + transformer, current | FTS5 baseline | ask.turn.share | +0.122 | +0.097 to +0.148 |
-| lexical + recency + transformer, current | lexical + recency, current | session.all@5 | -0.004 | -0.013 to +0.004 |
-| lexical + recency + transformer, current | lexical + recency, current | turn.share@10 | +0.003 | -0.003 to +0.009 |
-| lexical + recency + transformer, current | lexical + recency, current | turn.ndcg@10 | -0.002 | -0.006 to +0.003 |
-| lexical + recency + transformer, current | lexical + recency, current | ask.turn.share | +0.003 | -0.003 to +0.009 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | session.all@5 | +0.025 | +0.008 to +0.043 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | turn.share@10 | +0.086 | +0.063 to +0.109 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | turn.ndcg@10 | +0.083 | +0.065 to +0.101 |
-| lexical + recency + transformer, current | lexical + recency + transformer, untuned | ask.turn.share | +0.086 | +0.063 to +0.109 |
-| transformer only, current | FTS5 baseline | session.all@5 | -0.129 | -0.164 to -0.093 |
-| transformer only, current | FTS5 baseline | turn.share@10 | -0.187 | -0.222 to -0.151 |
-| transformer only, current | FTS5 baseline | turn.ndcg@10 | -0.163 | -0.191 to -0.136 |
-| transformer only, current | FTS5 baseline | ask.turn.share | -0.187 | -0.222 to -0.151 |
-| transformer only, current | lexical + recency, current | session.all@5 | -0.225 | -0.259 to -0.191 |
-| transformer only, current | lexical + recency, current | turn.share@10 | -0.306 | -0.340 to -0.271 |
-| transformer only, current | lexical + recency, current | turn.ndcg@10 | -0.279 | -0.306 to -0.251 |
-| transformer only, current | lexical + recency, current | ask.turn.share | -0.306 | -0.340 to -0.271 |
-| transformer only, current | transformer only, untuned | session.all@5 | +0.000 | +0.000 to +0.000 |
-| transformer only, current | transformer only, untuned | turn.share@10 | +0.033 | +0.021 to +0.046 |
-| transformer only, current | transformer only, untuned | turn.ndcg@10 | +0.013 | +0.008 to +0.018 |
-| transformer only, current | transformer only, untuned | ask.turn.share | +0.033 | +0.021 to +0.046 |
+| lexical, current | FTS5 baseline | session.all@5 | +0.083 | +0.055 to +0.111 |
+| lexical, current | FTS5 baseline | turn.share@10 | +0.166 | +0.139 to +0.193 |
+| lexical, current | FTS5 baseline | turn.ndcg@10 | +0.165 | +0.144 to +0.186 |
+| lexical, current | FTS5 baseline | ask.turn.share | +0.232 | +0.203 to +0.261 |
+| lexical + recency, current | FTS5 baseline | session.all@5 | +0.086 | +0.058 to +0.113 |
+| lexical + recency, current | FTS5 baseline | turn.share@10 | +0.161 | +0.134 to +0.189 |
+| lexical + recency, current | FTS5 baseline | turn.ndcg@10 | +0.163 | +0.142 to +0.185 |
+| lexical + recency, current | FTS5 baseline | ask.turn.share | +0.232 | +0.203 to +0.261 |
+| words (default without vectors), current | FTS5 baseline | session.all@5 | +0.100 | +0.074 to +0.128 |
+| words (default without vectors), current | FTS5 baseline | turn.share@10 | +0.206 | +0.178 to +0.234 |
+| words (default without vectors), current | FTS5 baseline | turn.ndcg@10 | +0.202 | +0.181 to +0.224 |
+| words (default without vectors), current | FTS5 baseline | ask.turn.share | +0.289 | +0.259 to +0.319 |
+| words + graph, current | FTS5 baseline | session.all@5 | +0.108 | +0.080 to +0.136 |
+| words + graph, current | FTS5 baseline | turn.share@10 | +0.205 | +0.177 to +0.234 |
+| words + graph, current | FTS5 baseline | turn.ndcg@10 | +0.202 | +0.180 to +0.224 |
+| words + graph, current | FTS5 baseline | ask.turn.share | +0.289 | +0.259 to +0.319 |
+| words + graph, current | words (default without vectors), current | session.all@5 | +0.008 | +0.003 to +0.014 |
+| words + graph, current | words (default without vectors), current | turn.share@10 | -0.000 | -0.004 to +0.003 |
+| words + graph, current | words (default without vectors), current | turn.ndcg@10 | -0.000 | -0.002 to +0.002 |
+| words + graph, current | words (default without vectors), current | ask.turn.share | -0.000 | -0.002 to +0.001 |
+| words + static, current | FTS5 baseline | session.all@5 | +0.078 | +0.050 to +0.107 |
+| words + static, current | FTS5 baseline | turn.share@10 | +0.182 | +0.152 to +0.212 |
+| words + static, current | FTS5 baseline | turn.ndcg@10 | +0.159 | +0.136 to +0.181 |
+| words + static, current | FTS5 baseline | ask.turn.share | +0.303 | +0.272 to +0.334 |
+| words + static, current | words (default without vectors), current | session.all@5 | -0.022 | -0.042 to -0.003 |
+| words + static, current | words (default without vectors), current | turn.share@10 | -0.024 | -0.046 to -0.002 |
+| words + static, current | words (default without vectors), current | turn.ndcg@10 | -0.043 | -0.060 to -0.027 |
+| words + static, current | words (default without vectors), current | ask.turn.share | +0.014 | -0.005 to +0.033 |
+| static only, current | FTS5 baseline | session.all@5 | -0.172 | -0.208 to -0.136 |
+| static only, current | FTS5 baseline | turn.share@10 | -0.129 | -0.162 to -0.096 |
+| static only, current | FTS5 baseline | turn.ndcg@10 | -0.110 | -0.134 to -0.085 |
+| static only, current | FTS5 baseline | ask.turn.share | +0.123 | +0.089 to +0.157 |
+| static only, current | words (default without vectors), current | session.all@5 | -0.272 | -0.307 to -0.237 |
+| static only, current | words (default without vectors), current | turn.share@10 | -0.335 | -0.369 to -0.301 |
+| static only, current | words (default without vectors), current | turn.ndcg@10 | -0.312 | -0.339 to -0.285 |
+| static only, current | words (default without vectors), current | ask.turn.share | -0.166 | -0.198 to -0.135 |
+| words + arctic-embed-xs, current | FTS5 baseline | session.all@5 | +0.100 | +0.070 to +0.130 |
+| words + arctic-embed-xs, current | FTS5 baseline | turn.share@10 | +0.241 | +0.210 to +0.272 |
+| words + arctic-embed-xs, current | FTS5 baseline | turn.ndcg@10 | +0.216 | +0.191 to +0.240 |
+| words + arctic-embed-xs, current | FTS5 baseline | ask.turn.share | +0.338 | +0.305 to +0.370 |
+| words + arctic-embed-xs, current | words (default without vectors), current | session.all@5 | +0.000 | -0.018 to +0.018 |
+| words + arctic-embed-xs, current | words (default without vectors), current | turn.share@10 | +0.035 | +0.012 to +0.058 |
+| words + arctic-embed-xs, current | words (default without vectors), current | turn.ndcg@10 | +0.013 | -0.002 to +0.029 |
+| words + arctic-embed-xs, current | words (default without vectors), current | ask.turn.share | +0.049 | +0.029 to +0.068 |
+| arctic-embed-xs only, current | FTS5 baseline | session.all@5 | +0.014 | -0.018 to +0.047 |
+| arctic-embed-xs only, current | FTS5 baseline | turn.share@10 | +0.120 | +0.084 to +0.155 |
+| arctic-embed-xs only, current | FTS5 baseline | turn.ndcg@10 | +0.097 | +0.069 to +0.125 |
+| arctic-embed-xs only, current | FTS5 baseline | ask.turn.share | +0.229 | +0.193 to +0.264 |
+| arctic-embed-xs only, current | words (default without vectors), current | session.all@5 | -0.086 | -0.113 to -0.059 |
+| arctic-embed-xs only, current | words (default without vectors), current | turn.share@10 | -0.086 | -0.118 to -0.054 |
+| arctic-embed-xs only, current | words (default without vectors), current | turn.ndcg@10 | -0.105 | -0.131 to -0.079 |
+| arctic-embed-xs only, current | words (default without vectors), current | ask.turn.share | -0.060 | -0.091 to -0.032 |
+| words + bge-small, current | FTS5 baseline | session.all@5 | +0.122 | +0.093 to +0.153 |
+| words + bge-small, current | FTS5 baseline | turn.share@10 | +0.277 | +0.246 to +0.309 |
+| words + bge-small, current | FTS5 baseline | turn.ndcg@10 | +0.239 | +0.215 to +0.262 |
+| words + bge-small, current | FTS5 baseline | ask.turn.share | +0.367 | +0.335 to +0.399 |
+| words + bge-small, current | words (default without vectors), current | session.all@5 | +0.022 | +0.003 to +0.042 |
+| words + bge-small, current | words (default without vectors), current | turn.share@10 | +0.071 | +0.050 to +0.094 |
+| words + bge-small, current | words (default without vectors), current | turn.ndcg@10 | +0.037 | +0.022 to +0.051 |
+| words + bge-small, current | words (default without vectors), current | ask.turn.share | +0.078 | +0.059 to +0.098 |
+| bge-small only, current | FTS5 baseline | session.all@5 | +0.003 | -0.030 to +0.036 |
+| bge-small only, current | FTS5 baseline | turn.share@10 | +0.101 | +0.064 to +0.137 |
+| bge-small only, current | FTS5 baseline | turn.ndcg@10 | +0.067 | +0.039 to +0.095 |
+| bge-small only, current | FTS5 baseline | ask.turn.share | +0.260 | +0.223 to +0.296 |
+| bge-small only, current | words (default without vectors), current | session.all@5 | -0.097 | -0.126 to -0.068 |
+| bge-small only, current | words (default without vectors), current | turn.share@10 | -0.105 | -0.138 to -0.071 |
+| bge-small only, current | words (default without vectors), current | turn.ndcg@10 | -0.135 | -0.162 to -0.108 |
+| bge-small only, current | words (default without vectors), current | ask.turn.share | -0.029 | -0.059 to -0.001 |
+| words + bge-small, order only, current | FTS5 baseline | session.all@5 | +0.108 | +0.079 to +0.137 |
+| words + bge-small, order only, current | FTS5 baseline | turn.share@10 | +0.213 | +0.184 to +0.242 |
+| words + bge-small, order only, current | FTS5 baseline | turn.ndcg@10 | +0.213 | +0.190 to +0.237 |
+| words + bge-small, order only, current | FTS5 baseline | ask.turn.share | +0.250 | +0.220 to +0.279 |
+| words + bge-small, order only, current | words (default without vectors), current | session.all@5 | +0.008 | -0.009 to +0.025 |
+| words + bge-small, order only, current | words (default without vectors), current | turn.share@10 | +0.007 | -0.009 to +0.024 |
+| words + bge-small, order only, current | words (default without vectors), current | turn.ndcg@10 | +0.011 | -0.002 to +0.024 |
+| words + bge-small, order only, current | words (default without vectors), current | ask.turn.share | -0.039 | -0.057 to -0.023 |
+| words + bge-small, RRF, current | FTS5 baseline | session.all@5 | +0.118 | +0.091 to +0.146 |
+| words + bge-small, RRF, current | FTS5 baseline | turn.share@10 | +0.266 | +0.235 to +0.298 |
+| words + bge-small, RRF, current | FTS5 baseline | turn.ndcg@10 | +0.222 | +0.198 to +0.245 |
+| words + bge-small, RRF, current | FTS5 baseline | ask.turn.share | +0.367 | +0.334 to +0.398 |
+| words + bge-small, RRF, current | words (default without vectors), current | session.all@5 | +0.018 | +0.001 to +0.037 |
+| words + bge-small, RRF, current | words (default without vectors), current | turn.share@10 | +0.061 | +0.039 to +0.083 |
+| words + bge-small, RRF, current | words (default without vectors), current | turn.ndcg@10 | +0.020 | +0.004 to +0.036 |
+| words + bge-small, RRF, current | words (default without vectors), current | ask.turn.share | +0.078 | +0.058 to +0.097 |
 
 #### Time
 
@@ -979,21 +1104,19 @@ Milliseconds per history (ingest, without computing vectors) and per question wi
 
 | arm | settings | ingest p50 | query p50 | query p95 |
 |---|---|---:|---:|---:|
-| lexical | current | 16.5 | 0.23 | 0.39 |
-| lexical + recency | current | 16.5 | 0.23 | 0.39 |
-| lexical + recency + graph | current | 23.1 | 0.29 | 0.46 |
-| lexical + recency + static | current | 23.5 | 0.31 | 0.47 |
-| static only | current | 23.5 | 0.10 | 0.11 |
-| lexical + recency + transformer | current | 19.0 | 0.31 | 0.47 |
-| transformer only | current | 19.0 | 0.10 | 0.11 |
-| FTS5 baseline | fixed | 4.1 | 0.33 | 0.59 |
-| lexical | untuned | 16.6 | 0.26 | 0.46 |
-| lexical + recency | untuned | 16.6 | 0.26 | 0.46 |
-| lexical + recency + graph | untuned | 23.2 | 0.32 | 0.53 |
-| lexical + recency + static | untuned | 23.2 | 0.35 | 0.54 |
-| static only | untuned | 23.2 | 0.10 | 0.11 |
-| lexical + recency + transformer | untuned | 19.0 | 0.35 | 0.54 |
-| transformer only | untuned | 19.0 | 0.10 | 0.11 |
+| lexical | current | 19.4 | 0.55 | 0.79 |
+| lexical + recency | current | 19.4 | 0.55 | 0.79 |
+| words (default without vectors) | current | 19.4 | 0.66 | 0.94 |
+| words + graph | current | 25.7 | 0.74 | 1.03 |
+| words + static | current | 25.5 | 0.95 | 1.20 |
+| static only | current | 25.5 | 0.13 | 0.15 |
+| words + arctic-embed-xs | current | 22.5 | 0.94 | 1.18 |
+| arctic-embed-xs only | current | 22.5 | 0.12 | 0.14 |
+| words + bge-small | current | 22.1 | 0.92 | 1.16 |
+| bge-small only | current | 22.1 | 0.11 | 0.14 |
+| words + bge-small, order only | current | 22.1 | 0.72 | 0.98 |
+| words + bge-small, RRF | current | 22.1 | 0.92 | 1.16 |
+| FTS5 baseline | fixed | 4.3 | 0.34 | 0.60 |
 
 ### Tuning, development half
 
@@ -1328,7 +1451,8 @@ Gates on evidence, `Mode::Inject`, `evidence_terms` 6, at least 2 terms: best ba
 
 Gates on evidence, `Mode::Inject`, `evidence_terms` 6, at least 3 terms: best balance 0.660.
 
-Gates on similarity, minishlab/potion-retrieval-32M, `Mode::Ask`, `evidence_terms` 6, at least 1 terms: best balance 0.407.
+Gates on similarity, minishlab/potion-retrieval-32M, `Mode::Ask`, `evidence_terms` 6, at least 1 terms: best balance
+0.407.
 
 | gate | longmemeval found | longmemeval foreign nothing | longmemeval unanswerable nothing | locomo found | locomo foreign nothing | locomo unanswerable nothing | mean found | balance |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1351,7 +1475,8 @@ Gates on similarity, minishlab/potion-retrieval-32M, `Mode::Ask`, `evidence_term
 | 1.00 | 0.840 | 0.000 | 0.000 | 0.681 | 0.106 | 0.000 | 0.760 | 0.407 |
 | 1.05 | 0.840 | 0.000 | 0.000 | 0.681 | 0.106 | 0.000 | 0.760 | 0.407 |
 
-Gates on similarity, minishlab/potion-retrieval-32M, `Mode::Inject`, `evidence_terms` 6, at least 1 terms: best balance 0.684.
+Gates on similarity, minishlab/potion-retrieval-32M, `Mode::Inject`, `evidence_terms` 6, at least 1 terms: best
+balance 0.684.
 
 | gate | longmemeval found | longmemeval foreign nothing | longmemeval unanswerable nothing | locomo found | locomo foreign nothing | locomo unanswerable nothing | mean found | balance |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1374,7 +1499,8 @@ Gates on similarity, minishlab/potion-retrieval-32M, `Mode::Inject`, `evidence_t
 | 1.00 | 0.367 | 0.980 | 0.933 | 0.225 | 1.000 | 0.719 | 0.296 | 0.643 |
 | 1.05 | 0.367 | 0.980 | 0.933 | 0.225 | 1.000 | 0.719 | 0.296 | 0.643 |
 
-Gates on similarity, Snowflake/snowflake-arctic-embed-xs, `Mode::Ask`, `evidence_terms` 6, at least 1 terms: best balance 0.402.
+Gates on similarity, Snowflake/snowflake-arctic-embed-xs, `Mode::Ask`, `evidence_terms` 6, at least 1 terms: best
+balance 0.402.
 
 | gate | longmemeval found | longmemeval foreign nothing | longmemeval unanswerable nothing | locomo found | locomo foreign nothing | locomo unanswerable nothing | mean found | balance |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1397,7 +1523,8 @@ Gates on similarity, Snowflake/snowflake-arctic-embed-xs, `Mode::Ask`, `evidence
 | 1.00 | 0.814 | 0.000 | 0.000 | 0.686 | 0.106 | 0.000 | 0.750 | 0.402 |
 | 1.05 | 0.814 | 0.000 | 0.000 | 0.686 | 0.106 | 0.000 | 0.750 | 0.402 |
 
-Gates on similarity, Snowflake/snowflake-arctic-embed-xs, `Mode::Inject`, `evidence_terms` 6, at least 1 terms: best balance 0.671.
+Gates on similarity, Snowflake/snowflake-arctic-embed-xs, `Mode::Inject`, `evidence_terms` 6, at least 1 terms: best
+balance 0.671.
 
 | gate | longmemeval found | longmemeval foreign nothing | longmemeval unanswerable nothing | locomo found | locomo foreign nothing | locomo unanswerable nothing | mean found | balance |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1428,55 +1555,9 @@ Similarity threshold for Snowflake/snowflake-arctic-embed-xs in `Mode::Ask`: non
 
 Similarity threshold for Snowflake/snowflake-arctic-embed-xs in `Mode::Inject`: 0.75.
 
-### Fixtures
-
-- Commit: `8c368b13d5`, sources `d9acae1cc99cf022`
-- Date: 2026-12-24
-- Machine: Apple M5 Ultra, 30 cores, 96 GiB, macOS 27.2.1
-- Compiler: rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
-
-| corpus | vectors | settings | ask recall@5 | ask first | documents recall@5 | documents first | ask nothing | inject recall@5 | inject nothing |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| fixture | none | untuned | 0.900 | 0.750 | 0.949 | 0.898 | 0.400 | 0.688 | 1.000 |
-| fixture | none | current | 0.925 | 0.750 | 0.983 | 0.898 | 0.333 | 0.487 | 1.000 |
-| fixture | none | current, per_source 2 | 0.925 | 0.750 | 0.983 | 0.898 | 0.333 | 0.487 | 1.000 |
-| fixture | none | current, k 60 | 0.925 | 0.750 | 0.983 | 0.898 | 0.333 | 0.487 | 1.000 |
-| fixture | none | current, dense 1 | 0.925 | 0.750 | 0.983 | 0.898 | 0.333 | 0.487 | 1.000 |
-| fixture | none | current, k 60, dense 1 | 0.925 | 0.750 | 0.983 | 0.898 | 0.333 | 0.487 | 1.000 |
-| fixture | minishlab/potion-retrieval-32M | untuned | 0.925 | 0.700 | 0.983 | 0.831 | 0.400 | 0.688 | 1.000 |
-| fixture | minishlab/potion-retrieval-32M | current | 0.925 | 0.762 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | minishlab/potion-retrieval-32M | current, per_source 2 | 0.925 | 0.762 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | minishlab/potion-retrieval-32M | current, k 60 | 0.925 | 0.762 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | minishlab/potion-retrieval-32M | current, dense 1 | 0.925 | 0.725 | 0.983 | 0.864 | 0.333 | 0.487 | 1.000 |
-| fixture | minishlab/potion-retrieval-32M | current, k 60, dense 1 | 0.925 | 0.725 | 0.983 | 0.864 | 0.333 | 0.487 | 1.000 |
-| fixture | Snowflake/snowflake-arctic-embed-xs | untuned | 0.925 | 0.713 | 0.983 | 0.881 | 0.400 | 0.688 | 1.000 |
-| fixture | Snowflake/snowflake-arctic-embed-xs | current | 0.925 | 0.762 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | Snowflake/snowflake-arctic-embed-xs | current, per_source 2 | 0.925 | 0.762 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | Snowflake/snowflake-arctic-embed-xs | current, k 60 | 0.925 | 0.762 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | Snowflake/snowflake-arctic-embed-xs | current, dense 1 | 0.925 | 0.738 | 0.983 | 0.915 | 0.333 | 0.487 | 1.000 |
-| fixture | Snowflake/snowflake-arctic-embed-xs | current, k 60, dense 1 | 0.925 | 0.725 | 0.983 | 0.898 | 0.333 | 0.487 | 1.000 |
-| fixture, mixed | none | untuned | 1.000 | 0.864 | 1.000 | 0.833 | 0.500 | 0.545 | 1.000 |
-| fixture, mixed | none | current | 1.000 | 0.864 | 1.000 | 0.833 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | none | current, per_source 2 | 1.000 | 0.864 | 1.000 | 0.833 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | none | current, k 60 | 1.000 | 0.864 | 1.000 | 0.833 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | none | current, dense 1 | 1.000 | 0.864 | 1.000 | 0.833 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | none | current, k 60, dense 1 | 1.000 | 0.864 | 1.000 | 0.833 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | minishlab/potion-retrieval-32M | untuned | 1.000 | 0.955 | 1.000 | 0.944 | 0.500 | 0.545 | 1.000 |
-| fixture, mixed | minishlab/potion-retrieval-32M | current | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | minishlab/potion-retrieval-32M | current, per_source 2 | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | minishlab/potion-retrieval-32M | current, k 60 | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | minishlab/potion-retrieval-32M | current, dense 1 | 1.000 | 0.955 | 1.000 | 0.944 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | minishlab/potion-retrieval-32M | current, k 60, dense 1 | 1.000 | 0.955 | 1.000 | 0.944 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | Snowflake/snowflake-arctic-embed-xs | untuned | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.545 | 1.000 |
-| fixture, mixed | Snowflake/snowflake-arctic-embed-xs | current | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | Snowflake/snowflake-arctic-embed-xs | current, per_source 2 | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | Snowflake/snowflake-arctic-embed-xs | current, k 60 | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | Snowflake/snowflake-arctic-embed-xs | current, dense 1 | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-| fixture, mixed | Snowflake/snowflake-arctic-embed-xs | current, k 60, dense 1 | 1.000 | 0.909 | 1.000 | 0.889 | 0.500 | 0.773 | 1.000 |
-
 ### Speed
 
-- Commit: `d542534a1f`, sources `ad2776928f5d9fb3`
+- Commit: `d59950fca7`, sources `e7ecb04d93ad7f83`
 - Date: 2026-12-24
 - Machine: Apple M5 Ultra, 30 cores, 96 GiB, macOS 27.2.1
 - Compiler: rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
@@ -1485,17 +1566,25 @@ Latencies are p50 / p95 / p99 in milliseconds.
 
 | passages | system | ingest, passages/s | in batches, passages/s | text, MiB | file, MiB | short query | long query |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 10000 | memoryd | 13103 | 16834 | 6 | 18 | 0.45 / 2.28 / 9.18 | 3.15 / 5.85 / 6.33 |
-| 10000 | FTS5 baseline | 37277 | 82575 | 6 | 15 | 2.84 / 4.25 / 4.68 | 10.80 / 14.87 / 16.13 |
-| 100000 | memoryd | 11027 | 14933 | 58 | 127 | 3.96 / 23.33 / 64.33 | 28.19 / 58.86 / 66.09 |
-| 100000 | FTS5 baseline | 28435 | 63789 | 58 | 105 | 29.67 / 46.22 / 50.09 | 108.74 / 149.61 / 161.79 |
-| 1000000 | memoryd | 10324 | 13960 | 584 | 1204 | 34.74 / 169.08 / 329.91 | 196.53 / 244.88 / 259.65 |
-| 1000000 | FTS5 baseline | 24531 | 49755 | 584 | 979 | 307.02 / 478.89 / 516.85 | 1087.48 / 1490.57 / 1616.67 |
+| 10000 | memoryd | 12794 | 16709 | 6 | 18 | 0.47 / 2.30 / 9.36 | 3.15 / 5.90 / 6.40 |
+| 10000 | FTS5 baseline | 36225 | 79991 | 6 | 15 | 2.76 / 4.26 / 4.65 | 10.72 / 14.84 / 16.16 |
+| 100000 | memoryd | 11070 | 14937 | 58 | 127 | 3.72 / 23.05 / 64.65 | 28.69 / 59.83 / 66.64 |
+| 100000 | FTS5 baseline | 28444 | 63396 | 58 | 105 | 31.03 / 48.13 / 51.95 | 110.77 / 152.94 / 166.23 |
+| 1000000 | memoryd | 10295 | 14020 | 584 | 1204 | 34.69 / 167.08 / 329.76 | 197.93 / 246.44 / 263.23 |
+| 1000000 | FTS5 baseline | 24276 | 49327 | 584 | 979 | 310.95 / 478.84 / 520.24 | 1092.51 / 1498.37 / 1623.52 |
 
-| passages | vectors stored/s | file with vectors, MiB | first dense search, ms | dense search |
-|---:|---:|---:|---:|---:|
-| 10000 | 136847 | 40 | 6.0 | 0.33 / 0.35 / 0.36 |
-| 100000 | 130792 | 324 | 58.9 | 1.36 / 1.44 / 1.46 |
-| 1000000 | 129632 | 3164 | 596.3 | 11.69 / 11.87 / 12.00 |
+| passages | vectors stored/s | file with vectors, MiB | first dense search, ms | dense search | short query and vector | long query and vector | short, vector, reranker |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10000 | 113572 | 40 | 6.0 | 0.35 / 0.37 / 0.40 | 0.85 / 2.78 / 9.63 | 3.58 / 6.35 / 6.99 | 192.82 / 204.81 / 285.03 |
+| 100000 | 127547 | 324 | 57.2 | 1.44 / 1.52 / 1.58 | 5.63 / 25.06 / 66.96 | 30.49 / 61.51 / 69.27 | 199.45 / 215.60 / 264.42 |
+| 1000000 | 124971 | 3164 | 598.6 | 12.31 / 12.73 / 13.17 | 47.89 / 181.93 / 347.92 | 211.24 / 260.12 / 278.37 | 255.16 / 357.61 / 492.72 |
+
+The same text as turns of conversations, words only.
+
+| turns | stored/s | short query | long query |
+|---:|---:|---:|---:|
+| 10000 | 11080 | 1.08 / 3.00 / 9.84 | 3.77 / 6.54 / 7.00 |
+| 100000 | 9772 | 4.48 / 23.68 / 66.22 | 28.80 / 59.20 / 66.20 |
+| 1000000 | 9109 | 36.47 / 170.95 / 329.73 | 201.36 / 252.01 / 269.76 |
 
 <!-- results: end -->
