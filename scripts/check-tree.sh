@@ -26,7 +26,7 @@ max_bytes=$((512 * 1024))
 # The tests of the redaction need keys and tokens that look real.
 secrets_allowed=':!crates/memoryd/src/redact.rs'
 # Licences are quoted as they are, with the addresses of their authors.
-emails_allowed=':!THIRD-PARTY-NOTICES'
+emails_allowed=':(exclude,glob)**/THIRD-PARTY-NOTICES'
 
 all_findings=$(mktemp)
 trap 'rm -f "$all_findings"' EXIT
