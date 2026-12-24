@@ -6,7 +6,7 @@ const { join } = require('node:path')
 const { test } = require('node:test')
 
 const { Store } = require('..')
-const { folder, open } = require('./helpers')
+const { closing, folder, open } = require('./helpers')
 
 const SECRET = 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789'
 
@@ -28,11 +28,9 @@ test('a function redacts every write, also many at a time', async (t) => {
 
   const file = join(directory, 'export.jsonl')
   await store.export(file)
-  const copy = await Store.import(join(directory, 'copy.db'), file, {
-    redaction: (text) => text.replaceAll('[project]', '[name]'),
-  })
+  const redaction = (text) => text.replaceAll('[project]', '[name]')
+  const copy = closing(t, await Store.import(join(directory, 'copy.db'), file, { redaction }))
   assert.equal(await textOf(copy, 'doc:d7#0'), '[name] 7')
-  await copy.close()
 })
 
 test('nothing is stored when the function throws or returns no string', async (t) => {
@@ -71,6 +69,8 @@ test('an open store with a function does not keep the process running', (t) => {
   `
   const path = join(folder(t), 'memory.db')
   assert.equal(execFileSync(process.execPath, ['-e', script, path], { timeout: 20_000, encoding: 'utf8' }), '1\n')
+  // The process has ended without closing the store. The next one to open it finds everything.
+  assert.equal(closing(t, Store.openSync(path)).documentSync('a').text, 'x')
 })
 
 test('the tuning reaches the library', async (t) => {

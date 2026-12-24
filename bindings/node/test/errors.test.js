@@ -7,7 +7,7 @@ const { DatabaseSync } = require('node:sqlite')
 const { test } = require('node:test')
 
 const { MemorydError, Store } = require('..')
-const { folder, lock, open } = require('./helpers')
+const { closing, folder, lock, open } = require('./helpers')
 
 /** Both forms fail the same way. */
 async function fails(call, callSync, code, details) {
@@ -88,7 +88,7 @@ test('each kind of failure has a code and its values', async (t) => {
 test('a file from a newer version is refused', async (t) => {
   const directory = folder(t)
   const path = join(directory, 'memory.db')
-  const store = Store.openSync(path)
+  const store = closing(t, Store.openSync(path))
   const { schemaVersion } = store.statsSync()
   store.closeSync()
   const database = new DatabaseSync(path)
@@ -100,7 +100,7 @@ test('a file from a newer version is refused', async (t) => {
 
 test('a store locked by another writer is busy', async (t) => {
   const { store, directory } = await open(t, { busyTimeout: 20 })
-  const unlock = await lock(join(directory, 'memory.db'))
+  const unlock = await lock(t, join(directory, 'memory.db'))
   const document = { id: 'a', text: 'x' }
   await fails(() => store.putDocument(document), () => store.putDocumentSync(document), 'BUSY', {})
   await unlock()
@@ -124,10 +124,10 @@ test('closing waits for running calls and refuses others', async (t) => {
 
 test('using closes the store', async (t) => {
   const path = join(folder(t), 'memory.db')
-  const first = Store.openSync(path)
+  const first = closing(t, Store.openSync(path))
   first[Symbol.dispose]()
   assert.throws(() => first.statsSync(), { code: 'CLOSED' })
-  const second = Store.openSync(path)
+  const second = closing(t, Store.openSync(path))
   await second[Symbol.asyncDispose]()
   assert.throws(() => second.statsSync(), { code: 'CLOSED' })
 })
@@ -135,7 +135,7 @@ test('using closes the store', async (t) => {
 test('a damaged file is reported as such', async (t) => {
   const directory = folder(t)
   const path = join(directory, 'memory.db')
-  const store = Store.openSync(path)
+  const store = closing(t, Store.openSync(path))
   store.putDocumentSync({ id: 'a', text: 'Herons and lakes. '.repeat(3000) })
   store.closeSync()
   const bytes = readFileSync(path)

@@ -1,30 +1,18 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { readFileSync, rmSync, mkdtempSync } = require('node:fs')
-const { tmpdir } = require('node:os')
+const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
-const { afterEach, beforeEach, test } = require('node:test')
+const { test } = require('node:test')
 
 const { Store } = require('..')
+const { closing, folder, open } = require('./helpers')
 
 const DAY = 24 * 60 * 60 * 1000
 const MARCH = new Date('2026-03-02T09:00:00.123Z')
 
-let directory
-let store
-
-beforeEach(async () => {
-  directory = mkdtempSync(join(tmpdir(), 'memoryd-'))
-  store = await Store.open(join(directory, 'memory.db'))
-})
-
-afterEach(async () => {
-  await store.close()
-  rmSync(directory, { recursive: true, force: true })
-})
-
-test('a document is stored, found, opened and deleted', async () => {
+test('a document is stored, found, opened and deleted', async (t) => {
+  const { store } = await open(t)
   const stored = await store.putDocument({
     id: 'notes/retries.md',
     title: 'Retry policy',
@@ -79,7 +67,8 @@ test('a document is stored, found, opened and deleted', async () => {
   assert.deepEqual(await store.search({ text: 'payments' }), [])
 })
 
-test('several documents are stored together and read back whole', async () => {
+test('several documents are stored together and read back whole', async (t) => {
+  const { store } = await open(t)
   const text = '# One\n\nHerons.\n\n# Two\n\n' + 'Lakes and rivers. '.repeat(100)
   const documents = [
     { id: 'a', text, title: 'Birds', collection: 'nature', time: MARCH, meta: { n: 1 } },
@@ -98,7 +87,8 @@ test('several documents are stored together and read back whole', async () => {
   assert.deepEqual(await store.putDocuments([]), [])
 })
 
-test('meta is stored the way JSON.stringify writes it', async () => {
+test('meta is stored the way JSON.stringify writes it', async (t) => {
+  const { store } = await open(t)
   await store.putDocument({ id: 'a', text: 'x', meta: { at: MARCH, gone: undefined } })
   assert.deepEqual((await store.source('a')).meta, { at: MARCH.toISOString() })
   await store.putDocument({ id: 'b', text: 'x', title: undefined })
@@ -108,7 +98,8 @@ test('meta is stored the way JSON.stringify writes it', async () => {
   assert.throws(() => store.putDocument({ id: 'c', text: 'x', meta: cycle }), TypeError)
 })
 
-test('turns are added once, to a conversation given by id or as an object', async () => {
+test('turns are added once, to a conversation given by id or as an object', async (t) => {
+  const { store } = await open(t)
   const turn = { role: 'user', author: 'mira', time: MARCH, text: 'Move the release to Thursday.' }
   const first = await store.putTurns({ id: 'standup', title: 'Planning', collection: 'heron', meta: [1] }, [turn])
   assert.equal(first.added, 1)
@@ -134,7 +125,8 @@ test('turns are added once, to a conversation given by id or as an object', asyn
   assert.equal(hit.author, 'mira')
 })
 
-test('sources and searches are filtered', async () => {
+test('sources and searches are filtered', async (t) => {
+  const { store } = await open(t)
   await store.putDocument({ id: 'old', text: 'The heron nests early.', collection: 'birds', time: new Date(MARCH - DAY) })
   await store.putDocument({ id: 'new', text: 'The heron nests late.', collection: 'birds', time: MARCH })
   await store.putTurns('chat', [{ role: 'user', text: 'Where is the heron?', time: MARCH }])
@@ -151,7 +143,8 @@ test('sources and searches are filtered', async () => {
   assert.deepEqual(hits.map((hit) => hit.source), ['old'])
 })
 
-test('every option of a query reaches the library', async () => {
+test('every option of a query reaches the library', async (t) => {
+  const { store } = await open(t)
   const sentences = Array.from({ length: 12 }, (_, i) => `The heron was seen at lake number ${i}.`)
   await store.putDocument({ id: 'lakes', text: sentences.join(' ') })
   await store.putDocument({ id: 'other', text: 'Something else entirely.' })
@@ -172,7 +165,8 @@ test('every option of a query reaches the library', async () => {
   close(await fused({ kind: 'weighted', weights: { lexical: 2 } }), 2)
 })
 
-test('vectors are stored, searched and cleared', async () => {
+test('vectors are stored, searched and cleared', async (t) => {
+  const { store } = await open(t)
   await store.putDocument({ id: 'a', title: 'Birds', text: '# Nests\n\nThe heron nests in March.' })
   await store.putDocument({ id: 'b', text: 'Invoices are due on Friday.' })
   const pending = await store.pendingVectors(10)
@@ -217,7 +211,8 @@ test('vectors are stored, searched and cleared', async () => {
   assert.equal((await store.stats()).vectorModel, undefined)
 })
 
-test('the graph keeps states, events and where facts were found', async () => {
+test('the graph keeps states, events and where facts were found', async (t) => {
+  const { store } = await open(t)
   await store.putEntity({ id: 'person:mira', name: 'Mira', kind: 'person', aliases: ['Mi'], attrs: { team: 'core' } })
   await store.declareRelation({ name: 'lives_in', kind: 'state' })
   await store.declareRelation({ name: 'met', kind: 'event', halfLifeDays: 30 })
@@ -272,7 +267,8 @@ test('the graph keeps states, events and where facts were found', async () => {
   assert.equal((await store.deleteSource('standup')).observations, 2)
 })
 
-test('entities are found, linked, merged and deleted', async () => {
+test('entities are found, linked, merged and deleted', async (t) => {
+  const { store } = await open(t)
   await store.putEntity({ id: 'person:mira', name: 'Mira', attrs: { team: 'core' } })
   await store.putEntity({ id: 'person:mv', name: 'Mira Vance', kind: 'person' })
   assert.deepEqual((await store.findEntities('van', 5)).map((entity) => entity.id), ['person:mv'])
@@ -301,7 +297,8 @@ test('entities are found, linked, merged and deleted', async () => {
   assert.equal((await store.deleteEntity('person:mv')).entities, 1)
 })
 
-test('an export can be imported into a new store', async () => {
+test('an export can be imported into a new store', async (t) => {
+  const { store, directory } = await open(t)
   await store.putDocument({ id: 'a', text: 'The heron nests in March.', time: MARCH })
   await store.putVectors('model', [{ reference: 'doc:a#0', vector: new Float32Array([1, 0]) }])
   const file = join(directory, 'export.jsonl')
@@ -310,25 +307,25 @@ test('an export can be imported into a new store', async () => {
   assert.ok(lines.length > 1 && lines.every((line) => typeof JSON.parse(line) === 'object'))
   await assert.rejects(store.export(file), { code: 'IO' })
 
-  const copy = await Store.import(join(directory, 'copy.db'), file)
+  const copy = closing(t, await Store.import(join(directory, 'copy.db'), file))
   assert.deepEqual(await copy.source('a'), await store.source('a'))
   assert.equal((await copy.stats()).vectors, 1)
-  await copy.close()
 })
 
-test('a backup is a complete copy of a store in use', async () => {
+test('a backup is a complete copy of a store in use', async (t) => {
+  const { store, directory } = await open(t)
   await store.putDocument({ id: 'a', text: 'The heron nests in March.' })
   const path = join(directory, 'backup.db')
   await store.backup(path)
   await store.putDocument({ id: 'b', text: 'Later.' })
   await assert.rejects(store.backup(path), { code: 'IO' })
-  const copy = await Store.open(path)
+  const copy = closing(t, await Store.open(path))
   assert.equal((await copy.stats()).documents, 1)
-  await copy.close()
   assert.equal(await store.purge(), true)
 })
 
-test('passage sizes belong to the store', async () => {
+test('passage sizes belong to the store', async (t) => {
+  const { store } = await open(t)
   const text = Array.from({ length: 20 }, (_, i) => `Paragraph ${i} about herons.`).join('\n\n')
   const before = await store.putDocument({ id: 'a', text })
   const sizes = { tail: 10, targetMin: 20, targetMax: 60, max: 100 }
@@ -342,7 +339,8 @@ test('passage sizes belong to the store', async () => {
   await assert.rejects(store.setPassageSizes({ max: 1 }), { code: 'INVALID_INPUT' })
 })
 
-test('stats and languages', async () => {
+test('stats and languages', async (t) => {
+  const { store } = await open(t)
   await store.putDocument({ id: 'a', text: 'Die Rechnungen sind bezahlt.' })
   const { fileBytes, schemaVersion, passageSizes, ...counts } = await store.stats()
   assert.ok(fileBytes > 0 && schemaVersion > 0 && passageSizes.max > 0)
@@ -362,10 +360,10 @@ test('stats and languages', async () => {
   assert.equal((await store.search({ text: 'Rechnung' })).length, 1)
 })
 
-test('the Sync form of every method does the same', () => {
+test('the Sync form of every method does the same', (t) => {
+  const directory = folder(t)
   const file = join(directory, 'export.jsonl')
-  store.closeSync()
-  store = Store.openSync(join(directory, 'sync.db'), { languages: ['en'] })
+  const store = closing(t, Store.openSync(join(directory, 'memory.db'), { languages: ['en'] }))
 
   assert.equal(store.putDocumentSync({ id: 'a', text: 'Mira counts herons.' }).added, 1)
   assert.equal(store.putTurnsSync('chat', [{ role: 'user', text: 'Hello.' }]).added, 1)
@@ -405,10 +403,12 @@ test('the Sync form of every method does the same', () => {
   store.backupSync(join(directory, 'backup.db'))
   assert.equal(store.purgeSync(), true)
   store.exportSync(file)
-  const copy = Store.importSync(join(directory, 'copy.db'), file)
+  const copy = closing(t, Store.importSync(join(directory, 'copy.db'), file))
   assert.equal(copy.statsSync().documents, 1)
   copy.closeSync()
   assert.equal(store.deleteSourceSync('a').passages, 1)
+  store.closeSync()
+  assert.throws(() => store.statsSync(), { code: 'CLOSED' })
 })
 
 test('every method has both forms', () => {
