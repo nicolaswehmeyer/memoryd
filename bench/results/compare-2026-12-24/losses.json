@@ -1,0 +1,15 @@
+{
+ "no_common_word": {
+  "turns": 1192,
+  "without": 242,
+  "fused_brings_back": 53
+ },
+ "against_mem0": {
+  "only_mem0": 213,
+  "only_memoryd": 61,
+  "not_retrieved": 143,
+  "cut_off": 13,
+  "in_the_text": 57,
+  "relative_date": 22
+ }
+}

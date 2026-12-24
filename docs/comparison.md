@@ -9,17 +9,23 @@ loses. [benchmarks.md](benchmarks.md) has the benchmarks, their licences, the me
   on LoCoMo and 0.822 on LongMemEval. A plain combination of BM25 and the same vectors has 0.765 and 0.676. Without
   vectors memoryd has 0.773 and 0.778, but on LongMemEval that combination finds more among the first ten turns, and
   more often every session.
-- **Answers.** A model that reads what memoryd returns with vectors answers as many questions as one that reads the
-  memories of mem0: 0.786 and 0.780 on LoCoMo. On neither benchmark can the two be told apart. Without vectors memoryd
-  was behind on LoCoMo, 0.727, when that was last measured.
-- **Cost of writing.** mem0 calls a language model for every message it stores: 1.90 dollars and 5.4 hours of calls
+- **Answers.** A model reaches an accuracy of 0.786 on LoCoMo when it reads what memoryd returns with vectors, and 0.780
+  when it reads the memories of mem0. On both benchmarks the difference between the two is within the 95% interval of
+  chance. Without vectors memoryd was behind on LoCoMo, at 0.727, when that was last measured.
+- **Cost of writing.** mem0 calls a language model for every message it stores: $1.90 and 5.4 hours of calls
   for the ten conversations of LoCoMo. memoryd calls none, and neither do the other systems here.
+- **Time of a search.** On LoCoMo memoryd searches in about a millisecond. With the time to embed the question on the
+  CPU it takes 16.2 ms, longer than the fused baseline with its model on the GPU (4.4 ms) and MemPalace (8.3 ms).
 - **memoryd loses** without vectors, on dates, on questions that assume something false, and on turns that do not say
   what they are about. See [Where memoryd loses](#where-memoryd-loses).
 
 These numbers are not those the projects publish. The answering model, the judge, the prompt, the amount of context
-and the turns that count differ, and mem0 publishes results of its hosted service, which has parts the open-source
-version lacks.
+and the turns that count differ. The results mem0 publishes are those of its hosted platform, "which includes
+proprietary optimizations not available in the open-source SDK"
+([README of 2.2.1](https://github.com/mem0ai/mem0/blob/v2.2.1/README.md)).
+
+Accuracies and shares are decimals from 0 to 1: 0.786 stands for 78.6%. Every number is rounded to the nearest from the
+[result files](../bench/results/compare-2026-12-24/README.md).
 
 ## What was compared
 
@@ -49,19 +55,26 @@ What each of them is:
 - **Basic Memory** keeps notes as Markdown files that people and agents both edit, with an index over them.
 - **bm25s** and **Chroma** are a library for BM25 and a vector store, here as neutral baselines.
 
-The licences and source trees of the five memory systems, and the licences of the other two, were searched for terms
-that restrict measuring or publishing results. None were found. The hosted service of mem0 was not used.
+We searched the licences and source trees of the five memory systems, and the licences of the other two, for terms that
+restrict measuring or publishing results. We found no such terms; this is not legal advice. The hosted service of mem0
+was not used.
 
 memoryd is the version of commit `33b8894`, the release, with its defaults, in three rows: words only; with vectors of
 `bge-small-en-v1.5`; and with `ms-marco-MiniLM-L6-v2` as a reranker for the first 50 passages besides. Other versions
 are named where they appear: "first version" is commit `6b650f8`, "second version" `ce62a62`, "before the rework"
 `9bc0bde`.
 
+**The models were the full-precision versions**, run by ONNX Runtime. The command line tool downloads 8-bit versions of
+the same models. For `bge-small-en-v1.5` the two were compared on the development halves with an earlier version of the
+search: 4000 characters held 0.792 of the evidence with the 8-bit model and 0.801 with the full one on LoCoMo, and 0.781
+and 0.786 on LongMemEval ([decisions.md](decisions.md#models-of-the-command-line-tool)). Answers and speed were not
+measured with the 8-bit model.
+
 What had to differ from the plain defaults:
 
 - **mem0.** Its default model `gpt-5-mini` has been retired. `gpt-6-luna` ran instead, the replacement on its main
-  branch. Its open-source `add` accepts no date, so every message starts with the date of its session and an
-  instruction explains it. Without that every "yesterday" would have been resolved to 2026. The dates help mem0.
+  branch. Its open-source `add` accepts no date, so every message starts with the date of its session and an instruction
+  explains it. Without that every "yesterday" would have been resolved to 2026. This adaptation favours mem0.
 - **MemPalace** needs `tokenizers` below version 1; a fresh installation fails without it.
 - **LongMemory** has no embedding model by default and uses hashes. The better row has `nomic-embed-text`, the default
   of its Ollama provider. It returns excerpts of turns. In the retrieval tables a whole turn counts for an excerpt,
@@ -71,10 +84,13 @@ What had to differ from the plain defaults:
   4000 characters on LoCoMo was 0.615 instead of 0.620, and a search took 97 ms instead of 19. The tables have the run
   that began with an empty database; on LongMemEval the database grew to those 150.
 
-Not measured: **Graphiti** and **Letta**. Graphiti needs several model calls for every message, where mem0 needs one,
-and a graph database; Letta is an agent that manages its memory and not a store to be searched. Neither fitted into
-the time and the budget. A local model was tried first for mem0 and given up in favour of the hosted one; no result of
-it is reported.
+Not measured, for time and budget: **Graphiti** and **Letta**. Graphiti needs a [graph
+database](https://github.com/getzep/graphiti/blob/25279ec4ce3bb15c31adfd3bcd4f37093de8c099/README.md#installation), and
+its
+[`add_episode`](https://github.com/getzep/graphiti/blob/25279ec4ce3bb15c31adfd3bcd4f37093de8c099/graphiti_core/graphiti.py#L1388)
+calls a model at least twice for a message, for its entities and for its facts. Letta runs agents that [rewrite their
+own memory](https://github.com/letta-ai/letta-code#feature-overview), so its results would also depend on the agent. A
+local model was tried first for mem0 and given up in favour of the hosted one; no result of it is reported.
 
 ## Finding the evidence
 
@@ -95,20 +111,20 @@ and it is right only if the benchmark marks it as evidence.
 | system | questions | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
 | memoryd + bge-small | 762 | 0.808 | 0.763 | 0.596 | 0.852 |
-| memoryd, words only | 762 | 0.785 (-0.022, -0.042 to -0.003) | 0.692 (-0.071, -0.094 to -0.050) | 0.559 (-0.037, -0.051 to -0.022) | 0.773 (-0.079, -0.099 to -0.060) |
+| memoryd, words only | 762 | 0.786 (-0.022, -0.042 to -0.003) | 0.692 (-0.071, -0.094 to -0.050) | 0.559 (-0.037, -0.051 to -0.022) | 0.773 (-0.079, -0.099 to -0.060) |
 | memoryd + bge-small + reranker | 762 | 0.805 (-0.003, -0.022 to +0.017) | 0.755 (-0.009, -0.030 to +0.012) | 0.626 (+0.030, +0.012 to +0.049) | 0.837 (-0.015, -0.031 to +0.000) |
-| memoryd before the rework | 762 | 0.782 (-0.026, -0.049 to -0.004) | 0.606 (-0.158, -0.184 to -0.131) | 0.472 (-0.123, -0.142 to -0.104) | 0.664 (-0.187, -0.214 to -0.161) |
-| memoryd before the rework + bge-small | 762 | 0.771 (-0.037, -0.054 to -0.020) | 0.661 (-0.102, -0.124 to -0.081) | 0.493 (-0.103, -0.119 to -0.088) | 0.784 (-0.068, -0.085 to -0.050) |
-| memoryd before the rework + bge-reranker-v2-m3 | 762 | 0.791 (-0.017, -0.040 to +0.005) | 0.653 (-0.110, -0.136 to -0.085) | 0.505 (-0.091, -0.112 to -0.069) | 0.693 (-0.159, -0.185 to -0.133) |
-| plain FTS5 | 762 | 0.685 (-0.122, -0.153 to -0.093) | 0.486 (-0.277, -0.309 to -0.246) | 0.357 (-0.239, -0.262 to -0.215) | 0.594 (-0.258, -0.288 to -0.228) |
-| bm25s | 762 | 0.718 (-0.089, -0.116 to -0.065) | 0.549 (-0.214, -0.243 to -0.185) | 0.416 (-0.180, -0.201 to -0.159) | 0.656 (-0.196, -0.223 to -0.169) |
-| bge-small in Chroma | 762 | 0.703 (-0.105, -0.130 to -0.080) | 0.578 (-0.186, -0.214 to -0.157) | 0.412 (-0.184, -0.206 to -0.163) | 0.721 (-0.131, -0.155 to -0.108) |
-| bm25s + bge-small, RRF | 762 | 0.750 (-0.058, -0.078 to -0.038) | 0.616 (-0.147, -0.173 to -0.122) | 0.470 (-0.126, -0.142 to -0.109) | 0.765 (-0.087, -0.107 to -0.068) |
+| memoryd before the rework | 762 | 0.782 (-0.026, -0.049 to -0.004) | 0.606 (-0.157, -0.184 to -0.131) | 0.472 (-0.123, -0.142 to -0.104) | 0.664 (-0.187, -0.214 to -0.161) |
+| memoryd before the rework + bge-small | 762 | 0.771 (-0.037, -0.054 to -0.020) | 0.661 (-0.102, -0.124 to -0.081) | 0.493 (-0.103, -0.119 to -0.088) | 0.784 (-0.067, -0.085 to -0.050) |
+| memoryd before the rework + bge-reranker-v2-m3 | 762 | 0.791 (-0.017, -0.039 to +0.005) | 0.653 (-0.110, -0.136 to -0.085) | 0.505 (-0.091, -0.112 to -0.069) | 0.693 (-0.159, -0.185 to -0.133) |
+| plain FTS5 | 762 | 0.686 (-0.122, -0.153 to -0.093) | 0.486 (-0.277, -0.309 to -0.246) | 0.357 (-0.239, -0.262 to -0.215) | 0.594 (-0.258, -0.288 to -0.228) |
+| bm25s | 762 | 0.718 (-0.089, -0.116 to -0.064) | 0.549 (-0.214, -0.243 to -0.185) | 0.416 (-0.180, -0.201 to -0.159) | 0.656 (-0.196, -0.223 to -0.168) |
+| bge-small in Chroma | 762 | 0.703 (-0.105, -0.130 to -0.080) | 0.578 (-0.186, -0.215 to -0.157) | 0.412 (-0.184, -0.206 to -0.163) | 0.721 (-0.131, -0.155 to -0.108) |
+| bm25s + bge-small, RRF | 762 | 0.750 (-0.058, -0.078 to -0.038) | 0.616 (-0.147, -0.173 to -0.122) | 0.470 (-0.126, -0.143 to -0.109) | 0.765 (-0.087, -0.107 to -0.068) |
 | MemPalace | 762 | 0.754 (-0.054, -0.079 to -0.029) | 0.610 (-0.153, -0.182 to -0.124) | 0.396 (-0.200, -0.223 to -0.177) | 0.704 (-0.148, -0.175 to -0.122) |
 | LongMemory, built-in hashing | 762 | 0.658 (-0.150, -0.180 to -0.121) | 0.490 (-0.273, -0.306 to -0.241) | 0.382 (-0.214, -0.238 to -0.189) | 0.537 (-0.314, -0.347 to -0.282) |
-| LongMemory + nomic-embed-text | 762 | 0.736 (-0.072, -0.096 to -0.050) | 0.612 (-0.151, -0.180 to -0.122) | 0.488 (-0.107, -0.129 to -0.086) | 0.646 (-0.206, -0.235 to -0.178) |
-| qmd | 762 | 0.746 (-0.062, -0.088 to -0.035) | 0.151 (-0.612, -0.646 to -0.577) | 0.076 (-0.520, -0.548 to -0.490) | 0.427 (-0.425, -0.462 to -0.388) |
-| qmd without expansion and reranker | 762 | 0.492 (-0.316, -0.353 to -0.278) | 0.170 (-0.593, -0.627 to -0.558) | 0.085 (-0.510, -0.540 to -0.481) | 0.347 (-0.505, -0.541 to -0.468) |
+| LongMemory + nomic-embed-text | 762 | 0.736 (-0.072, -0.096 to -0.050) | 0.612 (-0.151, -0.180 to -0.122) | 0.488 (-0.107, -0.129 to -0.086) | 0.646 (-0.206, -0.236 to -0.178) |
+| qmd | 762 | 0.746 (-0.062, -0.088 to -0.036) | 0.151 (-0.612, -0.646 to -0.577) | 0.076 (-0.520, -0.548 to -0.491) | 0.427 (-0.425, -0.462 to -0.388) |
+| qmd without expansion and reranker | 762 | 0.492 (-0.316, -0.353 to -0.278) | 0.170 (-0.593, -0.628 to -0.558) | 0.085 (-0.510, -0.540 to -0.481) | 0.347 (-0.505, -0.541 to -0.467) |
 | Basic Memory | 762 | 0.751 (-0.057, -0.080 to -0.033) | 0.480 (-0.283, -0.318 to -0.247) | 0.298 (-0.298, -0.327 to -0.269) | 0.620 (-0.232, -0.265 to -0.200) |
 
 Evidence in 4000 characters by question type:
@@ -122,8 +138,8 @@ Evidence in 4000 characters by question type:
 | memoryd before the rework + bge-small | 0.589 | 0.545 | 0.852 | 0.831 | 0.807 |
 | memoryd before the rework + bge-reranker-v2-m3 | 0.469 | 0.305 | 0.781 | 0.750 | 0.777 |
 | plain FTS5 | 0.275 | 0.255 | 0.713 | 0.633 | 0.700 |
-| bm25s | 0.412 | 0.274 | 0.758 | 0.695 | 0.753 |
-| bge-small in Chroma | 0.554 | 0.510 | 0.771 | 0.779 | 0.612 |
+| bm25s | 0.412 | 0.273 | 0.758 | 0.695 | 0.753 |
+| bge-small in Chroma | 0.554 | 0.510 | 0.772 | 0.779 | 0.612 |
 | bm25s + bge-small, RRF | 0.539 | 0.450 | 0.853 | 0.804 | 0.828 |
 | MemPalace | 0.409 | 0.283 | 0.831 | 0.727 | 0.821 |
 | LongMemory, built-in hashing | 0.318 | 0.174 | 0.614 | 0.614 | 0.302 |
@@ -141,24 +157,24 @@ Evidence in 4000 characters by question type:
 | system | questions | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
 | memoryd + bge-small | 233 | 0.940 | 0.866 | 0.707 | 0.822 |
-| memoryd, words only | 233 | 0.871 (-0.069, -0.103 to -0.039) | 0.826 (-0.040, -0.069 to -0.012) | 0.686 (-0.021, -0.044 to +0.001) | 0.778 (-0.043, -0.074 to -0.013) |
-| memoryd + bge-small + reranker | 233 | 0.923 (-0.017, -0.043 to +0.004) | 0.908 (+0.042, +0.015 to +0.071) | 0.750 (+0.043, +0.013 to +0.072) | 0.841 (+0.019, -0.018 to +0.056) |
-| memoryd before the rework | 233 | 0.875 (-0.064, -0.099 to -0.034) | 0.775 (-0.091, -0.126 to -0.056) | 0.633 (-0.074, -0.105 to -0.043) | 0.689 (-0.133, -0.174 to -0.093) |
+| memoryd, words only | 233 | 0.871 (-0.069, -0.103 to -0.039) | 0.826 (-0.040, -0.069 to -0.012) | 0.686 (-0.022, -0.044 to +0.001) | 0.778 (-0.043, -0.074 to -0.013) |
+| memoryd + bge-small + reranker | 233 | 0.923 (-0.017, -0.043 to +0.004) | 0.908 (+0.042, +0.015 to +0.071) | 0.750 (+0.043, +0.013 to +0.072) | 0.840 (+0.019, -0.018 to +0.056) |
+| memoryd before the rework | 233 | 0.876 (-0.064, -0.099 to -0.034) | 0.775 (-0.091, -0.126 to -0.056) | 0.633 (-0.074, -0.105 to -0.044) | 0.689 (-0.133, -0.174 to -0.093) |
 | memoryd before the rework + bge-small | 233 | 0.923 (-0.017, -0.034 to -0.004) | 0.829 (-0.037, -0.059 to -0.016) | 0.632 (-0.075, -0.099 to -0.051) | 0.697 (-0.124, -0.159 to -0.090) |
-| memoryd before the rework + bge-reranker-v2-m3 | 233 | 0.914 (-0.026, -0.051 to +0.000) | 0.800 (-0.066, -0.099 to -0.035) | 0.663 (-0.045, -0.078 to -0.012) | 0.707 (-0.115, -0.155 to -0.076) |
-| plain FTS5 | 233 | 0.828 (-0.112, -0.154 to -0.073) | 0.769 (-0.096, -0.134 to -0.059) | 0.641 (-0.067, -0.102 to -0.032) | 0.662 (-0.159, -0.205 to -0.114) |
+| memoryd before the rework + bge-reranker-v2-m3 | 233 | 0.914 (-0.026, -0.052 to +0.000) | 0.800 (-0.066, -0.099 to -0.035) | 0.663 (-0.045, -0.078 to -0.012) | 0.707 (-0.115, -0.156 to -0.076) |
+| plain FTS5 | 233 | 0.828 (-0.112, -0.155 to -0.073) | 0.770 (-0.096, -0.134 to -0.059) | 0.641 (-0.067, -0.102 to -0.032) | 0.662 (-0.159, -0.205 to -0.114) |
 | bm25s | 233 | 0.871 (-0.069, -0.103 to -0.039) | 0.804 (-0.062, -0.096 to -0.029) | 0.667 (-0.041, -0.072 to -0.010) | 0.676 (-0.146, -0.190 to -0.105) |
 | bge-small in Chroma | 233 | 0.927 (-0.013, -0.039 to +0.013) | 0.831 (-0.035, -0.076 to +0.006) | 0.625 (-0.082, -0.117 to -0.047) | 0.679 (-0.143, -0.194 to -0.091) |
-| bm25s + bge-small, RRF | 233 | 0.931 (-0.009, -0.030 to +0.013) | 0.859 (-0.007, -0.038 to +0.025) | 0.663 (-0.045, -0.071 to -0.018) | 0.676 (-0.146, -0.190 to -0.103) |
+| bm25s + bge-small, RRF | 233 | 0.931 (-0.009, -0.030 to +0.013) | 0.859 (-0.007, -0.038 to +0.025) | 0.663 (-0.045, -0.072 to -0.018) | 0.676 (-0.146, -0.190 to -0.103) |
 | MemPalace | 233 | 0.893 (-0.047, -0.077 to -0.017) | 0.767 (-0.099, -0.137 to -0.061) | 0.578 (-0.129, -0.161 to -0.099) | 0.688 (-0.134, -0.178 to -0.090) |
 
 Evidence in 4000 characters by question type:
 
 | system | knowledge-update | multi-session | single-session-assistant | single-session-preference | single-session-user | temporal-reasoning |
 |---|---:|---:|---:|---:|---:|---:|
-| memoryd + bge-small | 0.925 | 0.685 | 0.958 | 0.667 | 0.933 | 0.830 |
-| memoryd, words only | 0.887 | 0.624 | 0.875 | 0.517 | 0.967 | 0.812 |
-| memoryd + bge-small + reranker | 0.887 | 0.786 | 0.875 | 0.693 | 0.967 | 0.835 |
+| memoryd + bge-small | 0.925 | 0.686 | 0.958 | 0.667 | 0.933 | 0.830 |
+| memoryd, words only | 0.887 | 0.624 | 0.875 | 0.518 | 0.967 | 0.812 |
+| memoryd + bge-small + reranker | 0.887 | 0.786 | 0.875 | 0.693 | 0.967 | 0.834 |
 | memoryd before the rework | 0.787 | 0.558 | 0.792 | 0.412 | 0.900 | 0.697 |
 | memoryd before the rework + bge-small | 0.713 | 0.582 | 0.833 | 0.649 | 0.833 | 0.697 |
 | memoryd before the rework + bge-reranker-v2-m3 | 0.787 | 0.649 | 0.833 | 0.377 | 0.967 | 0.634 |
@@ -166,7 +182,7 @@ Evidence in 4000 characters by question type:
 | bm25s | 0.867 | 0.516 | 0.833 | 0.281 | 0.883 | 0.671 |
 | bge-small in Chroma | 0.642 | 0.622 | 0.958 | 0.746 | 0.750 | 0.591 |
 | bm25s + bge-small, RRF | 0.742 | 0.588 | 0.833 | 0.491 | 0.850 | 0.629 |
-| MemPalace | 0.758 | 0.539 | 0.917 | 0.517 | 0.967 | 0.614 |
+| MemPalace | 0.758 | 0.539 | 0.917 | 0.518 | 0.967 | 0.614 |
 
 <!-- longmemeval-test: end -->
 
@@ -179,22 +195,21 @@ questions:
 | system | questions | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
 | LongMemory + nomic-embed-text | 66 | 0.894 (-0.061, -0.121 to -0.015) | 0.889 (-0.009, -0.067 to +0.045) | 0.743 (-0.002, -0.054 to +0.049) | 0.894 (+0.048, -0.013 to +0.109) |
-| Basic Memory | 66 | 0.924 (-0.030, -0.076 to +0.000) | 0.799 (-0.099, -0.159 to -0.038) | 0.580 (-0.166, -0.232 to -0.102) | 0.713 (-0.133, -0.215 to -0.051) |
+| Basic Memory | 66 | 0.924 (-0.030, -0.076 to +0.000) | 0.799 (-0.098, -0.159 to -0.038) | 0.579 (-0.166, -0.232 to -0.102) | 0.713 (-0.133, -0.215 to -0.051) |
 
 <!-- longmemeval-sample: end -->
 
-Of LongMemory whole turns count, as said above, so its last column is an upper value.
+For LongMemory whole turns count, as said above, so its last column is an upper bound.
 
 qmd did not run on LongMemEval: with about a second for each question and the time to embed, the sample would have
 been too small to say anything.
 
-### The test halves were read three times
+### The test halves were evaluated three times
 
-The settings of memoryd were chosen on the development halves, by another author than the one who ran the test halves.
-The run with the first reworked version is the one that was planned: one version, one look. The library then changed
-twice, each time after measurements on the development halves only, and each time the test halves were run again so
-that the numbers here belong to the code that is released. The later runs are therefore not untouched by the first.
-All three:
+The settings were chosen on the development halves before the test halves were run. The plan was a single run, with the
+first reworked version. The library then changed twice, each time after measurements on the development halves only, and
+each time the test halves were run again so that the numbers here belong to the released code. The results of the first
+run were known by then, so the later runs are not independent of it. All three:
 
 LoCoMo:
 
@@ -203,12 +218,12 @@ LoCoMo:
 |  | commit | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
 | memoryd, words only | `6b650f8` | 0.792 | 0.640 | 0.513 | 0.688 |
-| memoryd, words only | `ce62a62` | 0.800 | 0.665 | 0.515 | 0.747 |
-| memoryd, words only | `33b8894` | 0.785 | 0.692 | 0.559 | 0.773 |
+| memoryd, words only | `ce62a62` | 0.800 | 0.666 | 0.516 | 0.747 |
+| memoryd, words only | `33b8894` | 0.786 | 0.692 | 0.559 | 0.773 |
 | memoryd + bge-small | `6b650f8` | 0.809 | 0.707 | 0.547 | 0.808 |
-| memoryd + bge-small | `ce62a62` | 0.810 | 0.739 | 0.553 | 0.836 |
+| memoryd + bge-small | `ce62a62` | 0.811 | 0.739 | 0.553 | 0.836 |
 | memoryd + bge-small | `33b8894` | 0.808 | 0.763 | 0.596 | 0.852 |
-| memoryd + bge-small + reranker | `6b650f8` | 0.804 | 0.742 | 0.620 | 0.813 |
+| memoryd + bge-small + reranker | `6b650f8` | 0.804 | 0.742 | 0.619 | 0.813 |
 | memoryd + bge-small + reranker | `ce62a62` | 0.805 | 0.750 | 0.625 | 0.829 |
 | memoryd + bge-small + reranker | `33b8894` | 0.805 | 0.755 | 0.626 | 0.837 |
 
@@ -227,8 +242,8 @@ LongMemEval:
 | memoryd + bge-small | `ce62a62` | 0.940 | 0.866 | 0.707 | 0.822 |
 | memoryd + bge-small | `33b8894` | 0.940 | 0.866 | 0.707 | 0.822 |
 | memoryd + bge-small + reranker | `6b650f8` | 0.923 | 0.904 | 0.749 | 0.835 |
-| memoryd + bge-small + reranker | `ce62a62` | 0.923 | 0.908 | 0.750 | 0.841 |
-| memoryd + bge-small + reranker | `33b8894` | 0.923 | 0.908 | 0.750 | 0.841 |
+| memoryd + bge-small + reranker | `ce62a62` | 0.923 | 0.908 | 0.750 | 0.840 |
+| memoryd + bge-small + reranker | `33b8894` | 0.923 | 0.908 | 0.750 | 0.840 |
 
 <!-- longmemeval-runs: end -->
 
@@ -246,21 +261,21 @@ LongMemEval were identical.
 
 | system | questions | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
-| memoryd + bge-small | 778 | 0.825 | 0.759 | 0.610 | 0.852 |
-| memoryd, words only | 778 | 0.800 (-0.025, -0.044 to -0.005) | 0.694 (-0.066, -0.087 to -0.045) | 0.577 (-0.033, -0.048 to -0.019) | 0.779 (-0.072, -0.094 to -0.051) |
-| memoryd + bge-small + reranker | 778 | 0.818 (-0.006, -0.027 to +0.014) | 0.759 (-0.000, -0.021 to +0.020) | 0.644 (+0.034, +0.015 to +0.052) | 0.851 (-0.001, -0.015 to +0.012) |
-| memoryd before the rework | 778 | 0.766 (-0.058, -0.081 to -0.036) | 0.614 (-0.146, -0.172 to -0.120) | 0.474 (-0.136, -0.155 to -0.117) | 0.684 (-0.168, -0.194 to -0.142) |
-| memoryd before the rework + bge-small | 778 | 0.787 (-0.037, -0.056 to -0.019) | 0.663 (-0.097, -0.118 to -0.076) | 0.504 (-0.105, -0.121 to -0.090) | 0.781 (-0.070, -0.089 to -0.052) |
+| memoryd + bge-small | 778 | 0.825 | 0.760 | 0.610 | 0.852 |
+| memoryd, words only | 778 | 0.800 (-0.025, -0.044 to -0.005) | 0.694 (-0.066, -0.087 to -0.045) | 0.577 (-0.033, -0.047 to -0.019) | 0.779 (-0.072, -0.094 to -0.051) |
+| memoryd + bge-small + reranker | 778 | 0.818 (-0.006, -0.027 to +0.014) | 0.759 (-0.000, -0.021 to +0.020) | 0.644 (+0.034, +0.015 to +0.052) | 0.851 (-0.001, -0.014 to +0.012) |
+| memoryd before the rework | 778 | 0.766 (-0.058, -0.081 to -0.036) | 0.614 (-0.146, -0.171 to -0.120) | 0.474 (-0.136, -0.155 to -0.117) | 0.684 (-0.168, -0.194 to -0.142) |
+| memoryd before the rework + bge-small | 778 | 0.787 (-0.037, -0.055 to -0.019) | 0.663 (-0.097, -0.118 to -0.077) | 0.504 (-0.105, -0.121 to -0.090) | 0.782 (-0.070, -0.089 to -0.052) |
 | memoryd before the rework + bge-reranker-v2-m3 | 778 | 0.779 (-0.045, -0.070 to -0.022) | 0.661 (-0.099, -0.123 to -0.074) | 0.520 (-0.090, -0.111 to -0.069) | 0.703 (-0.148, -0.174 to -0.123) |
-| plain FTS5 | 778 | 0.711 (-0.114, -0.142 to -0.085) | 0.491 (-0.268, -0.299 to -0.236) | 0.357 (-0.252, -0.275 to -0.229) | 0.609 (-0.242, -0.272 to -0.214) |
-| bm25s | 778 | 0.745 (-0.080, -0.106 to -0.056) | 0.554 (-0.206, -0.234 to -0.177) | 0.413 (-0.197, -0.218 to -0.176) | 0.675 (-0.176, -0.202 to -0.151) |
-| bge-small in Chroma | 778 | 0.715 (-0.110, -0.136 to -0.084) | 0.592 (-0.168, -0.196 to -0.141) | 0.427 (-0.183, -0.205 to -0.161) | 0.738 (-0.113, -0.136 to -0.091) |
-| bm25s + bge-small, RRF | 778 | 0.766 (-0.058, -0.080 to -0.037) | 0.648 (-0.112, -0.134 to -0.090) | 0.487 (-0.123, -0.140 to -0.106) | 0.776 (-0.075, -0.094 to -0.058) |
+| plain FTS5 | 778 | 0.711 (-0.114, -0.142 to -0.085) | 0.492 (-0.268, -0.299 to -0.236) | 0.357 (-0.252, -0.275 to -0.229) | 0.609 (-0.242, -0.272 to -0.214) |
+| bm25s | 778 | 0.745 (-0.080, -0.106 to -0.055) | 0.554 (-0.206, -0.234 to -0.178) | 0.413 (-0.197, -0.218 to -0.176) | 0.675 (-0.176, -0.202 to -0.151) |
+| bge-small in Chroma | 778 | 0.715 (-0.110, -0.135 to -0.084) | 0.592 (-0.168, -0.196 to -0.141) | 0.427 (-0.183, -0.205 to -0.161) | 0.738 (-0.113, -0.136 to -0.091) |
+| bm25s + bge-small, RRF | 778 | 0.766 (-0.058, -0.080 to -0.037) | 0.648 (-0.112, -0.134 to -0.090) | 0.487 (-0.123, -0.140 to -0.106) | 0.777 (-0.075, -0.094 to -0.058) |
 | MemPalace | 778 | 0.781 (-0.044, -0.068 to -0.019) | 0.625 (-0.135, -0.163 to -0.106) | 0.409 (-0.201, -0.223 to -0.178) | 0.736 (-0.116, -0.141 to -0.090) |
-| LongMemory, built-in hashing | 778 | 0.632 (-0.192, -0.223 to -0.161) | 0.487 (-0.272, -0.303 to -0.241) | 0.386 (-0.224, -0.248 to -0.199) | 0.543 (-0.309, -0.341 to -0.278) |
+| LongMemory, built-in hashing | 778 | 0.632 (-0.192, -0.223 to -0.161) | 0.487 (-0.272, -0.303 to -0.241) | 0.386 (-0.224, -0.248 to -0.199) | 0.543 (-0.309, -0.340 to -0.278) |
 | LongMemory + nomic-embed-text | 778 | 0.739 (-0.085, -0.108 to -0.062) | 0.613 (-0.146, -0.173 to -0.119) | 0.497 (-0.113, -0.134 to -0.092) | 0.658 (-0.194, -0.222 to -0.166) |
 | qmd | 778 | 0.756 (-0.068, -0.097 to -0.040) | 0.151 (-0.608, -0.643 to -0.574) | 0.075 (-0.535, -0.563 to -0.506) | 0.432 (-0.420, -0.457 to -0.384) |
-| qmd without expansion and reranker | 778 | 0.515 (-0.310, -0.346 to -0.274) | 0.170 (-0.590, -0.625 to -0.555) | 0.088 (-0.521, -0.551 to -0.492) | 0.370 (-0.481, -0.517 to -0.447) |
+| qmd without expansion and reranker | 778 | 0.515 (-0.310, -0.346 to -0.274) | 0.169 (-0.590, -0.625 to -0.555) | 0.088 (-0.522, -0.551 to -0.493) | 0.370 (-0.482, -0.517 to -0.447) |
 | Basic Memory | 778 | 0.761 (-0.063, -0.089 to -0.039) | 0.524 (-0.236, -0.271 to -0.200) | 0.329 (-0.281, -0.310 to -0.251) | 0.659 (-0.193, -0.224 to -0.162) |
 
 Evidence in 4000 characters by question type:
@@ -280,9 +295,9 @@ Evidence in 4000 characters by question type:
 | MemPalace | 0.415 | 0.481 | 0.853 | 0.810 | 0.881 |
 | LongMemory, built-in hashing | 0.298 | 0.326 | 0.599 | 0.701 | 0.292 |
 | LongMemory + nomic-embed-text | 0.423 | 0.387 | 0.724 | 0.794 | 0.379 |
-| qmd | 0.196 | 0.165 | 0.492 | 0.584 | 0.493 |
+| qmd | 0.196 | 0.165 | 0.492 | 0.584 | 0.494 |
 | qmd without expansion and reranker | 0.180 | 0.178 | 0.449 | 0.400 | 0.437 |
-| Basic Memory | 0.320 | 0.393 | 0.794 | 0.706 | 0.838 |
+| Basic Memory | 0.319 | 0.393 | 0.794 | 0.706 | 0.838 |
 
 <!-- locomo-development: end -->
 
@@ -291,12 +306,12 @@ Evidence in 4000 characters by question type:
 | system | questions | sessions all@5 | turns share@10 | turns nDCG@10 | evidence in 4000 characters |
 |---|---:|---:|---:|---:|---:|
 | memoryd + bge-small | 237 | 0.920 | 0.875 | 0.725 | 0.829 |
-| memoryd, words only | 237 | 0.831 (-0.089, -0.127 to -0.055) | 0.832 (-0.042, -0.071 to -0.015) | 0.701 (-0.024, -0.048 to -0.001) | 0.783 (-0.046, -0.076 to -0.018) |
-| memoryd + bge-small + reranker | 237 | 0.941 (+0.021, -0.008 to +0.051) | 0.897 (+0.023, -0.005 to +0.051) | 0.737 (+0.012, -0.016 to +0.040) | 0.819 (-0.010, -0.044 to +0.023) |
+| memoryd, words only | 237 | 0.831 (-0.089, -0.127 to -0.055) | 0.832 (-0.042, -0.071 to -0.015) | 0.700 (-0.024, -0.048 to -0.001) | 0.783 (-0.046, -0.076 to -0.018) |
+| memoryd + bge-small + reranker | 237 | 0.941 (+0.021, -0.008 to +0.051) | 0.897 (+0.023, -0.005 to +0.050) | 0.737 (+0.012, -0.016 to +0.040) | 0.819 (-0.010, -0.044 to +0.023) |
 | memoryd before the rework | 237 | 0.810 (-0.110, -0.152 to -0.072) | 0.787 (-0.088, -0.123 to -0.053) | 0.619 (-0.106, -0.135 to -0.078) | 0.691 (-0.138, -0.179 to -0.098) |
-| memoryd before the rework + bge-small | 237 | 0.911 (-0.008, -0.034 to +0.013) | 0.840 (-0.034, -0.056 to -0.015) | 0.643 (-0.082, -0.104 to -0.059) | 0.747 (-0.082, -0.111 to -0.056) |
-| memoryd before the rework + bge-reranker-v2-m3 | 237 | 0.899 (-0.021, -0.051 to +0.008) | 0.810 (-0.065, -0.100 to -0.031) | 0.668 (-0.057, -0.089 to -0.024) | 0.731 (-0.099, -0.140 to -0.059) |
-| plain FTS5 | 237 | 0.772 (-0.148, -0.198 to -0.101) | 0.772 (-0.103, -0.143 to -0.064) | 0.645 (-0.080, -0.114 to -0.048) | 0.673 (-0.156, -0.202 to -0.112) |
+| memoryd before the rework + bge-small | 237 | 0.911 (-0.008, -0.034 to +0.013) | 0.840 (-0.034, -0.056 to -0.015) | 0.643 (-0.082, -0.104 to -0.059) | 0.747 (-0.082, -0.110 to -0.056) |
+| memoryd before the rework + bge-reranker-v2-m3 | 237 | 0.899 (-0.021, -0.051 to +0.008) | 0.810 (-0.065, -0.100 to -0.031) | 0.668 (-0.057, -0.089 to -0.024) | 0.731 (-0.098, -0.140 to -0.059) |
+| plain FTS5 | 237 | 0.772 (-0.148, -0.198 to -0.101) | 0.772 (-0.103, -0.143 to -0.064) | 0.645 (-0.080, -0.114 to -0.047) | 0.673 (-0.156, -0.202 to -0.112) |
 | bm25s | 237 | 0.810 (-0.110, -0.152 to -0.072) | 0.803 (-0.072, -0.108 to -0.037) | 0.661 (-0.064, -0.096 to -0.033) | 0.685 (-0.144, -0.190 to -0.099) |
 | bge-small in Chroma | 237 | 0.907 (-0.013, -0.046 to +0.021) | 0.830 (-0.045, -0.078 to -0.013) | 0.632 (-0.093, -0.123 to -0.062) | 0.673 (-0.156, -0.197 to -0.116) |
 | bm25s + bge-small, RRF | 237 | 0.899 (-0.021, -0.051 to +0.004) | 0.846 (-0.028, -0.058 to -0.001) | 0.674 (-0.051, -0.074 to -0.029) | 0.727 (-0.102, -0.138 to -0.068) |
@@ -328,8 +343,8 @@ A model gets the question and the first 4000 characters a system returns, and an
 Model, prompt, budget and judge are the same for all.
 
 - **LoCoMo**, all 1540 questions that have an answer, both halves: `gpt-4o-mini-2024-07-18` answers and judges, with
-  the prompts mem0 published with its first paper, which many reported results use. They have two lists of memories,
-  one for each speaker; here it is one list. The 446 adversarial questions are a column of their own.
+  the prompts mem0 published with its first paper (`evaluation/` in its repository at v1.0.0). They have two lists of
+  memories, one for each speaker; here it is one list. The 446 adversarial questions are a column of their own.
 - **LongMemEval**, 100 histories chosen by a hash of their ids, 98 of them with an answer: the prompts of its
   repository, `gpt-4o-2024-08-06` answers and judges.
 - `the marked evidence` is what the benchmark says is needed, `no context` is nothing at all.
@@ -338,7 +353,7 @@ Model, prompt, budget and judge are the same for all.
   text`; the rows of memoryd marked "common format" too. Where a system returns several turns in one piece, a second
   row has date and speaker in front of each.
 - The released version was asked once, with bge-small on LoCoMo. The other rows of memoryd are from the second
-  version, and were not repeated to limit the cost. On LongMemEval the two versions return the same results.
+  version; they were not repeated, to limit the cost. On LongMemEval the two versions return the same results.
 
 ### LoCoMo
 
@@ -399,13 +414,13 @@ prompt of LongMemEval, for which a part is not enough:
 | memoryd before the rework | 0.501 (0.477 to 0.527) | -0.109 (-0.132 to -0.086) | 0.241 | 0.333 | 0.545 | 0.667 |
 | bm25s + bge-small, RRF | 0.549 (0.524 to 0.573) | -0.062 (-0.085 to -0.040) | 0.273 | 0.344 | 0.622 | 0.660 |
 
-On 400 random answers of all systems the two judges agree on 0.825. Only the usual one says correct for 0.172, only
-the stricter one for 0.003.
+On 400 random answers of all systems the two judges agree on 0.825. Only the usual one says correct for 0.172, only the
+stricter one for 0.003.
 
 <!-- strict: end -->
 
-`answers_report.py locomo <systems> --audit 30` prints 30 random answers with question, expected answer and verdict
-for a person to check. They are not in this repository, because the licence of LoCoMo excludes commercial use.
+`answers_report.py locomo <systems> --audit 30` prints 30 random answers with question, expected answer and verdict, to
+be checked by hand. They are not in this repository, because the licence of LoCoMo excludes commercial use.
 
 ### LongMemEval
 
@@ -446,64 +461,71 @@ With 98 questions only large differences mean something, as the intervals show.
 
 <!-- writing: end -->
 
-The seconds of LongMemEval are too low, because part of the calls came from a cache after an interrupted first
-attempt. The messages that were not stored are pairs with more than 8192 tokens, which its embedding call refuses. A
-call that stores nothing is no error: mem0 found nothing worth keeping or could not read the reply, which it does not
-tell apart. All other systems here store without a language model.
+The seconds of LongMemEval are too low, because part of the calls came from a cache after an interrupted first attempt.
+The messages that were not stored are pairs with more than 8192 tokens, which its embedding call refuses. A call that
+stores nothing is not counted as an error: mem0 returns the same empty list when the model found nothing worth keeping
+and when its reply [could not be parsed](https://github.com/mem0ai/mem0/blob/v2.2.1/mem0/memory/main.py#L973-L991). All
+other systems here store without a language model.
 
 ## Time and space
 
 LoCoMo, ten conversations with 5882 turns, one system after the other, on an Apple M5 Ultra with 30 cores and 96 GiB,
 macOS 27.2.1, with no other benchmark running. The rows "before the rework" are older and were measured under load.
-The embedding models of the neutral baselines, of LongMemory and of qmd run on the GPU. The time memoryd takes to
-store is without the vectors, which came from a cache. Searching includes embedding the question for all but memoryd,
-where that came from the cache too. mem0 has no row, because its times are mostly those of a hosted service.
+mem0 has no row, because its times are mostly those of a hosted service.
+
+Storing and searching include the embedding model, which ran on the GPU for the neutral baselines, LongMemory and qmd.
+Where it ran for MemPalace and Basic Memory was not recorded. memoryd ran with vectors that had been computed before, so
+its cells are sums: the time measured without the model, and the time of the model on the CPU, from [a separate
+measurement](benchmarks.md#configuration). There one question took 15.3 ms on one thread (median), and passages were
+embedded at 213 a second on 20 threads; 27.7 s is the time for 5882 passages at that rate. No 95th percentile was
+recorded for embedding a question, so that column has only the search. With words only there is nothing to embed.
 
 <!-- cost: begin -->
 
-| system | version | store, s | disk, MB | not stored | query p50, ms | query p95, ms |
-|---|---:|---:|---:|---:|---:|---:|
-| memoryd + bge-small | 0.1.0 | 0.2 | 48 | 0 | 0.9 | 1.2 |
-| memoryd, words only | 0.1.0 | 0.2 | 34 | 0 | 0.7 | 1.0 |
-| memoryd + bge-small + reranker | 0.1.0 | 0.2 | 48 | 0 | 88.4 | 93.2 |
-| memoryd before the rework | 0.1.0 | 0.3 | 33 | 0 | 0.4 | 0.7 |
-| memoryd before the rework + bge-small | 0.1.0 | 0.3 | 58 | 0 | 0.7 | 24.7 |
-| plain FTS5 | 0.1.0 | 0.1 | 12 | 0 | 0.4 | 0.8 |
-| bm25s | 0.3.17 | 0.1 | 2 | 0 | 0.1 | 0.2 |
-| bge-small in Chroma | 1.5.9 | 2.3 | 23 | 0 | 4.2 | 4.8 |
-| bm25s + bge-small, RRF | as above | 2.4 | 25 | 0 | 4.4 | 5.0 |
-| MemPalace | 3.12.0 | 19.0 | 32 | 0 | 8.3 | 8.8 |
-| LongMemory, built-in hashing | 2.1.6 | 8.2 | 125 | 0 | 20.8 | 24.7 |
-| LongMemory + nomic-embed-text | 2.1.6 | 59.9 | 365 | 0 | 32.7 | 56.8 |
-| qmd | 2.9.0 | 9.5 | 76 | 0 | 950.6 | 2880.0 |
-| qmd without expansion and reranker | 2.9.0 | 9.5 | 76 | 0 | 11.1 | 18.4 |
-| Basic Memory | 1.1.0 | 65.8 | 32 | 0 | 19.4 | 20.5 |
+| system | version | store, s | disk, MB | not stored | query p50, ms | query p95, ms | embedding on |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| memoryd + bge-small | 0.1.0 | 0.2 + 27.7 = 27.9 | 48 | 0 | 0.9 + 15.3 = 16.2 | 1.2 without the question | CPU |
+| memoryd, words only | 0.1.0 | 0.2 | 34 | 0 | 0.7 | 1.0 | none |
+| memoryd + bge-small + reranker | 0.1.0 | 0.2 + 27.7 = 27.9 | 48 | 0 | 88.4 + 15.3 = 103.7 | 93.2 without the question | CPU |
+| memoryd before the rework | 0.1.0 | 0.3 | 33 | 0 | 0.4 | 0.7 | none |
+| memoryd before the rework + bge-small | 0.1.0 | 0.3 + 27.7 = 27.9 | 58 | 0 | 0.7 + 15.3 = 16.0 | 24.7 without the question | CPU |
+| plain FTS5 | 0.1.0 | 0.1 | 12 | 0 | 0.4 | 0.8 | none |
+| bm25s | 0.3.17 | 0.1 | 2 | 0 | 0.1 | 0.2 | none |
+| bge-small in Chroma | 1.5.9 | 2.3 | 23 | 0 | 4.2 | 4.8 | GPU |
+| bm25s + bge-small, RRF | as above | 2.4 | 25 | 0 | 4.4 | 5.0 | GPU |
+| MemPalace | 3.12.0 | 19.0 | 32 | 0 | 8.3 | 8.8 | not recorded |
+| LongMemory, built-in hashing | 2.1.6 | 8.2 | 125 | 0 | 20.8 | 24.7 | none |
+| LongMemory + nomic-embed-text | 2.1.6 | 59.9 | 365 | 0 | 32.7 | 56.8 | GPU |
+| qmd | 2.9.0 | 9.5 | 76 | 0 | 950.6 | 2880.0 | GPU |
+| qmd without expansion and reranker | 2.9.0 | 9.5 | 76 | 0 | 11.1 | 18.4 | GPU |
+| Basic Memory | 1.1.0 | 65.8 | 32 | 0 | 19.4 | 20.5 | not recorded |
 
 <!-- cost: end -->
 
-With a million passages of generated text, memoryd takes 35 ms for a short query (median), 48 ms with a vector and 255
-ms with the reranker; plain FTS5 takes 311 ms. FTS5 stores 24,300 passages a second and memoryd 10,300. The whole
-table is in [benchmarks.md](benchmarks.md#speed).
+With a million passages of generated text, memoryd takes 34.7 ms for a short query (median), and plain FTS5 311 ms. With
+a vector it is 47.9 ms, or 63.2 ms with the 15.3 ms to embed the question on the CPU; with the reranker 255 ms, or 270
+ms with the embedding. FTS5 stores 24,300 passages a second and memoryd 10,300, without vectors. The whole table is in
+[benchmarks.md](benchmarks.md#speed).
 
 ## Where memoryd loses
 
-**Without vectors.** In the development half of LoCoMo 266 of 1192 evidence turns share no word with their question. A
-search by words alone returns none of them; bm25s and bge-small together bring back 61. That is why the row "words
-only" is behind. The remedy exists: the command line tool has models behind the feature `models`, and the library
-takes any model as a trait.
+**Without vectors.** In the development half of LoCoMo 242 of 1192 evidence turns share no word with their question,
+apart from stop words. A search that only matches words cannot find them, except beside another hit; bm25s and bge-small
+together have 53 of them in the first 4000 characters. That is why the row "words only" is behind. The remedy exists:
+the command line tool has models behind the feature `models`, and the library accepts any model through a trait.
 
 **Dates.** On temporal questions of LoCoMo mem0 has 0.813 and memoryd 0.801, with the stricter judge 0.813 and 0.779.
 mem0 writes a calendar date into a memory where the turn only names a weekday or says "yesterday". Writing resolved
 dates into the text for the prompt closed most of that gap, as the two rows of the second version with bge-small show in
-the column
-`temporal`. Left are turns that do not say what they are about, and expressions memoryd leaves alone because they
-could mean different days.
+the column `temporal`. What remains are turns that do not say what they are about, and expressions that memoryd leaves
+as they are because they could mean different days.
 
-**Questions that assume something false.** For the adversarial questions of LoCoMo the reader should say that there is
-no answer. With the memories of mem0 it does so for 0.496 of them, with memoryd for 0.321. Before the rework memoryd
-had 0.388; it now returns more. The preference for the speaker a question names was meant to help and did not change
-the share. Even with the marked evidence the reader mostly answers, so the larger part of this is the reader. A caller
-can ask for a least confidence (`Query::min_confidence`); what that does to the answers is not measured.
+**Questions that assume something false.** For the adversarial questions of LoCoMo the answering model should say that
+there is no answer. With the memories of mem0 it does so for 0.496 of them, with memoryd for 0.321. Before the rework
+memoryd had 0.388; it now returns more. The preference for the speaker a question names was meant to help and did not
+change the share. Even with the marked evidence the answering model declines only 0.235, so most of the problem lies
+with that model. A caller can set a minimum confidence (`Query::min_confidence`); its effect on the answers was not
+measured.
 
 **Turns that do not name their subject.** Some questions of LoCoMo ask how two people met or who somebody is, and the
 turn with the answer only says "we" or "she". It shares neither a name nor the relationship with the question. mem0
@@ -512,22 +534,29 @@ writes both into the memory. Returning the turns beside a hit helps with that; m
 **Open questions about a person.** On the open-domain questions of LoCoMo mem0 has 0.521 and memoryd 0.438. There are
 only 96, and even the marked evidence is not enough for many of them.
 
-**Storing.** Plain FTS5 stores more than twice as fast, and its file is smaller.
+**Time of a search with vectors.** The search itself takes about a millisecond on LoCoMo. With the question embedded on
+the CPU it takes 16.2 ms, longer than the fused baseline (4.4 ms, embedding on the GPU) and MemPalace (8.3 ms), and a
+little less than Basic Memory (19.4 ms). bm25s and plain FTS5 are faster on stores this small, also by words alone.
 
-What was checked: 213 single-hop and temporal questions were answered with mem0's memories and not with those of
-memoryd before the rework, 61 the other way round. For 140 of the 213 the evidence was not retrieved, for 17 it was
-cut off by the budget, and for 56 it was complete in the text; in 19 of these a relative date was left to the reader.
-The classes come from a program that looks at the marked evidence, not from a person.
+**Storing.** Plain FTS5 stores more than twice as fast, and its file is smaller. With vectors, embedding takes most of
+the time: about 28 s for the turns of LoCoMo on the CPU, against 2.4 s for the fused baseline on the GPU.
+
+Where the difference to mem0 came from was counted for the version before the rework: 213 single-hop and temporal
+questions were answered correctly only with the memories of mem0, and 61 only with memoryd. For 143 of the 213 at least
+one evidence turn was not retrieved, for 13 one was cut off by the budget, and for 57 all of them were in the text. In
+22 of these 57 a relative date was left to the answering model. A [script](../bench/compare/losses.py) assigns the
+classes from the marked evidence; [its output](../bench/results/compare-2026-12-24/losses.json) has these counts and
+those for the turns without a common word.
 
 ## Where memoryd wins
 
 - **Evidence in little space.** With bge-small it returns more of the evidence in 4000 characters than every other
   system that ran on all questions, on both benchmarks.
-- **Questions with several pieces.** With the reranker its second version answered 0.684 of the multi-hop questions of
-  LoCoMo, with mem0 it is 0.631 and with the other systems at most 0.638. Whether that is chance was not tested.
-- **Writing without a model**, compared with mem0.
-- **Speed of a search**, compared with the other memory systems and before the time to embed the question: about a
-  millisecond on LoCoMo. bm25s and plain FTS5 are faster on stores that small.
+- **Questions with several pieces.** The second version with the reranker reached 0.684 on the multi-hop questions of
+  LoCoMo, against 0.631 with mem0 and at most 0.638 with the other systems. Whether that is chance was not tested.
+- **Writing without a language model**, compared with mem0. The other systems here do not need one either.
+- **Search by words in large stores**, compared with plain FTS5: a median of 34.7 ms against 311 ms for a question of
+  three words in a million passages of generated text. The other systems were not measured at that size.
 
 ## What would help next
 
@@ -535,10 +564,10 @@ In the order of what it promises for its size. Only the first is measured.
 
 1. **Vectors wherever an installation can have them.** The difference between the rows "words only" and "+ bge-small".
    It needs no new code.
-2. **A line for the reader when nothing fits well**, from the confidence that exists. Aims at the adversarial
+2. **A line for the answering model when nothing fits well**, based on the existing confidence. Aims at the adversarial
    questions, the largest gap that is left. To confirm: the same questions with and without that line in the prompt.
 3. **More of the conversation around a hit** whose text begins with "it" or "we". Aims at turns that do not name their
-   subject. To confirm: how much of the evidence of the 140 questions above comes back.
+   subject. To confirm: how much of the evidence of the 143 questions above comes back.
 4. **A second search with words from the first results.** Aims at multi-hop questions, where many answers are still
    missing with the reranker.
 
@@ -558,13 +587,15 @@ $ python bench/compare/tables.py bench/results/compare-2026-12-24 --collect
 `tables.py` expects the labels in its list `NAMES`; the older versions of memoryd have to be built from their commits.
 
 The answers and mem0 need an API key of OpenAI of your own in `OPENAI_API_KEY`. The price list in
-`bench/compare/hosted.py` is that of the day. Everything for this page cost 35.36 dollars: 16.04 for storing both
-benchmarks with mem0 and the rest for answers and verdicts. One system on all questions of LoCoMo costs about 0.50.
-The sum includes what was thrown away:
+`bench/compare/hosted.py` is that of the day. Everything for this page cost $35.36: $16.04 for storing both benchmarks
+with mem0 and the rest for answers and verdicts ([ledger](../bench/results/compare-2026-12-24/spending.json)). One
+system on all questions of LoCoMo costs about $0.50. The sum includes discarded runs:
 
-- three runs on LoCoMo without any context in the prompt, a mistake in the prompt, 0.29 dollars;
+- three runs on LoCoMo without any context in the prompt, because of a mistake in the prompt. They cost $0.29, a figure
+  noted by hand during the run that no committed file contains;
 - a first attempt to store LongMemEval with mem0 that ran into the rate limit of the account and lost messages. All
-  histories were stored again from the start. About 1.70 dollars more than the final run alone.
+  histories were stored again from the start. It cost $1.71, the difference between the ledger ($14.13) and the final
+  run ($12.42).
 
 The script stops at the limit in `SPENDING_LIMIT`. Every response is kept in the cache, so a repeated run costs
 nothing. Hosted models can change, so accuracies can differ when they are measured again.
@@ -572,4 +603,5 @@ nothing. Hosted models can change, so accuracies can differ when they are measur
 The searches of memoryd, bm25s, LongMemory and plain FTS5 give the same results in every run. Chroma, MemPalace, Basic
 Memory and qmd with its models do not quite: their index or their models on the GPU vary a little.
 
-The JSON files behind the tables are in `bench/results/compare-2026-12-24/`.
+The JSON files behind the tables are in
+[`bench/results/compare-2026-12-24/`](../bench/results/compare-2026-12-24/README.md).

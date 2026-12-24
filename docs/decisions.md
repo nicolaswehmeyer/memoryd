@@ -41,7 +41,7 @@ Numbers that explain a choice compare it with the search as it was then, so they
 
 - **Decision:** `Store::import(path, reader, options)`.
 - **Alternatives:** an import without options, which always uses the default redaction.
-- **Reason:** the redaction also runs during an import, so the caller has to be able to choose it.
+- **Reason:** the redaction also runs during an import, so the caller needs a way to choose it.
 
 ### `backup` uses `VACUUM INTO`
 
@@ -78,8 +78,8 @@ Numbers that explain a choice compare it with the search as it was then, so they
   Later calls fail with `Error::Closed`. Closing again does nothing.
 - **What is waited for:** whole public calls, not single transactions. A call that began before the close ends with its
   real result, even when its redaction hook or its model is slow. One that is refused has changed nothing.
-- **Alternatives:** `close(self)`, as before; waiting for the transaction that is running, which reports a call as failed
-  that has already changed something.
+- **Alternatives:** `close(self)`, as before; waiting for the transaction that is running, which reports a call as
+  failed that has already changed something.
 - **Reason:** a store is shared between threads, and in Node.js and Python nobody can prove that a handle is the last
   one. Each binding had its own code to wait for running calls.
 - **Hooks:** a hook can go on calling the store while a close is waiting. When it
@@ -102,8 +102,8 @@ Numbers that explain a choice compare it with the search as it was then, so they
   gets `Error::Busy` when it writes.
 - **The caller's part:** a hook that writes text is called again for that text and has to end the recursion itself. A
   hook that waits for another thread which waits for the hook waits forever.
-- **Alternatives:** refuse writes from a hook with an error; redact inside the transaction, where such a write would wait
-  for itself.
+- **Alternatives:** refuse writes from a hook with an error; redact inside the transaction, where such a write would
+  wait for itself.
 
 ### Files are private
 
@@ -440,7 +440,8 @@ Numbers that explain a choice compare it with the search as it was then, so they
   only take part in the order there. A value above 1 for `min_similarity` brings that about in `Mode::Ask` as well.
 - **Alternatives:** vectors only change the order of what words found, which was the default before; a fixed cosine; a
   threshold from the distribution of the similarities in the store, such as the mean and three standard deviations.
-- **Reason:** 22% of the evidence turns of LoCoMo share no content word with their question. With vectors that only
+- **Reason:** a fifth of the evidence turns of LoCoMo shares no content word with its question
+  ([242 of 1,192](comparison.md#where-memoryd-loses)). With vectors that only
   reorder, LoCoMo has 0.772 / 0.631 / 0.490 / 0.695 and LongMemEval 0.831 / 0.808 / 0.636 / 0.722; when they find on
   their own, with the fusion of that time and equal weights, 0.791 / 0.678 / 0.513 / 0.806 and 0.907 / 0.847 / 0.651 /
   0.750. Who asked can judge a poor hit but not a missing one.

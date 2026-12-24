@@ -1,0 +1,2622 @@
+{
+"locomo": {
+"release-bge/development/adversarial/means/turn.ndcg@10": 0.3404732,
+"release-bge/development/all answerable/means/filled.turn.share": 0.8515242,
+"release-bge/development/all answerable/means/session.all@5": 0.8245161,
+"release-bge/development/all answerable/means/turn.share@10": 0.7595241,
+"release-bge/test/open-domain/means/session.all@5": 0.5744681,
+"release/development/all answerable/differences/session.all@5": [
+-0.0245161,
+-0.043871,
+-0.0051613
+],
+"release/development/all answerable/differences/turn.ndcg@10": [
+-0.0331132,
+-0.0474937,
+-0.0189183
+],
+"release/development/multi-hop/means/filled.turn.share": 0.562478,
+"release/development/multi-hop/differences/filled.turn.share": [
+-0.0983689,
+-0.1455118,
+-0.053945
+],
+"release/development/multi-hop/differences/turn.ndcg@10": [
+-0.0490455,
+-0.0734955,
+-0.0252847
+],
+"release/test/adversarial/means/session.all@5": 0.9534884,
+"release/test/adversarial/means/turn.ndcg@10": 0.4755264,
+"release/test/all answerable/means/session.all@5": 0.7855263,
+"release/test/all answerable/differences/turn.share@10": [
+-0.0712574,
+-0.0939831,
+-0.0495405
+],
+"release/test/multi-hop/differences/turn.share@10": [
+-0.0375078,
+-0.0756718,
+-0.0006187
+],
+"release/test/open-domain/differences/filled.turn.share": [
+-0.1664581,
+-0.2783688,
+-0.0707134
+],
+"release/test/open-domain/differences/turn.share@10": [
+-0.089904,
+-0.1727159,
+-0.0225282
+],
+"release/test/single-hop/differences/filled.turn.share": [
+-0.0522329,
+-0.0761563,
+-0.0295056
+],
+"release/test/single-hop/differences/turn.share@10": [
+-0.0753589,
+-0.1064593,
+-0.0454545
+],
+"release/test/temporal/means/turn.ndcg@10": 0.6144733,
+"release-bge-reranked/development/adversarial/means/turn.ndcg@10": 0.5104529,
+"release-bge-reranked/development/adversarial/means/turn.share@10": 0.6774892,
+"release-bge-reranked/development/adversarial/differences/turn.ndcg@10": [
+0.1699797,
+0.1254708,
+0.2168286
+],
+"release-bge-reranked/development/all answerable/differences/filled.turn.share": [
+-0.0007629,
+-0.0144848,
+0.0124389
+],
+"release-bge-reranked/development/all answerable/differences/session.all@5": [
+-0.0064516,
+-0.0270968,
+0.0141935
+],
+"release-bge-reranked/development/single-hop/differences/session.all@5": [
+-0.0118203,
+-0.035461,
+0.0118203
+],
+"release-bge-reranked/development/single-hop/differences/turn.ndcg@10": [
+0.0386194,
+0.0130575,
+0.0644599
+],
+"release-bge-reranked/development/single-hop/differences/turn.share@10": [
+0.0118203,
+-0.0165485,
+0.0413712
+],
+"release-bge-reranked/development/temporal/means/turn.ndcg@10": 0.7434506,
+"release-bge-reranked/development/temporal/means/turn.share@10": 0.8355263,
+"release-bge-reranked/development/temporal/differences/turn.ndcg@10": [
+-0.0054682,
+-0.0502298,
+0.0372973
+],
+"release-bge-reranked/test/adversarial/differences/session.all@5": [
+0.0093023,
+-0.027907,
+0.0465116
+],
+"release-bge-reranked/test/adversarial/differences/turn.ndcg@10": [
+0.2045386,
+0.1609023,
+0.2493503
+],
+"release-bge-reranked/test/all answerable/means/filled.turn.share": 0.836503,
+"release-bge-reranked/test/multi-hop/differences/turn.ndcg@10": [
+0.0524706,
+0.0153132,
+0.0903852
+],
+"release-bge-reranked/test/multi-hop/differences/turn.share@10": [
+0.0504562,
+0.012336,
+0.0912261
+],
+"release-bge-reranked/test/open-domain/differences/turn.ndcg@10": [
+-0.0021867,
+-0.0884689,
+0.0801531
+],
+"final/development/all answerable/differences/turn.share@10": [
+-0.0855054,
+-0.1075269,
+-0.063828
+],
+"final/development/multi-hop/means/turn.share@10": 0.3765452,
+"final/development/multi-hop/differences/session.all@5": [
+-0.0709677,
+-0.1290323,
+-0.0064516
+],
+"final/development/open-domain/means/filled.turn.share": 0.4314815,
+"final/development/open-domain/means/turn.ndcg@10": 0.2925237,
+"final/development/single-hop/means/session.all@5": 0.964539,
+"final/development/single-hop/differences/turn.share@10": [
+-0.0685579,
+-0.1028369,
+-0.035461
+],
+"final/development/temporal/means/filled.turn.share": 0.8464912,
+"final/development/temporal/differences/filled.turn.share": [
+-0.0614035,
+-0.1074561,
+-0.0164474
+],
+"final/test/adversarial/differences/session.all@5": [
+0.0139535,
+-0.0186047,
+0.0465116
+],
+"final/test/adversarial/differences/turn.share@10": [
+0.1534884,
+0.0953488,
+0.2139535
+],
+"final/test/all answerable/means/turn.ndcg@10": 0.5155411,
+"final/test/all answerable/means/turn.share@10": 0.6655165,
+"final/test/all answerable/differences/turn.ndcg@10": [
+-0.0802042,
+-0.0974545,
+-0.0633603
+],
+"final/test/open-domain/differences/turn.ndcg@10": [
+-0.0799933,
+-0.1367241,
+-0.0285384
+],
+"final/test/open-domain/differences/turn.share@10": [
+-0.1058615,
+-0.1897163,
+-0.035461
+],
+"final/test/single-hop/means/turn.share@10": 0.7695375,
+"final/test/single-hop/differences/turn.share@10": [
+-0.0944976,
+-0.1291866,
+-0.0610048
+],
+"final/test/temporal/means/filled.turn.share": 0.8085317,
+"final/test/temporal/differences/turn.ndcg@10": [
+-0.0823609,
+-0.1165254,
+-0.0482252
+],
+"final-bge/development/adversarial/means/turn.ndcg@10": 0.5534537,
+"final-bge/development/all answerable/differences/session.all@5": [
+-0.003871,
+-0.0141935,
+0.0064516
+],
+"final-bge/development/all answerable/differences/turn.share@10": [
+-0.0294311,
+-0.042915,
+-0.0165161
+],
+"final-bge/development/multi-hop/means/turn.ndcg@10": 0.3355226,
+"final-bge/development/multi-hop/differences/filled.turn.share": [
+-0.0427496,
+-0.0632258,
+-0.0245161
+],
+"final-bge/development/multi-hop/differences/session.all@5": [
+-0.0064516,
+-0.0516129,
+0.0387097
+],
+"final-bge/development/multi-hop/differences/turn.share@10": [
+-0.0412414,
+-0.0653763,
+-0.0194721
+],
+"final-bge/development/open-domain/means/turn.share@10": 0.5185185,
+"final-bge/development/single-hop/differences/filled.turn.share": [
+-0.0200946,
+-0.03487,
+-0.0065012
+],
+"final-bge/development/single-hop/differences/session.all@5": [
+0.0023641,
+-0.0047281,
+0.0094563
+],
+"final-bge/development/single-hop/differences/turn.ndcg@10": [
+-0.0455321,
+-0.0581093,
+-0.0330915
+],
+"final-bge/development/temporal/differences/turn.share@10": [
+-0.0394737,
+-0.0723684,
+-0.0131579
+],
+"final-bge/test/all answerable/means/session.all@5": 0.8105263,
+"final-bge/test/all answerable/differences/turn.share@10": [
+-0.0238843,
+-0.0373496,
+-0.011463
+],
+"final-bge/test/multi-hop/means/turn.ndcg@10": 0.3524727,
+"final-bge/test/multi-hop/differences/session.all@5": [
+0.007874,
+-0.015748,
+0.0314961
+],
+"final-bge/test/open-domain/means/session.all@5": 0.5744681,
+"final-bge/test/single-hop/means/turn.share@10": 0.842504,
+"final-bge/test/single-hop/differences/turn.ndcg@10": [
+-0.0428059,
+-0.0559716,
+-0.0295318
+],
+"final-bge/test/single-hop/differences/turn.share@10": [
+-0.0215311,
+-0.0406699,
+-0.0023923
+],
+"final-bge-reranked/development/adversarial/means/turn.share@10": 0.6774892,
+"final-bge-reranked/development/adversarial/differences/filled.turn.share": [
+-0.0194805,
+-0.0670996,
+0.025974
+],
+"final-bge-reranked/development/all answerable/differences/session.all@5": [
+-0.0064516,
+-0.0283871,
+0.0154839
+],
+"final-bge-reranked/development/multi-hop/differences/turn.share@10": [
+0.0254762,
+-0.0159754,
+0.0664439
+],
+"final-bge-reranked/development/open-domain/means/filled.turn.share": 0.6314815,
+"final-bge-reranked/development/single-hop/differences/session.all@5": [
+-0.0141844,
+-0.0378251,
+0.0094563
+],
+"final-bge-reranked/development/single-hop/differences/turn.share@10": [
+0.0094563,
+-0.0189125,
+0.0390071
+],
+"final-bge-reranked/development/temporal/differences/turn.ndcg@10": [
+-0.0015411,
+-0.0461978,
+0.0417756
+],
+"final-bge-reranked/test/adversarial/differences/turn.ndcg@10": [
+0.2085025,
+0.1640812,
+0.2532939
+],
+"final-bge-reranked/test/all answerable/differences/filled.turn.share": [
+-0.0224657,
+-0.0375242,
+-0.0076674
+],
+"final-bge-reranked/test/multi-hop/differences/turn.ndcg@10": [
+0.0502049,
+0.0145179,
+0.08672
+],
+"final-bge-reranked/test/open-domain/differences/turn.share@10": [
+-0.0195035,
+-0.1329787,
+0.0957447
+],
+"final-bge-reranked/test/single-hop/differences/turn.ndcg@10": [
+0.0353144,
+0.0108883,
+0.0594844
+],
+"final-bge-reranked/test/single-hop/differences/turn.share@10": [
+-0.0167464,
+-0.0454545,
+0.0119617
+],
+"reworked/development/adversarial/differences/turn.ndcg@10": [
+0.2328883,
+0.1820252,
+0.2834913
+],
+"reworked/development/adversarial/differences/turn.share@10": [
+0.1515152,
+0.0909091,
+0.2142857
+],
+"reworked/development/all answerable/means/filled.turn.share": 0.6984895,
+"reworked/development/all answerable/means/turn.ndcg@10": 0.5174659,
+"reworked/development/multi-hop/differences/filled.turn.share": [
+-0.1716255,
+-0.2210292,
+-0.1265103
+],
+"reworked/development/open-domain/means/turn.share@10": 0.3814815,
+"reworked/development/open-domain/differences/filled.turn.share": [
+-0.2222222,
+-0.3351852,
+-0.1185185
+],
+"reworked/development/open-domain/differences/turn.ndcg@10": [
+-0.15346,
+-0.2345791,
+-0.0830806
+],
+"reworked/development/single-hop/means/filled.turn.share": 0.7695035,
+"reworked/development/single-hop/differences/turn.share@10": [
+-0.107171,
+-0.143026,
+-0.072498
+],
+"reworked/development/temporal/differences/filled.turn.share": [
+-0.1074561,
+-0.1567982,
+-0.0625
+],
+"reworked/test/adversarial/means/turn.share@10": 0.7534884,
+"reworked/test/all answerable/means/filled.turn.share": 0.6875072,
+"reworked/test/all answerable/differences/session.all@5": [
+-0.0157895,
+-0.0355263,
+0.0039474
+],
+"reworked/test/multi-hop/differences/turn.share@10": [
+-0.1115005,
+-0.1570741,
+-0.0684102
+],
+"reworked/test/open-domain/means/filled.turn.share": 0.2775344,
+"reworked/test/open-domain/means/session.all@5": 0.4255319,
+"reworked/test/open-domain/differences/turn.ndcg@10": [
+-0.0745125,
+-0.1488097,
+-0.006826
+],
+"reworked/test/single-hop/means/session.all@5": 0.9665072,
+"reworked/test/temporal/differences/turn.ndcg@10": [
+-0.0911105,
+-0.1284934,
+-0.0545001
+],
+"reworked-bge/development/all answerable/differences/filled.turn.share": [
+-0.0369693,
+-0.0516452,
+-0.023533
+],
+"reworked-bge/development/all answerable/differences/session.all@5": [
+-0.0116129,
+-0.0245161,
+0.0012903
+],
+"reworked-bge/development/all answerable/differences/turn.ndcg@10": [
+-0.0603261,
+-0.0725243,
+-0.0483706
+],
+"reworked-bge/development/all answerable/differences/turn.share@10": [
+-0.0654741,
+-0.0844106,
+-0.0474956
+],
+"reworked-bge/development/multi-hop/differences/turn.share@10": [
+-0.051564,
+-0.0793548,
+-0.024477
+],
+"reworked-bge/development/open-domain/differences/filled.turn.share": [
+-0.0185185,
+-0.0481481,
+0.0
+],
+"reworked-bge/development/open-domain/differences/turn.ndcg@10": [
+-0.0839745,
+-0.1308704,
+-0.0415186
+],
+"reworked-bge/development/single-hop/differences/turn.share@10": [
+-0.0602837,
+-0.0874704,
+-0.0330969
+],
+"reworked-bge/development/temporal/differences/turn.share@10": [
+-0.0855263,
+-0.1315789,
+-0.0460526
+],
+"reworked-bge/test/adversarial/differences/filled.turn.share": [
+-0.0069767,
+-0.0395349,
+0.0255814
+],
+"reworked-bge/test/adversarial/differences/turn.ndcg@10": [
+0.184873,
+0.1474412,
+0.2234524
+],
+"reworked-bge/test/adversarial/differences/turn.share@10": [
+0.1093023,
+0.0604651,
+0.1627907
+],
+"reworked-bge/test/all answerable/differences/session.all@5": [
+0.0013158,
+-0.0118421,
+0.0144737
+],
+"reworked-bge/test/multi-hop/differences/turn.ndcg@10": [
+-0.0427603,
+-0.0614651,
+-0.0245708
+],
+"reworked-bge/test/open-domain/means/turn.share@10": 0.3634752,
+"reworked-bge/test/single-hop/differences/turn.share@10": [
+-0.0614035,
+-0.0885167,
+-0.0350877
+],
+"reworked-bge/test/temporal/differences/session.all@5": [
+-0.0238095,
+-0.0595238,
+0.0119048
+],
+"reworked-bge/test/temporal/differences/turn.share@10": [
+-0.0575397,
+-0.0952381,
+-0.0238095
+],
+"reworked-bge-reranked/development/adversarial/means/turn.share@10": 0.6645022,
+"reworked-bge-reranked/development/adversarial/differences/filled.turn.share": [
+-0.038961,
+-0.0865801,
+0.0064935
+],
+"reworked-bge-reranked/development/adversarial/differences/turn.ndcg@10": [
+0.1624957,
+0.1184198,
+0.2083194
+],
+"reworked-bge-reranked/development/all answerable/differences/session.all@5": [
+-0.0116129,
+-0.0335484,
+0.0090323
+],
+"reworked-bge-reranked/development/multi-hop/differences/turn.ndcg@10": [
+0.0726903,
+0.0384693,
+0.1072099
+],
+"reworked-bge-reranked/development/open-domain/means/turn.share@10": 0.5185185,
+"reworked-bge-reranked/development/open-domain/differences/filled.turn.share": [
+-0.0074074,
+-0.0444444,
+0.0314815
+],
+"reworked-bge-reranked/development/open-domain/differences/turn.ndcg@10": [
+-0.0343899,
+-0.1145482,
+0.0534208
+],
+"reworked-bge-reranked/development/single-hop/differences/session.all@5": [
+-0.0165485,
+-0.0401891,
+0.0070922
+],
+"reworked-bge-reranked/development/single-hop/differences/turn.ndcg@10": [
+0.0360085,
+0.0100189,
+0.0624967
+],
+"reworked-bge-reranked/development/temporal/means/turn.ndcg@10": 0.7434936,
+"reworked-bge-reranked/development/temporal/means/turn.share@10": 0.8355263,
+"reworked-bge-reranked/test/adversarial/means/session.all@5": 0.9395349,
+"reworked-bge-reranked/test/adversarial/differences/turn.ndcg@10": [
+0.2031923,
+0.1595448,
+0.247632
+],
+"reworked-bge-reranked/test/all answerable/means/turn.ndcg@10": 0.6194576,
+"reworked-bge-reranked/test/all answerable/differences/turn.share@10": [
+-0.0211299,
+-0.0424749,
+-0.0002308
+],
+"reworked-bge-reranked/test/open-domain/differences/turn.share@10": [
+-0.0195035,
+-0.1329787,
+0.0957447
+],
+"reworked-bge-reranked/test/single-hop/differences/turn.ndcg@10": [
+0.0285015,
+0.0048349,
+0.0521228
+],
+"reworked-bge-reranked/test/temporal/differences/turn.share@10": [
+-0.0565476,
+-0.0992063,
+-0.0168651
+],
+"memoryd/development/adversarial/differences/filled.turn.share": [
+-0.030303,
+-0.0800866,
+0.0194805
+],
+"memoryd/development/adversarial/differences/turn.ndcg@10": [
+0.1957093,
+0.1414531,
+0.2487787
+],
+"memoryd/development/adversarial/differences/turn.share@10": [
+0.1017316,
+0.0367965,
+0.1645022
+],
+"memoryd/development/all answerable/means/session.all@5": 0.7664516,
+"memoryd/development/all answerable/differences/turn.share@10": [
+-0.145765,
+-0.1714869,
+-0.1204301
+],
+"memoryd/development/open-domain/means/turn.ndcg@10": 0.2564619,
+"memoryd/development/open-domain/differences/filled.turn.share": [
+-0.2222222,
+-0.3351852,
+-0.1185185
+],
+"memoryd/development/temporal/differences/filled.turn.share": [
+-0.120614,
+-0.1710526,
+-0.0734649
+],
+"memoryd/test/adversarial/differences/filled.turn.share": [
+-0.0604651,
+-0.1116279,
+-0.0093023
+],
+"memoryd/test/adversarial/differences/turn.ndcg@10": [
+0.1814267,
+0.1315349,
+0.2320674
+],
+"memoryd/test/all answerable/means/filled.turn.share": 0.6644546,
+"memoryd/test/all answerable/differences/turn.ndcg@10": [
+-0.1234777,
+-0.1424605,
+-0.1041556
+],
+"memoryd/test/all answerable/differences/turn.share@10": [
+-0.1574666,
+-0.1839108,
+-0.1313335
+],
+"memoryd/test/single-hop/means/session.all@5": 0.9545455,
+"memoryd/test/single-hop/differences/filled.turn.share": [
+-0.1694577,
+-0.2065391,
+-0.1339713
+],
+"memoryd/test/single-hop/differences/session.all@5": [
+0.0023923,
+-0.0215311,
+0.0263158
+],
+"memoryd/test/temporal/differences/filled.turn.share": [
+-0.1924603,
+-0.2539683,
+-0.1349206
+],
+"memoryd/test/temporal/differences/turn.ndcg@10": [
+-0.1236883,
+-0.1608552,
+-0.0885462
+],
+"memoryd-bge/development/all answerable/means/filled.turn.share": 0.7815017,
+"memoryd-bge/development/all answerable/means/turn.ndcg@10": 0.5044901,
+"memoryd-bge/development/all answerable/differences/session.all@5": [
+-0.0374194,
+-0.0554839,
+-0.0193548
+],
+"memoryd-bge/development/all answerable/differences/turn.share@10": [
+-0.0968197,
+-0.1182058,
+-0.0765069
+],
+"memoryd-bge/development/multi-hop/means/session.all@5": 0.4064516,
+"memoryd-bge/development/open-domain/means/filled.turn.share": 0.6185185,
+"memoryd-bge/development/single-hop/differences/session.all@5": [
+-0.0378251,
+-0.0614657,
+-0.0165485
+],
+"memoryd-bge/development/single-hop/differences/turn.ndcg@10": [
+-0.1184147,
+-0.1400642,
+-0.0974878
+],
+"memoryd-bge/development/temporal/differences/filled.turn.share": [
+-0.0460526,
+-0.0855263,
+-0.0131579
+],
+"memoryd-bge/test/adversarial/means/turn.ndcg@10": 0.4475312,
+"memoryd-bge/test/adversarial/differences/turn.ndcg@10": [
+0.0832949,
+0.0454707,
+0.1217841
+],
+"memoryd-bge/test/all answerable/differences/filled.turn.share": [
+-0.0674633,
+-0.0852169,
+-0.0500342
+],
+"memoryd-bge/test/multi-hop/means/turn.ndcg@10": 0.3505448,
+"memoryd-bge/test/open-domain/differences/filled.turn.share": [
+-0.0265957,
+-0.0744681,
+0.0
+],
+"memoryd-bge/test/single-hop/differences/filled.turn.share": [
+-0.0645933,
+-0.0909091,
+-0.0394737
+],
+"memoryd-bge/test/temporal/means/turn.ndcg@10": 0.5675342,
+"memoryd-bge/test/temporal/means/turn.share@10": 0.7445437,
+"memoryd-bge/test/temporal/differences/turn.ndcg@10": [
+-0.0918979,
+-0.1235085,
+-0.0623392
+],
+"memoryd-reranked/development/adversarial/differences/turn.ndcg@10": [
+0.292477,
+0.2361218,
+0.3484609
+],
+"memoryd-reranked/development/multi-hop/means/session.all@5": 0.3354839,
+"memoryd-reranked/development/multi-hop/differences/turn.ndcg@10": [
+-0.0835304,
+-0.1201181,
+-0.0476452
+],
+"memoryd-reranked/development/multi-hop/differences/turn.share@10": [
+-0.0947975,
+-0.1401662,
+-0.0494749
+],
+"memoryd-reranked/development/single-hop/differences/session.all@5": [
+-0.0094563,
+-0.0330969,
+0.0141844
+],
+"memoryd-reranked/test/all answerable/differences/session.all@5": [
+-0.0171053,
+-0.0394737,
+0.0052632
+],
+"memoryd-reranked/test/open-domain/means/session.all@5": 0.4255319,
+"memoryd-reranked/test/single-hop/means/filled.turn.share": 0.7814992,
+"memoryd-reranked/test/single-hop/differences/filled.turn.share": [
+-0.1347687,
+-0.1702552,
+-0.1004785
+],
+"fts5/development/adversarial/differences/turn.share@10": [
+-0.0194805,
+-0.0887446,
+0.0519481
+],
+"fts5/development/all answerable/means/turn.share@10": 0.49152,
+"fts5/development/all answerable/differences/session.all@5": [
+-0.1135484,
+-0.1419355,
+-0.0851613
+],
+"fts5/development/multi-hop/means/session.all@5": 0.2064516,
+"fts5/development/multi-hop/means/turn.share@10": 0.1925464,
+"fts5/development/multi-hop/differences/turn.ndcg@10": [
+-0.2414728,
+-0.2835634,
+-0.1998096
+],
+"fts5/development/open-domain/differences/turn.ndcg@10": [
+-0.2664546,
+-0.3719717,
+-0.1651816
+],
+"fts5/development/open-domain/differences/turn.share@10": [
+-0.2592593,
+-0.3888889,
+-0.1314815
+],
+"fts5/development/single-hop/means/filled.turn.share": 0.6895193,
+"fts5/development/temporal/differences/turn.ndcg@10": [
+-0.2997054,
+-0.3514991,
+-0.2497898
+],
+"fts5/test/adversarial/differences/session.all@5": [
+-0.0465116,
+-0.0930233,
+0.0
+],
+"fts5/test/adversarial/differences/turn.ndcg@10": [
+0.0945012,
+0.0415202,
+0.1497338
+],
+"fts5/test/all answerable/means/session.all@5": 0.6855263,
+"fts5/test/multi-hop/differences/filled.turn.share": [
+-0.3915711,
+-0.456538,
+-0.3279603
+],
+"fts5/test/multi-hop/differences/turn.share@10": [
+-0.301835,
+-0.3594465,
+-0.2444898
+],
+"fts5/test/open-domain/differences/filled.turn.share": [
+-0.3166458,
+-0.4414894,
+-0.1985816
+],
+"fts5/test/open-domain/differences/turn.ndcg@10": [
+-0.1594885,
+-0.2424591,
+-0.0837698
+],
+"fts5/test/open-domain/differences/turn.share@10": [
+-0.2535461,
+-0.3687943,
+-0.1489362
+],
+"fts5/test/single-hop/differences/turn.ndcg@10": [
+-0.2220517,
+-0.2554884,
+-0.1894086
+],
+"fts5/test/temporal/differences/turn.ndcg@10": [
+-0.2765253,
+-0.3273672,
+-0.2267745
+],
+"bm25s/development/adversarial/differences/filled.turn.share": [
+-0.0151515,
+-0.0627706,
+0.0324675
+],
+"bm25s/development/adversarial/differences/turn.ndcg@10": [
+0.1155288,
+0.064185,
+0.1665416
+],
+"bm25s/development/all answerable/means/session.all@5": 0.7445161,
+"bm25s/development/all answerable/differences/session.all@5": [
+-0.08,
+-0.1058065,
+-0.0554839
+],
+"bm25s/development/all answerable/differences/turn.share@10": [
+-0.2057444,
+-0.234045,
+-0.1775442
+],
+"bm25s/development/open-domain/differences/filled.turn.share": [
+-0.1833333,
+-0.2814815,
+-0.0925926
+],
+"bm25s/development/single-hop/means/session.all@5": 0.9125296,
+"bm25s/development/single-hop/differences/filled.turn.share": [
+-0.179669,
+-0.2174941,
+-0.141844
+],
+"bm25s/development/temporal/differences/filled.turn.share": [
+-0.1085526,
+-0.1600877,
+-0.0625
+],
+"bm25s/development/temporal/differences/turn.ndcg@10": [
+-0.2312199,
+-0.2784871,
+-0.1855498
+],
+"bm25s/test/adversarial/means/filled.turn.share": 0.7534884,
+"bm25s/test/adversarial/differences/session.all@5": [
+-0.0186047,
+-0.0604651,
+0.0232558
+],
+"bm25s/test/all answerable/means/turn.share@10": 0.5494711,
+"bm25s/test/all answerable/differences/filled.turn.share": [
+-0.1956458,
+-0.2232287,
+-0.1684857
+],
+"bm25s/test/all answerable/differences/session.all@5": [
+-0.0894737,
+-0.1157895,
+-0.0644737
+],
+"bm25s/test/multi-hop/means/session.all@5": 0.2204724,
+"bm25s/test/multi-hop/differences/session.all@5": [
+-0.1023622,
+-0.1732283,
+-0.0314961
+],
+"bm25s/test/open-domain/means/filled.turn.share": 0.2734668,
+"bge-small/development/adversarial/differences/session.all@5": [
+-0.0952381,
+-0.1385281,
+-0.0519481
+],
+"bge-small/development/adversarial/differences/turn.ndcg@10": [
+-0.066084,
+-0.1054732,
+-0.0267122
+],
+"bge-small/development/all answerable/differences/session.all@5": [
+-0.1096774,
+-0.1354839,
+-0.083871
+],
+"bge-small/development/open-domain/differences/filled.turn.share": [
+-0.0685185,
+-0.137037,
+-0.012963
+],
+"bge-small/development/single-hop/differences/filled.turn.share": [
+-0.1225374,
+-0.1564224,
+-0.0898345
+],
+"bge-small/development/single-hop/differences/turn.ndcg@10": [
+-0.2085344,
+-0.2410646,
+-0.1764008
+],
+"bge-small/test/adversarial/differences/turn.ndcg@10": [
+-0.0958244,
+-0.1424525,
+-0.0502015
+],
+"bge-small/test/adversarial/differences/turn.share@10": [
+-0.2093023,
+-0.272093,
+-0.1465116
+],
+"bge-small/test/all answerable/means/turn.share@10": 0.5775422,
+"bge-small/test/all answerable/differences/turn.ndcg@10": [
+-0.1840175,
+-0.206014,
+-0.1625323
+],
+"bge-small/test/all answerable/differences/turn.share@10": [
+-0.1855781,
+-0.2145395,
+-0.1573534
+],
+"bge-small/test/multi-hop/means/session.all@5": 0.2834646,
+"bge-small/test/multi-hop/means/turn.ndcg@10": 0.3015393,
+"bge-small/test/multi-hop/means/turn.share@10": 0.4025454,
+"bge-small/test/multi-hop/differences/filled.turn.share": [
+-0.1125294,
+-0.1548994,
+-0.0728034
+],
+"bge-small/test/multi-hop/differences/session.all@5": [
+-0.0393701,
+-0.0944882,
+0.007874
+],
+"bge-small/test/multi-hop/differences/turn.share@10": [
+-0.0783941,
+-0.125461,
+-0.0320164
+],
+"bge-small/test/single-hop/means/filled.turn.share": 0.7715311,
+"bge-small/test/single-hop/differences/session.all@5": [
+-0.1220096,
+-0.1555024,
+-0.0909091
+],
+"bge-small/test/temporal/differences/filled.turn.share": [
+-0.1304563,
+-0.1825397,
+-0.0803571
+],
+"hybrid/development/adversarial/means/filled.turn.share": 0.8225108,
+"hybrid/development/adversarial/means/turn.ndcg@10": 0.3954594,
+"hybrid/development/adversarial/differences/turn.ndcg@10": [
+0.0549863,
+0.0159257,
+0.0934693
+],
+"hybrid/development/all answerable/means/filled.turn.share": 0.776534,
+"hybrid/development/all answerable/means/session.all@5": 0.7664516,
+"hybrid/development/all answerable/differences/filled.turn.share": [
+-0.0749902,
+-0.0936344,
+-0.0575269
+],
+"hybrid/development/multi-hop/differences/filled.turn.share": [
+-0.1115103,
+-0.1491398,
+-0.0767204
+],
+"hybrid/development/single-hop/differences/filled.turn.share": [
+-0.0744681,
+-0.0998818,
+-0.0496454
+],
+"hybrid/test/adversarial/differences/turn.ndcg@10": [
+0.0416088,
+0.0004955,
+0.0826698
+],
+"hybrid/test/adversarial/differences/turn.share@10": [
+-0.0395349,
+-0.0837209,
+0.0046512
+],
+"hybrid/test/all answerable/differences/turn.ndcg@10": [
+-0.125536,
+-0.142503,
+-0.1091286
+],
+"hybrid/test/multi-hop/means/session.all@5": 0.2834646,
+"hybrid/test/multi-hop/differences/session.all@5": [
+-0.0393701,
+-0.0944882,
+0.015748
+],
+"hybrid/test/multi-hop/differences/turn.ndcg@10": [
+-0.1020769,
+-0.1300376,
+-0.0755488
+],
+"hybrid/test/open-domain/means/filled.turn.share": 0.4495202,
+"hybrid/test/open-domain/means/session.all@5": 0.4255319,
+"hybrid/test/temporal/means/session.all@5": 0.8095238,
+"hybrid/test/temporal/means/turn.ndcg@10": 0.5444584,
+"hybrid/test/temporal/differences/filled.turn.share": [
+-0.1061508,
+-0.155754,
+-0.0615079
+],
+"mempalace/development/adversarial/differences/filled.turn.share": [
+0.0735931,
+0.021645,
+0.1255411
+],
+"mempalace/development/adversarial/differences/turn.share@10": [
+0.1450216,
+0.0735931,
+0.2164502
+],
+"mempalace/development/all answerable/differences/turn.ndcg@10": [
+-0.2005099,
+-0.2229386,
+-0.1778914
+],
+"mempalace/development/all answerable/differences/turn.share@10": [
+-0.1349228,
+-0.1625879,
+-0.1064712
+],
+"mempalace/development/multi-hop/differences/filled.turn.share": [
+-0.2454587,
+-0.3001075,
+-0.1925401
+],
+"mempalace/development/open-domain/means/filled.turn.share": 0.4814815,
+"mempalace/development/open-domain/differences/turn.ndcg@10": [
+-0.2147168,
+-0.3004718,
+-0.1300993
+],
+"mempalace/development/single-hop/means/turn.share@10": 0.7285264,
+"mempalace/development/temporal/differences/filled.turn.share": [
+-0.0975877,
+-0.1535088,
+-0.0449561
+],
+"mempalace/development/temporal/differences/turn.ndcg@10": [
+-0.2414756,
+-0.2968627,
+-0.1870979
+],
+"mempalace/development/temporal/differences/turn.share@10": [
+-0.1458333,
+-0.2072368,
+-0.0855263
+],
+"mempalace/test/adversarial/means/turn.share@10": 0.7395349,
+"mempalace/test/adversarial/differences/session.all@5": [
+-0.0093023,
+-0.0465116,
+0.027907
+],
+"mempalace/test/multi-hop/differences/filled.turn.share": [
+-0.2574774,
+-0.3155231,
+-0.2004907
+],
+"mempalace/test/open-domain/differences/filled.turn.share": [
+-0.2884856,
+-0.4072799,
+-0.178035
+],
+"mempalace/test/open-domain/differences/turn.ndcg@10": [
+-0.1667667,
+-0.2399741,
+-0.1024725
+],
+"mempalace/test/temporal/differences/turn.share@10": [
+-0.1875,
+-0.2529762,
+-0.1230159
+],
+"longmemory/development/adversarial/means/turn.share@10": 0.2835498,
+"longmemory/development/adversarial/differences/session.all@5": [
+-0.2164502,
+-0.2770563,
+-0.1558442
+],
+"longmemory/development/all answerable/means/turn.share@10": 0.4874615,
+"longmemory/development/all answerable/differences/filled.turn.share": [
+-0.3088154,
+-0.3404654,
+-0.2777724
+],
+"longmemory/development/multi-hop/means/filled.turn.share": 0.2984904,
+"longmemory/development/multi-hop/differences/filled.turn.share": [
+-0.3623565,
+-0.4164733,
+-0.3092955
+],
+"longmemory/development/multi-hop/differences/turn.ndcg@10": [
+-0.1872302,
+-0.2265187,
+-0.148356
+],
+"longmemory/development/open-domain/differences/filled.turn.share": [
+-0.3037037,
+-0.4185185,
+-0.1925926
+],
+"longmemory/development/open-domain/differences/turn.ndcg@10": [
+-0.2380005,
+-0.3474827,
+-0.1353672
+],
+"longmemory/development/single-hop/means/filled.turn.share": 0.5985028,
+"longmemory/test/adversarial/differences/turn.share@10": [
+-0.3465116,
+-0.4139535,
+-0.2790698
+],
+"longmemory/test/multi-hop/differences/filled.turn.share": [
+-0.3480519,
+-0.4148419,
+-0.2844786
+],
+"longmemory/test/multi-hop/differences/turn.ndcg@10": [
+-0.1964766,
+-0.2443444,
+-0.1495167
+],
+"longmemory/test/open-domain/means/filled.turn.share": 0.1744889,
+"longmemory/test/single-hop/differences/turn.ndcg@10": [
+-0.2250948,
+-0.2596032,
+-0.1914675
+],
+"longmemory/test/temporal/differences/session.all@5": [
+-0.1845238,
+-0.25,
+-0.1190476
+],
+"longmemory/test/temporal/differences/turn.ndcg@10": [
+-0.2167432,
+-0.2735038,
+-0.1602148
+],
+"longmemory/test/temporal/differences/turn.share@10": [
+-0.2519841,
+-0.3224206,
+-0.1815476
+],
+"longmemory-nomic/development/adversarial/differences/filled.turn.share": [
+-0.4285714,
+-0.4935065,
+-0.3636364
+],
+"longmemory-nomic/development/multi-hop/means/session.all@5": 0.2645161,
+"longmemory-nomic/development/single-hop/differences/turn.ndcg@10": [
+-0.108643,
+-0.1387017,
+-0.0794753
+],
+"longmemory-nomic/development/temporal/differences/turn.share@10": [
+-0.1162281,
+-0.1721491,
+-0.0625
+],
+"longmemory-nomic/test/adversarial/differences/session.all@5": [
+-0.0976744,
+-0.1488372,
+-0.0465116
+],
+"longmemory-nomic/test/all answerable/means/session.all@5": 0.7355263,
+"longmemory-nomic/test/all answerable/means/turn.ndcg@10": 0.488461,
+"longmemory-nomic/test/all answerable/differences/filled.turn.share": [
+-0.2061644,
+-0.235542,
+-0.1778844
+],
+"longmemory-nomic/test/multi-hop/differences/filled.turn.share": [
+-0.2634605,
+-0.3233089,
+-0.2053987
+],
+"longmemory-nomic/test/open-domain/means/filled.turn.share": 0.2725282,
+"longmemory-nomic/test/single-hop/means/turn.ndcg@10": 0.5535216,
+"longmemory-nomic/test/single-hop/differences/session.all@5": [
+-0.0598086,
+-0.0885167,
+-0.0311005
+],
+"longmemory-nomic/test/temporal/means/turn.ndcg@10": 0.5495366,
+"longmemory-nomic/test/temporal/means/turn.share@10": 0.6934524,
+"longmemory-nomic/test/temporal/differences/session.all@5": [
+-0.1130952,
+-0.172619,
+-0.0595238
+],
+"longmemory-nomic/test/temporal/differences/turn.share@10": [
+-0.1284722,
+-0.1964286,
+-0.0639881
+],
+"qmd/development/adversarial/means/filled.turn.share": 0.4935065,
+"qmd/development/multi-hop/differences/session.all@5": [
+-0.0645161,
+-0.1483871,
+0.0193548
+],
+"qmd/development/single-hop/differences/turn.ndcg@10": [
+-0.5888019,
+-0.6262805,
+-0.5505184
+],
+"qmd/development/temporal/differences/filled.turn.share": [
+-0.3234649,
+-0.4111842,
+-0.2368421
+],
+"qmd/development/temporal/differences/session.all@5": [
+-0.1052632,
+-0.1644737,
+-0.0526316
+],
+"qmd/development/temporal/differences/turn.share@10": [
+-0.6535088,
+-0.7357456,
+-0.5657895
+],
+"qmd/test/adversarial/differences/session.all@5": [
+-0.0465116,
+-0.0976744,
+0.0046512
+],
+"qmd/test/adversarial/differences/turn.share@10": [
+-0.4837209,
+-0.5604651,
+-0.4023256
+],
+"qmd/test/all answerable/differences/filled.turn.share": [
+-0.4251677,
+-0.4615238,
+-0.3879208
+],
+"qmd/test/all answerable/differences/session.all@5": [
+-0.0618421,
+-0.0881579,
+-0.0355263
+],
+"qmd/test/all answerable/differences/turn.ndcg@10": [
+-0.5198737,
+-0.548178,
+-0.49052
+],
+"qmd/test/multi-hop/means/turn.ndcg@10": 0.0444818,
+"qmd/test/multi-hop/differences/filled.turn.share": [
+-0.424965,
+-0.4941251,
+-0.3565235
+],
+"qmd/test/multi-hop/differences/session.all@5": [
+-0.023622,
+-0.0944882,
+0.0472441
+],
+"qmd/test/open-domain/differences/turn.share@10": [
+-0.358156,
+-0.4964539,
+-0.2269504
+],
+"qmd/test/single-hop/differences/turn.share@10": [
+-0.6686603,
+-0.7165072,
+-0.6196172
+],
+"qmd/test/temporal/differences/filled.turn.share": [
+-0.4260913,
+-0.500496,
+-0.3511905
+],
+"qmd-fast/development/adversarial/differences/turn.ndcg@10": [
+-0.2533983,
+-0.3014614,
+-0.2041911
+],
+"qmd-fast/development/all answerable/means/turn.share@10": 0.1694506,
+"qmd-fast/development/all answerable/differences/filled.turn.share": [
+-0.4815471,
+-0.516859,
+-0.4465456
+],
+"qmd-fast/development/all answerable/differences/session.all@5": [
+-0.3096774,
+-0.3458065,
+-0.2735484
+],
+"qmd-fast/development/all answerable/differences/turn.ndcg@10": [
+-0.5215386,
+-0.5506495,
+-0.4925201
+],
+"qmd-fast/development/multi-hop/differences/turn.ndcg@10": [
+-0.3240357,
+-0.3745265,
+-0.2731014
+],
+"qmd-fast/development/multi-hop/differences/turn.share@10": [
+-0.4164963,
+-0.4786713,
+-0.3532628
+],
+"qmd-fast/development/single-hop/means/session.all@5": 0.6524823,
+"qmd-fast/development/single-hop/differences/turn.share@10": [
+-0.6485422,
+-0.6950355,
+-0.6004728
+],
+"qmd-fast/development/temporal/differences/filled.turn.share": [
+-0.5076754,
+-0.5964912,
+-0.4210526
+],
+"qmd-fast/test/adversarial/means/turn.ndcg@10": 0.0815193,
+"qmd-fast/test/adversarial/differences/turn.ndcg@10": [
+-0.282717,
+-0.332769,
+-0.2304739
+],
+"qmd-fast/test/adversarial/differences/turn.share@10": [
+-0.4465116,
+-0.5302326,
+-0.3604651
+],
+"qmd-fast/test/all answerable/differences/filled.turn.share": [
+-0.5049596,
+-0.5414987,
+-0.4674923
+],
+"qmd-fast/test/all answerable/differences/turn.share@10": [
+-0.5933998,
+-0.6275383,
+-0.5577989
+],
+"qmd-fast/test/open-domain/means/filled.turn.share": 0.1895494,
+"qmd-fast/test/open-domain/means/turn.ndcg@10": 0.0345376,
+"qmd-fast/test/open-domain/differences/filled.turn.share": [
+-0.3821026,
+-0.5225282,
+-0.2459324
+],
+"qmd-fast/test/open-domain/differences/session.all@5": [
+-0.1914894,
+-0.3617021,
+-0.0212766
+],
+"qmd-fast/test/single-hop/means/turn.ndcg@10": 0.0845324,
+"qmd-fast/test/single-hop/differences/turn.share@10": [
+-0.6674641,
+-0.7165072,
+-0.6184211
+],
+"qmd-fast/test/temporal/differences/session.all@5": [
+-0.3928571,
+-0.4761905,
+-0.3095238
+],
+"basic-memory/development/all answerable/differences/filled.turn.share": [
+-0.1927914,
+-0.2239696,
+-0.1615425
+],
+"basic-memory/development/multi-hop/means/filled.turn.share": 0.3194707,
+"basic-memory/development/multi-hop/differences/session.all@5": [
+-0.083871,
+-0.1612903,
+-0.0064516
+],
+"basic-memory/development/single-hop/means/turn.ndcg@10": 0.4024594,
+"basic-memory/development/single-hop/differences/session.all@5": [
+-0.0449173,
+-0.0732861,
+-0.0165485
+],
+"basic-memory/development/single-hop/differences/turn.ndcg@10": [
+-0.2582702,
+-0.3003945,
+-0.2165159
+],
+"basic-memory/development/temporal/differences/session.all@5": [
+-0.1052632,
+-0.1644737,
+-0.0526316
+],
+"basic-memory/test/adversarial/differences/session.all@5": [
+-0.0465116,
+-0.0976744,
+0.0
+],
+"basic-memory/test/all answerable/differences/filled.turn.share": [
+-0.2320033,
+-0.2650651,
+-0.1995383
+],
+"basic-memory/test/open-domain/means/filled.turn.share": 0.2884799,
+"basic-memory/test/single-hop/means/session.all@5": 0.8995215,
+"basic-memory/test/single-hop/differences/filled.turn.share": [
+-0.1710526,
+-0.2165072,
+-0.127193
+],
+"basic-memory/test/temporal/differences/filled.turn.share": [
+-0.2539683,
+-0.3244048,
+-0.1825397
+]
+},
+"longmemeval": {
+"release-bge/development/single-session-assistant/means/turn.share@10": 0.9375,
+"release-bge/test/knowledge-update/means/turn.ndcg@10": 0.7445131,
+"release-bge/test/knowledge-update/means/turn.share@10": 0.9625,
+"release-bge/test/multi-session/means/filled.turn.share": 0.6855191,
+"release/development/all answerable/means/turn.ndcg@10": 0.7004706,
+"release/development/knowledge-update/means/turn.ndcg@10": 0.8085321,
+"release/development/single-session-assistant/means/turn.share@10": 0.9375,
+"release/development/single-session-preference/differences/session.all@5": [
+-0.2727273,
+-0.5454545,
+0.0
+],
+"release/development/single-session-user/differences/turn.ndcg@10": [
+-0.0195446,
+-0.1053584,
+0.0634062
+],
+"release/development/temporal-reasoning/differences/session.all@5": [
+-0.0735294,
+-0.1470588,
+-0.0147059
+],
+"release/development/temporal-reasoning/differences/turn.ndcg@10": [
+-0.0159699,
+-0.0547743,
+0.02154
+],
+"release/test/all answerable/differences/turn.ndcg@10": [
+-0.0215343,
+-0.0435863,
+0.0006417
+],
+"release/test/knowledge-update/means/filled.turn.share": 0.8875,
+"release/test/knowledge-update/means/turn.share@10": 0.9125,
+"release/test/knowledge-update/differences/filled.turn.share": [
+-0.0375,
+-0.1,
+0.0125
+],
+"release/test/knowledge-update/differences/turn.ndcg@10": [
+0.0137962,
+-0.0264728,
+0.0523154
+],
+"release/test/knowledge-update/differences/turn.share@10": [
+-0.05,
+-0.1,
+-0.0125
+],
+"release/test/multi-session/differences/filled.turn.share": [
+-0.0614754,
+-0.1243169,
+-0.0013661
+],
+"release/test/multi-session/differences/session.all@5": [
+-0.147541,
+-0.2459016,
+-0.0655738
+],
+"release/test/single-session-preference/means/filled.turn.share": 0.5175439,
+"release/test/single-session-preference/means/turn.ndcg@10": 0.4805261,
+"release/test/single-session-user/differences/turn.ndcg@10": [
+0.0125002,
+-0.0533758,
+0.0859194
+],
+"release/test/temporal-reasoning/means/turn.ndcg@10": 0.7174765,
+"release/test/temporal-reasoning/differences/filled.turn.share": [
+-0.0175141,
+-0.0661017,
+0.0310734
+],
+"release/test/temporal-reasoning/differences/turn.ndcg@10": [
+0.0141383,
+-0.0235348,
+0.0537605
+],
+"release-bge-reranked/development/all answerable/differences/turn.share@10": [
+0.0225738,
+-0.0052743,
+0.0504923
+],
+"release-bge-reranked/development/knowledge-update/differences/filled.turn.share": [
+0.0625,
+0.015625,
+0.125
+],
+"release-bge-reranked/development/multi-session/means/turn.ndcg@10": 0.7235222,
+"release-bge-reranked/development/multi-session/differences/turn.ndcg@10": [
+0.0705276,
+0.013726,
+0.1330102
+],
+"release-bge-reranked/development/single-session-assistant/means/turn.share@10": 0.9375,
+"release-bge-reranked/development/single-session-preference/differences/filled.turn.share": [
+-0.0454545,
+-0.1363636,
+0.0
+],
+"release-bge-reranked/development/single-session-preference/differences/turn.ndcg@10": [
+-0.1391979,
+-0.2694941,
+-0.025023
+],
+"release-bge-reranked/development/single-session-user/differences/turn.ndcg@10": [
+0.0184095,
+-0.0462198,
+0.0824885
+],
+"release-bge-reranked/development/temporal-reasoning/differences/turn.share@10": [
+-0.0210784,
+-0.072549,
+0.029902
+],
+"release-bge-reranked/test/all answerable/means/filled.turn.share": 0.8404864,
+"release-bge-reranked/test/all answerable/differences/turn.share@10": [
+0.0422747,
+0.0154506,
+0.0706009
+],
+"release-bge-reranked/test/knowledge-update/means/filled.turn.share": 0.8875,
+"release-bge-reranked/test/knowledge-update/differences/filled.turn.share": [
+-0.0375,
+-0.1375,
+0.05
+],
+"release-bge-reranked/test/knowledge-update/differences/turn.share@10": [
+0.0125,
+-0.025,
+0.0625
+],
+"release-bge-reranked/test/multi-session/differences/turn.share@10": [
+0.0915301,
+0.0377049,
+0.154918
+],
+"release-bge-reranked/test/single-session-preference/differences/filled.turn.share": [
+0.0263158,
+-0.2105263,
+0.2368421
+],
+"release-bge-reranked/test/single-session-preference/differences/turn.ndcg@10": [
+-0.1184885,
+-0.2406811,
+0.0049243
+],
+"release-bge-reranked/test/single-session-preference/differences/turn.share@10": [
+-0.0175439,
+-0.0964912,
+0.0614035
+],
+"release-bge-reranked/test/temporal-reasoning/means/filled.turn.share": 0.8344633,
+"release-bge-reranked/test/temporal-reasoning/means/session.all@5": 0.8474576,
+"release-bge-reranked/test/temporal-reasoning/differences/filled.turn.share": [
+0.0045198,
+-0.0519774,
+0.0649718
+],
+"release-bge-reranked/test/temporal-reasoning/differences/turn.ndcg@10": [
+0.0560231,
+-0.0084683,
+0.1213108
+],
+"release-bge-reranked/test/temporal-reasoning/differences/turn.share@10": [
+0.0694915,
+0.0101695,
+0.1355932
+],
+"final/development/all answerable/means/turn.ndcg@10": 0.7004706,
+"final/development/knowledge-update/means/turn.ndcg@10": 0.8085321,
+"final/development/single-session-assistant/means/turn.share@10": 0.9375,
+"final/development/single-session-preference/differences/session.all@5": [
+-0.2727273,
+-0.5454545,
+0.0
+],
+"final/development/single-session-user/differences/turn.ndcg@10": [
+-0.0195446,
+-0.1053584,
+0.0634062
+],
+"final/development/temporal-reasoning/differences/session.all@5": [
+-0.0735294,
+-0.1470588,
+-0.0147059
+],
+"final/development/temporal-reasoning/differences/turn.ndcg@10": [
+-0.0159699,
+-0.0547743,
+0.02154
+],
+"final/test/all answerable/differences/turn.ndcg@10": [
+-0.0215343,
+-0.0435863,
+0.0006417
+],
+"final/test/knowledge-update/means/filled.turn.share": 0.8875,
+"final/test/knowledge-update/means/turn.share@10": 0.9125,
+"final/test/knowledge-update/differences/filled.turn.share": [
+-0.0375,
+-0.1,
+0.0125
+],
+"final/test/knowledge-update/differences/turn.ndcg@10": [
+0.0137962,
+-0.0264728,
+0.0523154
+],
+"final/test/knowledge-update/differences/turn.share@10": [
+-0.05,
+-0.1,
+-0.0125
+],
+"final/test/multi-session/differences/filled.turn.share": [
+-0.0614754,
+-0.1243169,
+-0.0013661
+],
+"final/test/multi-session/differences/session.all@5": [
+-0.147541,
+-0.2459016,
+-0.0655738
+],
+"final/test/single-session-preference/means/filled.turn.share": 0.5175439,
+"final/test/single-session-preference/means/turn.ndcg@10": 0.4805261,
+"final/test/single-session-user/differences/turn.ndcg@10": [
+0.0125002,
+-0.0533758,
+0.0859194
+],
+"final/test/temporal-reasoning/means/turn.ndcg@10": 0.7174765,
+"final/test/temporal-reasoning/differences/filled.turn.share": [
+-0.0175141,
+-0.0661017,
+0.0310734
+],
+"final/test/temporal-reasoning/differences/turn.ndcg@10": [
+0.0141383,
+-0.0235348,
+0.0537605
+],
+"final-bge/development/single-session-assistant/means/turn.share@10": 0.9375,
+"final-bge/test/knowledge-update/means/turn.ndcg@10": 0.7445131,
+"final-bge/test/knowledge-update/means/turn.share@10": 0.9625,
+"final-bge/test/multi-session/means/filled.turn.share": 0.6855191,
+"final-bge-reranked/development/all answerable/differences/turn.share@10": [
+0.0225738,
+-0.0052743,
+0.0504923
+],
+"final-bge-reranked/development/knowledge-update/differences/filled.turn.share": [
+0.0625,
+0.015625,
+0.125
+],
+"final-bge-reranked/development/multi-session/means/turn.ndcg@10": 0.7235222,
+"final-bge-reranked/development/multi-session/differences/turn.ndcg@10": [
+0.0705276,
+0.013726,
+0.1330102
+],
+"final-bge-reranked/development/single-session-assistant/means/turn.share@10": 0.9375,
+"final-bge-reranked/development/single-session-preference/differences/filled.turn.share": [
+-0.0454545,
+-0.1363636,
+0.0
+],
+"final-bge-reranked/development/single-session-preference/differences/turn.ndcg@10": [
+-0.1391979,
+-0.2694941,
+-0.025023
+],
+"final-bge-reranked/development/single-session-user/differences/turn.ndcg@10": [
+0.0184095,
+-0.0462198,
+0.0824885
+],
+"final-bge-reranked/development/temporal-reasoning/differences/turn.share@10": [
+-0.0210784,
+-0.072549,
+0.029902
+],
+"final-bge-reranked/test/all answerable/means/filled.turn.share": 0.8404864,
+"final-bge-reranked/test/all answerable/differences/turn.share@10": [
+0.0422747,
+0.0154506,
+0.0706009
+],
+"final-bge-reranked/test/knowledge-update/means/filled.turn.share": 0.8875,
+"final-bge-reranked/test/knowledge-update/differences/filled.turn.share": [
+-0.0375,
+-0.1375,
+0.05
+],
+"final-bge-reranked/test/knowledge-update/differences/turn.share@10": [
+0.0125,
+-0.025,
+0.0625
+],
+"final-bge-reranked/test/multi-session/differences/turn.share@10": [
+0.0915301,
+0.0377049,
+0.154918
+],
+"final-bge-reranked/test/single-session-preference/differences/filled.turn.share": [
+0.0263158,
+-0.2105263,
+0.2368421
+],
+"final-bge-reranked/test/single-session-preference/differences/turn.ndcg@10": [
+-0.1184885,
+-0.2406811,
+0.0049243
+],
+"final-bge-reranked/test/single-session-preference/differences/turn.share@10": [
+-0.0175439,
+-0.0964912,
+0.0614035
+],
+"final-bge-reranked/test/temporal-reasoning/means/filled.turn.share": 0.8344633,
+"final-bge-reranked/test/temporal-reasoning/means/session.all@5": 0.8474576,
+"final-bge-reranked/test/temporal-reasoning/differences/filled.turn.share": [
+0.0045198,
+-0.0519774,
+0.0649718
+],
+"final-bge-reranked/test/temporal-reasoning/differences/turn.ndcg@10": [
+0.0560231,
+-0.0084683,
+0.1213108
+],
+"final-bge-reranked/test/temporal-reasoning/differences/turn.share@10": [
+0.0694915,
+0.0101695,
+0.1355932
+],
+"reworked/development/all answerable/differences/turn.share@10": [
+-0.0587904,
+-0.0884669,
+-0.0303797
+],
+"reworked/development/knowledge-update/means/turn.ndcg@10": 0.7865061,
+"reworked/development/knowledge-update/differences/turn.ndcg@10": [
+-0.0156586,
+-0.0703685,
+0.0454778
+],
+"reworked/development/multi-session/differences/turn.ndcg@10": [
+-0.0921858,
+-0.1315055,
+-0.0534029
+],
+"reworked/development/single-session-assistant/means/turn.ndcg@10": 0.8415164,
+"reworked/development/single-session-assistant/means/turn.share@10": 0.9375,
+"reworked/development/single-session-assistant/differences/turn.ndcg@10": [
+0.1015029,
+0.0375805,
+0.1667949
+],
+"reworked/development/single-session-preference/means/filled.turn.share": 0.4545455,
+"reworked/development/single-session-preference/differences/filled.turn.share": [
+-0.3787879,
+-0.6060606,
+-0.1515152
+],
+"reworked/development/single-session-preference/differences/session.all@5": [
+-0.2727273,
+-0.5454545,
+0.0
+],
+"reworked/development/temporal-reasoning/means/filled.turn.share": 0.6504902,
+"reworked/development/temporal-reasoning/means/turn.share@10": 0.7764706,
+"reworked/development/temporal-reasoning/differences/session.all@5": [
+-0.0735294,
+-0.1470588,
+-0.0147059
+],
+"reworked/test/knowledge-update/means/filled.turn.share": 0.8125,
+"reworked/test/knowledge-update/differences/filled.turn.share": [
+-0.1125,
+-0.2,
+-0.0375
+],
+"reworked/test/knowledge-update/differences/turn.share@10": [
+-0.0375,
+-0.0875,
+0.0
+],
+"reworked/test/multi-session/means/session.all@5": 0.7704918,
+"reworked/test/multi-session/means/turn.ndcg@10": 0.5694527,
+"reworked/test/single-session-assistant/differences/turn.ndcg@10": [
+0.0724107,
+-0.0334573,
+0.1763629
+],
+"reworked/test/single-session-preference/differences/turn.ndcg@10": [
+-0.1945038,
+-0.3154116,
+-0.0744583
+],
+"reworked/test/temporal-reasoning/means/session.all@5": 0.8305085,
+"reworked/test/temporal-reasoning/differences/turn.ndcg@10": [
+-0.008486,
+-0.0467841,
+0.0310953
+],
+"reworked-bge/development/all answerable/means/filled.turn.share": 0.7864979,
+"reworked-bge/development/knowledge-update/means/turn.share@10": 0.9375,
+"reworked-bge/development/multi-session/differences/turn.share@10": [
+-0.0175,
+-0.055,
+0.0191667
+],
+"reworked-bge/development/single-session-assistant/means/turn.share@10": 0.9375,
+"reworked-bge/development/temporal-reasoning/means/turn.share@10": 0.827451,
+"reworked-bge/test/knowledge-update/means/filled.turn.share": 0.8375,
+"reworked-bge/test/knowledge-update/differences/filled.turn.share": [
+-0.0875,
+-0.1625,
+-0.025
+],
+"reworked-bge/test/knowledge-update/differences/turn.ndcg@10": [
+-0.0665042,
+-0.0977094,
+-0.0400772
+],
+"reworked-bge/test/knowledge-update/differences/turn.share@10": [
+-0.0125,
+-0.0375,
+0.0
+],
+"reworked-bge/test/multi-session/differences/turn.ndcg@10": [
+-0.0382255,
+-0.0645491,
+-0.0117226
+],
+"reworked-bge/test/multi-session/differences/turn.share@10": [
+-0.0060109,
+-0.0306011,
+0.0204918
+],
+"reworked-bge/test/single-session-assistant/differences/turn.ndcg@10": [
+0.1134612,
+0.0320399,
+0.2019674
+],
+"reworked-bge/test/single-session-preference/means/turn.ndcg@10": 0.5695226,
+"reworked-bge/test/temporal-reasoning/means/turn.share@10": 0.8435028,
+"reworked-bge/test/temporal-reasoning/differences/filled.turn.share": [
+-0.0655367,
+-0.1112994,
+-0.0231638
+],
+"reworked-bge-reranked/development/all answerable/differences/turn.ndcg@10": [
+0.0132949,
+-0.0145114,
+0.0412333
+],
+"reworked-bge-reranked/development/all answerable/differences/turn.share@10": [
+0.02609,
+-0.0004923,
+0.0531646
+],
+"reworked-bge-reranked/development/knowledge-update/differences/filled.turn.share": [
+0.0625,
+0.015625,
+0.125
+],
+"reworked-bge-reranked/development/multi-session/differences/turn.ndcg@10": [
+0.0728687,
+0.0171937,
+0.1345157
+],
+"reworked-bge-reranked/development/single-session-assistant/means/turn.share@10": 0.9375,
+"reworked-bge-reranked/development/single-session-preference/differences/turn.share@10": [
+-0.0454545,
+-0.1363636,
+0.0
+],
+"reworked-bge-reranked/development/single-session-user/differences/turn.ndcg@10": [
+0.0184095,
+-0.0462198,
+0.0824885
+],
+"reworked-bge-reranked/development/temporal-reasoning/differences/turn.share@10": [
+-0.0210784,
+-0.072549,
+0.029902
+],
+"reworked-bge-reranked/test/all answerable/differences/turn.share@10": [
+0.0379828,
+0.0124464,
+0.0645207
+],
+"reworked-bge-reranked/test/knowledge-update/means/filled.turn.share": 0.8875,
+"reworked-bge-reranked/test/knowledge-update/differences/filled.turn.share": [
+-0.0375,
+-0.1375,
+0.05
+],
+"reworked-bge-reranked/test/knowledge-update/differences/turn.share@10": [
+0.0125,
+-0.025,
+0.0625
+],
+"reworked-bge-reranked/test/multi-session/differences/turn.share@10": [
+0.0915301,
+0.0377049,
+0.154918
+],
+"reworked-bge-reranked/test/single-session-preference/differences/filled.turn.share": [
+0.0,
+-0.2105263,
+0.2105263
+],
+"reworked-bge-reranked/test/single-session-preference/differences/turn.share@10": [
+-0.0175439,
+-0.0964912,
+0.0614035
+],
+"reworked-bge-reranked/test/temporal-reasoning/means/filled.turn.share": 0.8344633,
+"reworked-bge-reranked/test/temporal-reasoning/means/session.all@5": 0.8474576,
+"reworked-bge-reranked/test/temporal-reasoning/differences/filled.turn.share": [
+0.0045198,
+-0.0519774,
+0.0649718
+],
+"reworked-bge-reranked/test/temporal-reasoning/differences/turn.share@10": [
+0.0525424,
+0.000565,
+0.1101695
+],
+"memoryd/development/knowledge-update/differences/filled.turn.share": [
+-0.078125,
+-0.1875,
+0.015625
+],
+"memoryd/development/knowledge-update/differences/turn.ndcg@10": [
+-0.0554623,
+-0.1129539,
+-0.0027158
+],
+"memoryd/development/multi-session/differences/turn.ndcg@10": [
+-0.1506181,
+-0.1945299,
+-0.1071899
+],
+"memoryd/development/multi-session/differences/turn.share@10": [
+-0.0975,
+-0.1513889,
+-0.0458333
+],
+"memoryd/development/single-session-assistant/differences/turn.share@10": [
+0.03125,
+-0.0625,
+0.125
+],
+"memoryd/development/single-session-preference/means/turn.share@10": 0.4545455,
+"memoryd/development/single-session-preference/differences/turn.share@10": [
+-0.3787879,
+-0.6060606,
+-0.1515152
+],
+"memoryd/development/temporal-reasoning/differences/filled.turn.share": [
+-0.172549,
+-0.2573529,
+-0.0955882
+],
+"memoryd/development/temporal-reasoning/differences/turn.share@10": [
+-0.1431373,
+-0.2191176,
+-0.0745098
+],
+"memoryd/test/all answerable/means/session.all@5": 0.8755365,
+"memoryd/test/all answerable/means/turn.ndcg@10": 0.6334959,
+"memoryd/test/all answerable/differences/filled.turn.share": [
+-0.1329757,
+-0.1736052,
+-0.0934907
+],
+"memoryd/test/all answerable/differences/turn.ndcg@10": [
+-0.0738944,
+-0.1046459,
+-0.0435201
+],
+"memoryd/test/knowledge-update/means/filled.turn.share": 0.7875,
+"memoryd/test/knowledge-update/differences/filled.turn.share": [
+-0.1375,
+-0.2125,
+-0.0625
+],
+"memoryd/test/knowledge-update/differences/turn.share@10": [
+-0.0875,
+-0.1625,
+-0.025
+],
+"memoryd/test/multi-session/differences/session.all@5": [
+-0.147541,
+-0.2459016,
+-0.0655738
+],
+"memoryd/test/multi-session/differences/turn.ndcg@10": [
+-0.1310475,
+-0.1805247,
+-0.0827597
+],
+"memoryd/test/single-session-user/differences/turn.ndcg@10": [
+-0.0158325,
+-0.1021731,
+0.0654812
+],
+"memoryd/test/temporal-reasoning/differences/turn.share@10": [
+-0.0231638,
+-0.0824859,
+0.0310734
+],
+"memoryd-bge/development/all answerable/differences/filled.turn.share": [
+-0.0822082,
+-0.1104782,
+-0.0559775
+],
+"memoryd-bge/development/knowledge-update/differences/filled.turn.share": [
+-0.125,
+-0.203125,
+-0.0625
+],
+"memoryd-bge/development/single-session-assistant/means/turn.share@10": 0.9375,
+"memoryd-bge/development/single-session-preference/differences/turn.share@10": [
+-0.1515152,
+-0.3636364,
+0.0
+],
+"memoryd-bge/development/single-session-user/means/turn.ndcg@10": 0.7365231,
+"memoryd-bge/development/temporal-reasoning/means/turn.ndcg@10": 0.593469,
+"memoryd-bge/development/temporal-reasoning/means/turn.share@10": 0.7985294,
+"memoryd-bge/development/temporal-reasoning/differences/filled.turn.share": [
+-0.0897059,
+-0.147549,
+-0.0416667
+],
+"memoryd-bge/test/all answerable/differences/filled.turn.share": [
+-0.1243205,
+-0.1593705,
+-0.0904864
+],
+"memoryd-bge/test/knowledge-update/means/filled.turn.share": 0.7125,
+"memoryd-bge/test/knowledge-update/means/turn.share@10": 0.9375,
+"memoryd-bge/test/knowledge-update/differences/filled.turn.share": [
+-0.2125,
+-0.3125,
+-0.125
+],
+"memoryd-bge/test/knowledge-update/differences/turn.ndcg@10": [
+-0.1284943,
+-0.1734289,
+-0.0874094
+],
+"memoryd-bge/test/knowledge-update/differences/turn.share@10": [
+-0.025,
+-0.0625,
+0.0
+],
+"memoryd-bge/test/multi-session/differences/turn.ndcg@10": [
+-0.0804938,
+-0.1196389,
+-0.0408004
+],
+"memoryd-bge/test/multi-session/differences/turn.share@10": [
+-0.0360656,
+-0.0644809,
+-0.0122951
+],
+"memoryd-bge/test/single-session-preference/differences/filled.turn.share": [
+-0.0175439,
+-0.0964912,
+0.0614035
+],
+"memoryd-bge/test/single-session-preference/differences/turn.ndcg@10": [
+-0.1531773,
+-0.2325132,
+-0.0779283
+],
+"memoryd-bge/test/temporal-reasoning/means/session.all@5": 0.8305085,
+"memoryd-bge/test/temporal-reasoning/differences/turn.share@10": [
+0.0084746,
+-0.0084746,
+0.0338983
+],
+"memoryd-reranked/development/all answerable/differences/filled.turn.share": [
+-0.0984529,
+-0.1401547,
+-0.0586498
+],
+"memoryd-reranked/development/knowledge-update/means/filled.turn.share": 0.9375,
+"memoryd-reranked/development/knowledge-update/differences/turn.ndcg@10": [
+0.0085391,
+-0.0442237,
+0.0629554
+],
+"memoryd-reranked/development/multi-session/differences/turn.ndcg@10": [
+-0.0903505,
+-0.1425409,
+-0.0401646
+],
+"memoryd-reranked/development/multi-session/differences/turn.share@10": [
+-0.0661111,
+-0.1175,
+-0.02
+],
+"memoryd-reranked/development/single-session-assistant/means/turn.ndcg@10": 0.9024977,
+"memoryd-reranked/development/single-session-assistant/differences/filled.turn.share": [
+0.0625,
+0.0,
+0.15625
+],
+"memoryd-reranked/development/single-session-assistant/differences/turn.ndcg@10": [
+0.1624842,
+0.0821928,
+0.2473434
+],
+"memoryd-reranked/development/single-session-assistant/differences/turn.share@10": [
+0.0625,
+0.0,
+0.15625
+],
+"memoryd-reranked/development/single-session-preference/differences/turn.ndcg@10": [
+-0.3044652,
+-0.5380816,
+-0.0523735
+],
+"memoryd-reranked/development/single-session-user/differences/turn.ndcg@10": [
+-0.0234339,
+-0.0945418,
+0.0472709
+],
+"memoryd-reranked/development/temporal-reasoning/means/session.all@5": 0.8235294,
+"memoryd-reranked/development/temporal-reasoning/differences/filled.turn.share": [
+-0.172549,
+-0.2568627,
+-0.0980392
+],
+"memoryd-reranked/development/temporal-reasoning/differences/turn.ndcg@10": [
+-0.137502,
+-0.1979654,
+-0.0778433
+],
+"memoryd-reranked/test/all answerable/differences/filled.turn.share": [
+-0.1149499,
+-0.1555079,
+-0.0764664
+],
+"memoryd-reranked/test/all answerable/differences/session.all@5": [
+-0.0257511,
+-0.0515021,
+0.0
+],
+"memoryd-reranked/test/knowledge-update/means/filled.turn.share": 0.7875,
+"memoryd-reranked/test/knowledge-update/differences/filled.turn.share": [
+-0.1375,
+-0.2125,
+-0.0625
+],
+"memoryd-reranked/test/knowledge-update/differences/turn.ndcg@10": [
+0.0064338,
+-0.0536586,
+0.0694822
+],
+"memoryd-reranked/test/knowledge-update/differences/turn.share@10": [
+-0.0625,
+-0.1125,
+-0.0125
+],
+"memoryd-reranked/test/single-session-assistant/means/turn.ndcg@10": 0.7554554,
+"memoryd-reranked/test/single-session-assistant/differences/turn.ndcg@10": [
+0.0776611,
+-0.0344868,
+0.1855234
+],
+"memoryd-reranked/test/single-session-preference/differences/filled.turn.share": [
+-0.2894737,
+-0.4912281,
+-0.0964912
+],
+"memoryd-reranked/test/single-session-preference/differences/turn.share@10": [
+-0.2982456,
+-0.5087719,
+-0.0964912
+],
+"memoryd-reranked/test/single-session-user/means/turn.ndcg@10": 0.9174573,
+"memoryd-reranked/test/temporal-reasoning/means/filled.turn.share": 0.6344633,
+"memoryd-reranked/test/temporal-reasoning/differences/filled.turn.share": [
+-0.1954802,
+-0.2785311,
+-0.1135593
+],
+"memoryd-reranked/test/temporal-reasoning/differences/turn.ndcg@10": [
+-0.1084614,
+-0.1770009,
+-0.0403514
+],
+"fts5/development/all answerable/differences/turn.ndcg@10": [
+-0.0801084,
+-0.114354,
+-0.0474904
+],
+"fts5/development/knowledge-update/means/session.all@5": 0.9375,
+"fts5/development/knowledge-update/means/turn.share@10": 0.9375,
+"fts5/development/knowledge-update/differences/filled.turn.share": [
+-0.0625,
+-0.1875,
+0.0625
+],
+"fts5/development/knowledge-update/differences/session.all@5": [
+-0.0625,
+-0.15625,
+0.0
+],
+"fts5/development/knowledge-update/differences/turn.ndcg@10": [
+-0.0160865,
+-0.0744591,
+0.0425866
+],
+"fts5/development/knowledge-update/differences/turn.share@10": [
+-0.015625,
+-0.109375,
+0.0625
+],
+"fts5/development/multi-session/differences/filled.turn.share": [
+-0.2566667,
+-0.3438889,
+-0.1675
+],
+"fts5/development/single-session-assistant/differences/turn.ndcg@10": [
+0.1137776,
+0.0484857,
+0.1787666
+],
+"fts5/development/single-session-preference/means/session.all@5": 0.4545455,
+"fts5/development/single-session-preference/differences/filled.turn.share": [
+-0.4242424,
+-0.6969697,
+-0.1515152
+],
+"fts5/development/single-session-preference/differences/session.all@5": [
+-0.5454545,
+-0.8181818,
+-0.2727273
+],
+"fts5/development/single-session-preference/differences/turn.ndcg@10": [
+-0.3715435,
+-0.566326,
+-0.160754
+],
+"fts5/development/single-session-user/differences/filled.turn.share": [
+-0.0882353,
+-0.1764706,
+0.0
+],
+"fts5/development/temporal-reasoning/differences/filled.turn.share": [
+-0.1745098,
+-0.2740196,
+-0.0808824
+],
+"fts5/test/all answerable/means/turn.share@10": 0.7695279,
+"fts5/test/all answerable/differences/session.all@5": [
+-0.111588,
+-0.1545064,
+-0.0729614
+],
+"fts5/test/all answerable/differences/turn.ndcg@10": [
+-0.0665404,
+-0.1018011,
+-0.0318153
+],
+"fts5/test/knowledge-update/means/filled.turn.share": 0.7625,
+"fts5/test/knowledge-update/differences/filled.turn.share": [
+-0.1625,
+-0.275,
+-0.05
+],
+"fts5/test/knowledge-update/differences/turn.share@10": [
+-0.1125,
+-0.2125,
+-0.025
+],
+"fts5/test/multi-session/differences/filled.turn.share": [
+-0.2114754,
+-0.302459,
+-0.1262295
+],
+"fts5/test/multi-session/differences/session.all@5": [
+-0.2295082,
+-0.3442623,
+-0.1311475
+],
+"fts5/test/single-session-preference/means/session.all@5": 0.7894737,
+"fts5/test/single-session-preference/differences/filled.turn.share": [
+-0.2894737,
+-0.4824561,
+-0.1140351
+],
+"fts5/test/single-session-preference/differences/session.all@5": [
+-0.2105263,
+-0.4210526,
+-0.0526316
+],
+"fts5/test/single-session-user/means/turn.ndcg@10": 0.8815182,
+"fts5/test/temporal-reasoning/differences/turn.ndcg@10": [
+-0.0224807,
+-0.0788917,
+0.0323776
+],
+"fts5/test/temporal-reasoning/differences/turn.share@10": [
+-0.0033898,
+-0.0655367,
+0.0638418
+],
+"bm25s/development/knowledge-update/means/turn.share@10": 0.9375,
+"bm25s/development/knowledge-update/differences/filled.turn.share": [
+-0.046875,
+-0.15625,
+0.0625
+],
+"bm25s/development/knowledge-update/differences/turn.share@10": [
+-0.015625,
+-0.109375,
+0.0625
+],
+"bm25s/development/multi-session/means/turn.share@10": 0.6925,
+"bm25s/development/single-session-assistant/means/filled.turn.share": 0.9375,
+"bm25s/development/single-session-assistant/differences/turn.share@10": [
+0.0625,
+0.0,
+0.15625
+],
+"bm25s/development/single-session-preference/means/filled.turn.share": 0.4545455,
+"bm25s/development/single-session-preference/means/session.all@5": 0.5454545,
+"bm25s/development/single-session-preference/means/turn.share@10": 0.5454545,
+"bm25s/development/single-session-preference/differences/session.all@5": [
+-0.4545455,
+-0.7272727,
+-0.1818182
+],
+"bm25s/development/single-session-user/means/filled.turn.share": 0.8235294,
+"bm25s/development/single-session-user/means/turn.ndcg@10": 0.8135363,
+"bm25s/development/single-session-user/differences/turn.ndcg@10": [
+-0.0456773,
+-0.1494554,
+0.0540481
+],
+"bm25s/development/temporal-reasoning/means/turn.ndcg@10": 0.5884733,
+"bm25s/development/temporal-reasoning/differences/session.all@5": [
+-0.1029412,
+-0.1764706,
+-0.0441176
+],
+"bm25s/development/temporal-reasoning/differences/turn.share@10": [
+-0.1401961,
+-0.2156863,
+-0.0735294
+],
+"bm25s/test/all answerable/differences/turn.ndcg@10": [
+-0.0407498,
+-0.0724872,
+-0.0099093
+],
+"bm25s/test/multi-session/differences/session.all@5": [
+-0.147541,
+-0.2459016,
+-0.0655738
+],
+"bm25s/test/multi-session/differences/turn.share@10": [
+-0.0494536,
+-0.1060109,
+0.0046448
+],
+"bm25s/test/single-session-preference/differences/filled.turn.share": [
+-0.3859649,
+-0.5964912,
+-0.1929825
+],
+"bm25s/test/temporal-reasoning/means/turn.ndcg@10": 0.67146,
+"bge-small/development/single-session-preference/differences/turn.ndcg@10": [
+-0.0363813,
+-0.175905,
+0.1145267
+],
+"bge-small/development/temporal-reasoning/means/turn.ndcg@10": 0.5524562,
+"bge-small/development/temporal-reasoning/differences/filled.turn.share": [
+-0.2514706,
+-0.3411765,
+-0.1671569
+],
+"bge-small/test/all answerable/means/turn.ndcg@10": 0.6254765,
+"bge-small/test/knowledge-update/differences/filled.turn.share": [
+-0.2833333,
+-0.4083333,
+-0.1625
+],
+"bge-small/test/multi-session/differences/filled.turn.share": [
+-0.063388,
+-0.1505464,
+0.0193989
+],
+"bge-small/test/single-session-assistant/means/turn.ndcg@10": 0.7665021,
+"bge-small/test/single-session-preference/differences/filled.turn.share": [
+0.0789474,
+-0.1315789,
+0.2894737
+],
+"bge-small/test/single-session-preference/differences/turn.share@10": [
+0.1315789,
+0.0,
+0.2894737
+],
+"bge-small/test/single-session-user/differences/turn.ndcg@10": [
+-0.1853764,
+-0.3082534,
+-0.0695333
+],
+"hybrid/development/all answerable/differences/turn.ndcg@10": [
+-0.0505134,
+-0.0738546,
+-0.0285984
+],
+"hybrid/development/single-session-assistant/differences/turn.ndcg@10": [
+0.0945748,
+0.0467394,
+0.1485497
+],
+"hybrid/development/single-session-assistant/differences/turn.share@10": [
+0.0625,
+0.0,
+0.15625
+],
+"hybrid/development/single-session-preference/differences/filled.turn.share": [
+-0.2575758,
+-0.5,
+-0.0454545
+],
+"hybrid/development/single-session-preference/differences/turn.share@10": [
+-0.2575758,
+-0.5,
+-0.0454545
+],
+"hybrid/development/temporal-reasoning/means/session.all@5": 0.8235294,
+"hybrid/development/temporal-reasoning/differences/turn.ndcg@10": [
+-0.0779764,
+-0.1264866,
+-0.0359461
+],
+"hybrid/test/all answerable/differences/turn.ndcg@10": [
+-0.0446147,
+-0.0715426,
+-0.0184587
+],
+"hybrid/test/all answerable/differences/turn.share@10": [
+-0.0067239,
+-0.0376252,
+0.0245351
+],
+"hybrid/test/knowledge-update/means/turn.share@10": 0.9625,
+"hybrid/test/multi-session/means/turn.ndcg@10": 0.6345061,
+"hybrid/test/multi-session/differences/turn.share@10": [
+0.0322404,
+-0.0005464,
+0.0696721
+],
+"hybrid/test/single-session-preference/differences/filled.turn.share": [
+-0.1754386,
+-0.3508772,
+-0.0175439
+],
+"hybrid/test/temporal-reasoning/means/session.all@5": 0.8474576,
+"hybrid/test/temporal-reasoning/means/turn.share@10": 0.8435028,
+"hybrid/test/temporal-reasoning/differences/filled.turn.share": [
+-0.2011299,
+-0.2858757,
+-0.1214689
+],
+"hybrid/test/temporal-reasoning/differences/turn.share@10": [
+0.0163842,
+-0.0440678,
+0.0785311
+],
+"mempalace/development/knowledge-update/differences/filled.turn.share": [
+-0.078125,
+-0.1875,
+0.015625
+],
+"mempalace/development/knowledge-update/differences/turn.ndcg@10": [
+-0.0825472,
+-0.13306,
+-0.027496
+],
+"mempalace/development/multi-session/differences/filled.turn.share": [
+-0.2436111,
+-0.3238889,
+-0.1675
+],
+"mempalace/development/single-session-assistant/means/filled.turn.share": 0.9375,
+"mempalace/development/single-session-assistant/means/turn.share@10": 0.9375,
+"mempalace/development/single-session-preference/differences/session.all@5": [
+-0.1818182,
+-0.4545455,
+0.0
+],
+"mempalace/development/single-session-preference/differences/turn.ndcg@10": [
+-0.3041556,
+-0.4964204,
+-0.1385418
+],
+"mempalace/development/temporal-reasoning/differences/filled.turn.share": [
+-0.1254902,
+-0.2137255,
+-0.0421569
+],
+"mempalace/development/temporal-reasoning/differences/session.all@5": [
+-0.0735294,
+-0.1470588,
+0.0
+],
+"mempalace/test/knowledge-update/differences/filled.turn.share": [
+-0.1666667,
+-0.2791667,
+-0.0625
+],
+"mempalace/test/knowledge-update/differences/turn.share@10": [
+-0.0916667,
+-0.175,
+-0.0125
+],
+"mempalace/test/multi-session/means/turn.ndcg@10": 0.4795436,
+"mempalace/test/single-session-assistant/differences/turn.ndcg@10": [
+-0.036409,
+-0.1295319,
+0.053266
+],
+"mempalace/test/single-session-preference/means/filled.turn.share": 0.5175439,
+"mempalace/test/single-session-preference/means/turn.share@10": 0.5175439,
+"mempalace/test/temporal-reasoning/means/session.all@5": 0.8305085,
+"mempalace/test/temporal-reasoning/differences/turn.ndcg@10": [
+-0.1374788,
+-0.1977699,
+-0.0784436
+],
+"mempalace/test/temporal-reasoning/differences/turn.share@10": [
+-0.1084746,
+-0.1887006,
+-0.0333333
+],
+"longmemory-nomic/development/all answerable/differences/turn.ndcg@10": [
+-0.0029658,
+-0.0559525,
+0.0494523
+],
+"longmemory-nomic/test/all answerable/differences/turn.share@10": [
+-0.0088384,
+-0.0669192,
+0.0454545
+],
+"longmemory-nomic/test/knowledge-update/means/turn.ndcg@10": 0.8455314,
+"longmemory-nomic/test/knowledge-update/differences/turn.ndcg@10": [
+0.0245278,
+-0.0763894,
+0.1197262
+],
+"longmemory-nomic/test/multi-session/means/turn.ndcg@10": 0.6655154,
+"longmemory-nomic/test/single-session-assistant/differences/turn.ndcg@10": [
+-0.0436613,
+-0.263093,
+0.1614928
+],
+"basic-memory/development/all answerable/differences/turn.share@10": [
+-0.1571429,
+-0.2354978,
+-0.0822511
+],
+"basic-memory/development/multi-session/means/filled.turn.share": 0.4104938,
+"basic-memory/development/multi-session/differences/filled.turn.share": [
+-0.3024691,
+-0.4259259,
+-0.1851852
+],
+"basic-memory/development/multi-session/differences/turn.share@10": [
+-0.1790123,
+-0.308642,
+-0.0524691
+],
+"basic-memory/development/single-session-assistant/differences/turn.ndcg@10": [
+-0.1805314,
+-0.3303335,
+-0.0488154
+],
+"basic-memory/development/temporal-reasoning/differences/turn.ndcg@10": [
+-0.2317033,
+-0.3242427,
+-0.1244944
+],
+"basic-memory/test/all answerable/means/turn.ndcg@10": 0.579477,
+"basic-memory/test/all answerable/differences/filled.turn.share": [
+-0.1325758,
+-0.2146465,
+-0.0505051
+],
+"basic-memory/test/all answerable/differences/turn.share@10": [
+-0.0984848,
+-0.1590909,
+-0.0378788
+],
+"basic-memory/test/multi-session/differences/turn.ndcg@10": [
+-0.1923243,
+-0.3544811,
+-0.0409471
+]
+}
+}

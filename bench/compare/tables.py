@@ -14,6 +14,8 @@ from pathlib import Path
 from common import CACHE, ROOT
 
 DOCUMENT = ROOT.parent / "docs" / "comparison.md"
+# The speed of the embedding models on the CPU. memoryd was measured with vectors that were computed before.
+EMBEDDING = ROOT / "results" / "2026-12-24-d59950fca7" / "summary.json"
 REFERENCE = "release-bge"
 NAMES = {
     "release": "memoryd, words only",
@@ -64,7 +66,22 @@ KINDS = {
         "temporal-reasoning",
     ],
 }
+# Where a system ran its embedding model. The others have none.
+EMBEDDING_ON = {
+    "release-bge": "CPU",
+    "release-bge-reranked": "CPU",
+    "memoryd-bge": "CPU",
+    "bge-small": "GPU",
+    "hybrid": "GPU",
+    "longmemory-nomic": "GPU",
+    "qmd": "GPU",
+    "qmd-fast": "GPU",
+    "mempalace": "not recorded",
+    "basic-memory": "not recorded",
+}
 ALL = "all answerable"
+# Of LoCoMo.
+TURNS = 5882
 TITLES = {"locomo": "LoCoMo", "longmemeval": "LongMemEval-S (cleaned)"}
 
 
@@ -88,12 +105,27 @@ def collect(folder, scorer):
                 for part in ("means", "differences"):
                     kept = {key: value for key, value in group[part].items() if key in METRICS}
                     group[part] = {
-                        key: round(value, 4) if isinstance(value, float) else [round(x, 4) for x in value]
+                        key: round(value, 6) if isinstance(value, float) else [round(x, 6) for x in value]
                         for key, value in kept.items()
                     }
         target.write_text(json.dumps(scored) + "\n")
         report = json.loads((CACHE / f"answers-{dataset}.json").read_text())
         (folder / f"answers-{dataset}.json").write_text(json.dumps(report) + "\n")
+
+
+def load(folder, dataset):
+    """The scores of a folder. Where the four decimals of the older files end in a five, `rounding.json` has more of them,
+    so that three decimals are always rounded from the measured value."""
+    scored = json.loads((folder / f"{dataset}.json").read_text())
+    path = folder / "rounding.json"
+    more = json.loads(path.read_text())[dataset] if path.exists() else {}
+    for system in scored["systems"]:
+        for group in system["groups"]:
+            for part in ("means", "differences"):
+                for metric in group[part]:
+                    key = "/".join([system["label"], group["split"], group["kind"], part, metric])
+                    group[part][metric] = more.get(key, group[part][metric])
+    return scored
 
 
 def interval(value, sign=False):
@@ -143,22 +175,35 @@ def runs(scored):
 
 
 def cost(scored):
+    """Times as measured. For memoryd the time of its embedding model is added, which the other rows include."""
+    model = next(m for m in json.loads(EMBEDDING.read_text())["models"] if m["name"] == "BAAI/bge-small-en-v1.5")["speed"]
     rows = []
     for system in scored["systems"]:
-        if system["label"].startswith(("reworked", "final", "memoryd-reranked")):
+        label = system["label"]
+        if label.startswith(("reworked", "final", "memoryd-reranked")):
             continue
+        store, median, high = system["ingest_ms_total"] / 1000, system["query_ms_p50"], system["query_ms_p95"]
+        cells = [f"{store:.1f}", f"{median:.1f}", f"{high:.1f}"]
+        if EMBEDDING_ON.get(label) == "CPU":
+            embedding, question = TURNS / model["passages_per_second"], model["question_ms"]
+            cells = [
+                f"{store:.1f} + {embedding:.1f} = {store + embedding:.1f}",
+                f"{median:.1f} + {question:.1f} = {median + question:.1f}",
+                f"{high:.1f} without the question",
+            ]
         rows.append(
             [
-                name(system["label"]),
+                name(label),
                 system["version"] or "as above",
-                f"{system['ingest_ms_total'] / 1000:.1f}",
+                cells[0],
                 f"{system['megabytes_total']:.0f}",
                 str(system["failed_turns"]),
-                f"{system['query_ms_p50']:.1f}",
-                f"{system['query_ms_p95']:.1f}",
+                *cells[1:],
+                EMBEDDING_ON.get(label, "none"),
             ]
         )
-    return table(["system", "version", "store, s", "disk, MB", "not stored", "query p50, ms", "query p95, ms"], rows)
+    header = ["system", "version", "store, s", "disk, MB", "not stored", "query p50, ms", "query p95, ms"]
+    return table([*header, "embedding on"], rows)
 
 
 def answers(report):
@@ -227,7 +272,7 @@ def main():
     folder = options.folder.resolve()
     if options.collect:
         collect(folder, options.scorer)
-    scores = {dataset: json.loads((folder / f"{dataset}.json").read_text()) for dataset in TITLES}
+    scores = {dataset: load(folder, dataset) for dataset in TITLES}
     reports = {dataset: json.loads((folder / f"answers-{dataset}.json").read_text()) for dataset in TITLES}
     parts = {}
     for dataset, scored in scores.items():

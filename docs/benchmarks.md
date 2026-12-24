@@ -26,7 +26,8 @@ Commit `33b8894`, on the half of the questions on which no setting was chosen:
 - **The graph** finds all evidence sessions of LoCoMo a little more often (0.793 against 0.786) and changes nothing
   for turns. All it knows here is who spoke in which session. What stated facts are worth, neither benchmark can say.
 - **memoryd stores more slowly than plain FTS5** and its files are larger, but from 10,000 passages on it searches
-  faster, see [Speed](#speed). On the small histories of the benchmarks plain FTS5 is faster.
+  faster by words, see [Speed](#speed). A search with vectors also takes the time to embed the question. On the small
+  histories of the benchmarks plain FTS5 is faster.
 
 The reranker, other memory systems and answers written by a model are in [comparison.md](comparison.md).
 
@@ -64,11 +65,12 @@ them in the cache. The other commands:
 - `report <folder>` prints the tables of a results folder; `--into docs/benchmarks.md` writes them into this file.
 
 Results are written to `bench/results/<date>-<commit>/`. The JSON files hold everything the tables show.
-`questions.jsonl` has the metrics of every single question and is not committed. Apart from the times, a run gives the
-same numbers again. A folder can hold files from more than one commit: in the one used here, `tuning.json` is from
-commit `d542534a1f`, and its table names it too. The commit of the other tables, `d59950f`, has the library of
-`33b8894`; only the harness, the bindings and documents changed in between. No key or paid service is needed for
-anything on this page.
+`questions.jsonl` has the metrics of every single question and is not committed. Apart from the times, `run` gives the
+same numbers again. In `fixtures`, where hits have equal scores, one question can move between first and second place
+from run to run. A folder can hold files from more than one commit, as [its README](../bench/results/README.md) says: in
+the one used here, `tuning.json` is from commit `d542534a1f`, and its table names it too. The commit of the other
+tables, `d59950f`, has the library of `33b8894`; only the harness, the bindings and documents changed in between. No key
+or paid service is needed for anything on this page.
 
 ## Setup
 
@@ -119,8 +121,8 @@ was returned. Rankings are taken 50 deep and without a budget, with the gate of 
 - **share@k**: the share of the evidence among the first k. This is the recall of the LoCoMo code.
 - **MRR**: one divided by the rank of the first evidence, 0 if it is not among the first 50.
 - **nDCG@10**: gain 1 for evidence, discount `1 / log2(rank + 1)`, divided by the best possible value.
-- **ask, inject**: a search with a budget of 4000 characters and otherwise default settings. The library then has no
-  limit on the number of hits. `any` and `share` are the evidence turns in the result, `characters` its size,
+- **ask, inject**: a search with a budget of 4000 characters and otherwise default settings. The library then returns
+  any number of hits that fit. `any` and `share` are the evidence turns in the result, `characters` its size,
   `nothing` how often it was empty. **The baseline stops at ten hits**, so on LoCoMo, with its short turns, it uses
   only a third of the budget and this column is unfair to it. `comparison.md` gives plain FTS5 the whole budget: 0.594
   there.
@@ -145,9 +147,9 @@ The constants were chosen in two steps, both on the development halves and the f
 **First step**, with the search of commit `d542534a1f`. The table below and [Tuning, development
 half](#tuning-development-half) have every value that was tried. **Second step**, after the search was reworked: the
 weighted sum, vectors that find on their own, the turns beside a hit, dates, and the preference for the speaker a
-question names. Its values were chosen by another author than the one who ran the test halves, and `decisions.md` has
-them with the alternatives and what they measured. It replaced some values of the first: `k` and the weight of the
-vectors belong to reciprocal rank fusion, which is no longer the default; the weight of the vectors is 1;
+question names. The settings were chosen on the development halves before the test halves were run. `decisions.md` has
+them with the alternatives and what they measured. This step replaced some values of the first: `k` and the weight of
+the vectors belong to reciprocal rank fusion, which is no longer the default; the weight of the vectors is 1;
 `min_collection` is 1000; `length_penalty` is 1 together with the new `length_prior` of 20.
 
 In the first step, `bench/src/tune.rs` changes one constant at a time to a value of a fixed grid, judged on the
@@ -206,7 +208,7 @@ The test halves are not untouched:
   arms with vectors alone had a mistake in the search with a budget.
 - The reworked library ran on it three times: commit `6b650f8`, which was the planned run, then `ce62a62` and
   `33b8894` after further changes. All three are side by side in
-  [comparison.md](comparison.md#the-test-halves-were-read-three-times).
+  [comparison.md](comparison.md#the-test-halves-were-evaluated-three-times).
 - The tables below are from one more run of the code of `33b8894`, with more arms. For the same arms it gives the same
   rankings as the third.
 
@@ -250,8 +252,10 @@ about other histories, and for the fixtures their own questions without an answe
 
 Speed is measured on invented words whose frequencies follow Zipf's law, in documents of ten paragraphs of 110 words.
 Short queries have 3 words and long ones 20, drawn like the text, 200 of each. The vectors are random and have 384
-dimensions, so the time to embed a question is not included. The reranker reads the first 50 passages. The baseline
-joins all words by `OR`, so it reads the lists of common words, which memoryd drops. Nothing else was running.
+dimensions, so the time to embed a question is not included. The table of the embedding models has it: 15.3 ms for
+bge-small, on one thread of the CPU. Its number of threads is for passages, of which it embeds several at once. The
+reranker reads the first 50 passages. The baseline joins all words by `OR`, so it reads the lists of common words, which
+memoryd drops. Nothing else was running.
 
 <!-- results: begin -->
 
