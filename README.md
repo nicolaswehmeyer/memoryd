@@ -7,22 +7,31 @@
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-08665B)](#licence)
 
 memoryd is long-term memory for AI agents: one SQLite file that holds documents, conversations and a temporal knowledge
-graph, and searches them together.
+graph, and searches them together. It is a Rust library, a command line tool with an MCP server, and bindings for
+Node.js and Python.
 
-Text is stored word for word, and every fact has a time and can name its source. A search uses SQLite FTS5 and the
-graph, returns no more characters than its budget, and returns nothing when no item contains enough of the query.
-Deleting a source also deletes its index entries, its vectors and the facts found in it.
+Text is stored word for word, and every fact has a time and can name its source. A search returns no more characters
+than its budget, and nothing when no item contains enough of the query's words. Deleting a source also deletes its index
+entries, its vectors and the facts found in it.
 
-memoryd calls no model, needs no vector database and has no network code. The caller states the facts, and can supply
-vectors for hybrid search. It is a Rust library, a command line tool with an MCP server, and bindings for Node.js and
-Python.
+Measured against plain SQLite FTS5, on the test halves of two public benchmarks (with 95% intervals) and on generated
+text:
 
-Results on the test halves of two public benchmarks, against plain FTS5 over the raw conversation turns:
+- **LoCoMo:** the first ten turns hold 0.606 of the evidence against 0.486, a difference of +0.120 (0.094 to 0.145).
+- **LongMemEval:** all sessions with evidence are among the first five for 0.876 of the questions against 0.828, +0.047
+  (0.013 to 0.082). In the first ten turns there is no measurable difference: 0.775 against 0.770 (−0.024 to 0.036).
+- **Speed with a million passages:** the median query of three words takes 35 ms against 307 ms, the p99 330 ms against
+  517 ms. The cost: storing is 2.4 times slower, 3.6 times in batches, and the file is 23% larger.
 
-- LoCoMo: the first ten turns hold 0.606 of the evidence, against 0.486.
-- LongMemEval: 0.775 against 0.770, which is no measurable difference. Whole sessions are found more often.
-- The knowledge graph and vectors add little on either benchmark.
-- For every unanswerable question of the benchmarks, a search in the default mode still returned something.
+What it does not do:
+
+- It calls no model and extracts no facts. The caller states them, and can supply vectors for hybrid search.
+- It matches words. A question that shares none with the stored text finds nothing, unless the caller supplies vectors
+  and sets the similarity from which they count.
+- It does not know when it has no answer. For every unanswerable question of both benchmarks, a search in the default
+  mode returned something.
+- It does not sync between devices, and it has no network code. The MCP server speaks over stdin and stdout only; the
+  MCP SDK brings the runtime tokio, which is built without its socket support.
 
 These numbers say whether a search returns the text with the answer. They are not question-answering accuracy, and they
 are not comparable with numbers other projects publish. [Tables](#benchmarks), [weak spots](#where-it-is-weak).
@@ -55,7 +64,8 @@ doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00
 $ memoryd search "What is the capital of Mongolia?"
 ```
 
-The last search prints nothing. The time of a document is that of its file, so yours will differ.
+The last search prints nothing. The time of a document is that of its file, so yours will differ. Times are printed in
+UTC.
 
 A conversation turn, a fact found in it, and what deleting the conversation does:
 
@@ -91,15 +101,8 @@ entity:Mira  lives_in  Port Ellery  since 2024-05-01  seen once  weight 1.00
 
 ## Rust, Node.js and Python
 
-The same task three times: store a turn, state a fact found in it, search, delete. Each program prints
-
-```text
-turn:standup-12#0 | Mira lives in Quillhaven now.
-entity:Mira | Mira lives_in Quillhaven (2026-03-02)
-[]
-```
-
-**Rust**, after `cargo add memoryd --git https://github.com/nicolaswehmeyer/memoryd`:
+Store a turn, state a fact found in it, search, delete. In Rust, after
+`cargo add memoryd --git https://github.com/nicolaswehmeyer/memoryd`:
 
 ```rust
 use memoryd::{Object, Observation, Options, Origin, Query, RelationSpec, Store, Timestamp, Turn};
@@ -125,53 +128,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-**Node.js** 22 or later, [built from source](bindings/node/README.md#install-from-source):
+It prints:
 
-```js
-import { Store } from 'memoryd'
-
-const store = await Store.open('memory.db')
-const time = new Date('2026-03-02T09:00:00Z')
-const turn = { role: 'user', text: 'Mira lives in Quillhaven now.', time }
-const { references } = await store.putTurns('standup-12', [turn])
-
-await store.declareRelation({ name: 'lives_in', kind: 'state' })
-const object = { kind: 'value', value: 'Quillhaven' }
-const source = { kind: 'item', reference: references[0] }
-await store.observe([{ subject: 'Mira', relation: 'lives_in', object, at: time, source }])
-
-for (const hit of await store.search({ text: 'Where does Mira live?', budget: 1200 })) {
-  console.log(hit.reference, '|', hit.text)
-}
-
-await store.deleteSource('standup-12') // and the fact found in it
-console.log(await store.search({ text: 'Where does Mira live?' }))
-await store.close()
+```text
+turn:standup-12#0 | Mira lives in Quillhaven now.
+entity:Mira | Mira lives_in Quillhaven (2026-03-02)
+[]
 ```
 
-**Python** 3.11 or later, [built from source](bindings/python/README.md#install-from-source):
-
-```python
-from datetime import datetime, timezone
-
-from memoryd import ItemOrigin, Observation, Query, RelationSpec, Store, Turn, ValueObject
-
-with Store.open("memory.db") as store:
-    time = datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
-    turn = Turn("user", "Mira lives in Quillhaven now.", time=time)
-    stored = store.put_turns("standup-12", [turn])
-
-    store.declare_relation(RelationSpec("lives_in", "state"))
-    home = ValueObject("Quillhaven")
-    source = ItemOrigin(stored.references[0])
-    store.observe([Observation("Mira", "lives_in", home, at=time, source=source)])
-
-    for hit in store.search(Query("Where does Mira live?", budget=1200)):
-        print(hit.reference, "|", hit.text)
-
-    store.delete_source("standup-12")  # and the fact found in it
-    print(store.search(Query("Where does Mira live?")))
-```
+The bindings have the same methods. Their READMEs have the build from source and an example like this one:
+[Node.js](bindings/node/README.md) 22 or later, [Python](bindings/python/README.md) 3.11 or later.
 
 ## MCP server
 
@@ -231,41 +197,28 @@ Retrieval only: whether the search returns the text that holds the answer. No mo
 same harness on the half of the questions that was not used for tuning. That half had been seen in trial runs of an
 earlier version. The baseline is an FTS5 table of raw turns with the default tokenizer and `bm25()`.
 
-**LongMemEval-S (cleaned)**, 233 questions:
-
-| Search | Sessions | Evidence in 10 turns | nDCG@10 | Evidence in 4000 characters |
-| --- | ---: | ---: | ---: | ---: |
-| plain FTS5 (baseline) | 0.828 | 0.770 | 0.641 | 0.666 |
-| memoryd: words, recency | 0.876 | 0.775 | 0.633 | 0.718 |
-| … with static vectors | 0.884 | 0.794 | 0.647 | 0.732 |
-| … with transformer vectors | 0.884 | 0.791 | 0.639 | 0.717 |
-| static vectors alone | 0.910 | 0.810 | 0.631 | 0.757 |
-| transformer vectors alone | 0.888 | 0.713 | 0.524 | 0.620 |
-
-**LoCoMo**, 762 questions:
-
-| Search | Sessions | Evidence in 10 turns | nDCG@10 | Evidence in 4000 characters |
-| --- | ---: | ---: | ---: | ---: |
-| plain FTS5 (baseline) | 0.686 | 0.486 | 0.357 | 0.486 |
-| memoryd: words, recency | 0.782 | 0.606 | 0.472 | 0.606 |
-| … with graph | 0.800 | 0.604 | 0.472 | 0.604 |
-| … with static vectors | 0.776 | 0.601 | 0.467 | 0.601 |
-| … with transformer vectors | 0.778 | 0.608 | 0.471 | 0.608 |
-| static vectors alone | 0.500 | 0.247 | 0.165 | 0.247 |
-| transformer vectors alone | 0.557 | 0.299 | 0.193 | 0.299 |
+| Benchmark | Search | Sessions | Evidence in 10 turns | nDCG@10 | Evidence in 4000 characters |
+| --- | --- | ---: | ---: | ---: | ---: |
+| LongMemEval-S (cleaned), 233 questions | plain FTS5 | 0.828 | 0.770 | 0.641 | 0.666 |
+| | memoryd | 0.876 | 0.775 | 0.633 | 0.718 |
+| LoCoMo, 762 questions | plain FTS5 | 0.686 | 0.486 | 0.357 | 0.486 |
+| | memoryd | 0.782 | 0.606 | 0.472 | 0.606 |
 
 - *Sessions*: share of the questions for which all sessions with evidence are among the first five.
 - *Evidence in 10 turns*, *in 4000 characters*: share of the evidence that comes back. *nDCG@10*: how early it comes, by
   turn.
-- On LongMemEval the differences between memoryd and the baseline in evidence in 10 turns and in nDCG@10 are within the
-  95% interval around zero.
-- The graph has only one kind of fact here, who spoke in which session. LongMemEval names no speakers, so it has no such
-  row. Neither benchmark says what stated facts are worth.
+- On LongMemEval the 95% intervals of the differences in evidence in 10 turns and in nDCG@10 include zero.
+- The graph (LoCoMo only) and vectors change little: none of the four measures moves by more than 0.02. The graph has
+  only one kind of fact there, who spoke in which session. Neither benchmark says what stated facts are worth.
+- Vectors alone, without memoryd's word search: a small static model is ahead of memoryd on LongMemEval in three of the
+  four measures (evidence in 10 turns 0.810), and behind plain FTS5 on LoCoMo (0.247).
+
+The [full tables](docs/benchmarks.md#overview-test-half) have every combination.
 
 **Speed** on generated text, on an Apple M5 Ultra with 30 cores and 96 GiB. Query times are p50 / p95 / p99 in
 milliseconds:
 
-| Passages | System | Stored passages/s | File, MiB | Query of 3 words | Query of 20 words |
+| Passages | System | Stored passages/s, one document per call | File, MiB | Query of 3 words | Query of 20 words |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 10,000 | plain FTS5 | 37,277 | 15 | 2.84 / 4.25 / 4.68 | 10.80 / 14.87 / 16.13 |
 | 10,000 | memoryd | 13,103 | 18 | 0.45 / 2.28 / 9.18 | 3.15 / 5.85 / 6.33 |
@@ -274,8 +227,9 @@ milliseconds:
 | 1,000,000 | plain FTS5 | 24,531 | 979 | 307.02 / 478.89 / 516.85 | 1087.48 / 1490.57 / 1616.67 |
 | 1,000,000 | memoryd | 10,324 | 1,204 | 34.74 / 169.08 / 329.91 | 196.53 / 244.88 / 259.65 |
 
-memoryd stores more slowly than plain FTS5, and its files are larger. Its queries are faster partly because it drops
-words that are in more than a quarter of the passages, while the baseline reads them.
+One document per call, plain FTS5 stores 2.4 to 2.8 times faster than memoryd; in batches it is 3.6 to 4.9 times faster.
+The queries of memoryd are faster partly because it drops words that are in more than a quarter of the passages, while
+the baseline reads them. Up to 100,000 passages its slowest short queries (p99) take longer than those of the baseline.
 
 To repeat the retrieval tables without vectors, from the root of the checkout:
 
@@ -284,8 +238,8 @@ cargo run --release -p memoryd-bench -- fetch longmemeval locomo
 cargo run --release -p memoryd-bench -- run
 ```
 
-[docs/benchmarks.md](docs/benchmarks.md) has the setup, every arm and question type, the tuning, and the commands for the
-vectors and the speed.
+[docs/benchmarks.md](docs/benchmarks.md) has the setup, every arm and question type, the tuning, and the commands for
+the vectors and the speed.
 
 ## Where it is weak
 
@@ -305,13 +259,13 @@ vectors and the speed.
 
 Version 0.1.
 
-- **Stable:** the library follows semantic versioning, [with a few rules](crates/memoryd/src/lib.rs) about new fields. A
+- **Covered by semantic versioning:** the library, [with a few rules](crates/memoryd/src/lib.rs) about new fields. A
   newer version upgrades a store when it opens it; an older one refuses a store from a newer version.
 - **Experimental:** `Tuning`, `PassageSizes` and `ColumnWeights`, which hold the constants of splitting and ranking.
   They can change in any release.
-- **Tested locally:** macOS on Apple silicon, and nothing else.
-- **Tested by CI:** the library and the command line tool on Linux (x86_64, arm64), macOS (arm64) and Windows (x86_64);
-  the bindings on Linux, macOS and Windows. The badge above has the current state.
+- **Tested locally:** macOS on Apple silicon, and the library and the command line tool on Linux (arm64) in a container.
+- **CI workflow:** set up for the library and the command line tool on Linux (x86_64, arm64), macOS (arm64) and Windows
+  (x86_64), and for the bindings on Linux, macOS and Windows. The badge above shows its state.
 - **Not included:** an approximate vector index, sync between devices, extraction of facts by a model, a server with
   authentication.
 
@@ -329,5 +283,5 @@ Version 0.1.
 
 ## Licence
 
-[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The benchmark datasets have licences of their own and
-are not part of the repository; LoCoMo is limited to non-commercial use.
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The benchmark datasets have licences of their own
+and are not part of the repository; LoCoMo is limited to non-commercial use.
