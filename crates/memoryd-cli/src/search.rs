@@ -33,6 +33,10 @@ pub struct Search {
     /// How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
     #[arg(long, value_name = "SHARE")]
     min_evidence: Option<f64>,
+    /// How sure a hit must be, from 0 to 0.5. 0.01 leaves out what is hardly about the question; higher values also lose
+    /// answers
+    #[arg(long, value_name = "CONFIDENCE")]
+    min_confidence: Option<f64>,
     /// Only this kind; can be repeated
     #[arg(long = "kind", value_name = "KIND", value_parser = input::one_of::<ItemKind>(&["document", "turn", "entity"]))]
     kinds: Vec<ItemKind>,
@@ -94,6 +98,7 @@ impl Search {
             limit: self.limit,
             per_source: self.per_source,
             min_evidence: self.min_evidence,
+            min_confidence: self.min_confidence,
             recent: self.recent,
             filter: Filter {
                 kinds: self.kinds,

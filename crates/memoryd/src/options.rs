@@ -148,6 +148,10 @@ pub struct Tuning {
     /// How many candidates of one channel may come from the same source, so that a long source cannot crowd out the
     /// others before the fusion, or as many as [`Query::per_source`](crate::Query::per_source) if that is more.
     pub candidates_per_source: usize,
+    /// What a turn counts, compared with one of the author the query names, when it is by somebody else, from 0 to 1. In a
+    /// conversation the same words are mostly about the one who says them. Applies when the query names exactly one author
+    /// of what was found. 1 makes no difference.
+    pub other_speakers: f64,
     /// How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
     /// in the text of an entity hit.
     pub graph_edges: usize,
@@ -176,6 +180,7 @@ impl Default for Tuning {
             inject_similarity: None,
             candidates: 100,
             candidates_per_source: 10,
+            other_speakers: 0.6,
             graph_edges: 8,
         }
     }
@@ -218,6 +223,12 @@ impl Tuning {
         if !(0.0..=1.0).contains(&self.prefix_weight) {
             return Err(Error::invalid(
                 "tuning.prefix_weight",
+                "must be between 0 and 1",
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.other_speakers) {
+            return Err(Error::invalid(
+                "tuning.other_speakers",
                 "must be between 0 and 1",
             ));
         }

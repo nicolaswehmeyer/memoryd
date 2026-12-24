@@ -153,29 +153,31 @@ Arguments:
   <QUERY>  A question or keywords
 
 Options:
-      --mode <MODE>               ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for [default: ask]
-      --budget <CHARS>            Most characters of text to return, all hits together [default: 4000]
-      --no-budget                 Cut no hit, however long they are together; without --limit the first ten
-      --limit <N>                 Most hits to return; without it as many as fit into the budget
-      --per-source <N>            Most passages of the same source [default: 8]
-      --min-evidence <SHARE>      How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
-      --kind <KIND>               Only this kind; can be repeated [possible values: document, turn, entity]
-      --collection <NAME>         Only this collection; can be repeated
-      --collection-prefix <NAME>  Only this collection and those below it, as in mira and mira/planner; can be repeated
-      --metadata <KEY=VALUE>      Only sources and turns with this value in their metadata; can be repeated, then all must match
-      --after <TIME>              Only items from this time on: a date or an RFC 3339 time
-      --before <TIME>             Only items from before this time
-      --recent <N>                Add up to N of the most recently updated sources, whatever they are about
-      --context                   Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
-      --store <FILE>              The store file [env: MEMORYD_STORE] [default: ./memory.db]
-      --json                      Print JSON: one document, or one per line for lists
-  -h, --help                      Print help (see more with '--help')
+      --mode <MODE>                  ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for [default: ask]
+      --budget <CHARS>               Most characters of text to return, all hits together [default: 4000]
+      --no-budget                    Cut no hit, however long they are together; without --limit the first ten
+      --limit <N>                    Most hits to return; without it as many as fit into the budget
+      --per-source <N>               Most passages of the same source [default: 8]
+      --min-evidence <SHARE>         How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
+      --min-confidence <CONFIDENCE>  How sure a hit must be, from 0 to 0.5. 0.01 leaves out what is hardly about the question; higher values also lose answers
+      --kind <KIND>                  Only this kind; can be repeated [possible values: document, turn, entity]
+      --collection <NAME>            Only this collection; can be repeated
+      --collection-prefix <NAME>     Only this collection and those below it, as in mira and mira/planner; can be repeated
+      --metadata <KEY=VALUE>         Only sources and turns with this value in their metadata; can be repeated, then all must match
+      --after <TIME>                 Only items from this time on: a date or an RFC 3339 time
+      --before <TIME>                Only items from before this time
+      --recent <N>                   Add up to N of the most recently updated sources, whatever they are about
+      --context                      Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
+      --store <FILE>                 The store file [env: MEMORYD_STORE] [default: ./memory.db]
+      --json                         Print JSON: one document, or one per line for lists
+  -h, --help                         Print help (see more with '--help')
 ```
 
 `--mode ask` is lenient, for a question somebody asked: a hit needs a good part of what the query says. `--mode inject`
 is strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words
 when the query is long. `--min-evidence <SHARE>` replaces the threshold of the mode with a share of the query from 0 to
-1, where rare words weigh more than common ones.
+1, where rare words weigh more than common ones. `--min-confidence 0.01` leaves out what is hardly about the question,
+so that nothing comes back rather than something beside the point; higher values also lose answers.
 
 ```console
 $ memoryd search "card charge refunds" --min-evidence 0.9
@@ -515,7 +517,7 @@ doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00
 searched by words and new text gets no vectors, with a warning; `embed` catches up later.
 
 `search --rerank` and `mcp --rerank` let the model `reranker` read the first fifty passages together with the question.
-It is made for English, finds the answer in first place more often, and takes a fraction of a second longer;
+It is made for English, finds the answer in first place more often, and takes one to four tenths of a second longer;
 [decisions.md](decisions.md#a-reranker-is-a-hook-and-an-option) has the numbers.
 
 ## mcp
@@ -572,7 +574,7 @@ $ memoryd --json show work/pricing.md
 
 ```console
 $ memoryd --json open entity:Mira
-{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999948567846,"valid_from":"2026-12-24T15:52:45.529Z","last_seen":"2026-12-24T15:52:45.529Z","valid_to":null}]}
+{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999945270913,"valid_from":"2026-12-24T17:13:32.888Z","last_seen":"2026-12-24T17:13:32.888Z","valid_to":null}]}
 ```
 
 ```console
@@ -598,7 +600,7 @@ $ memoryd --json entity neighbors Mira --relation met --at 2026-03-02
 
 ```console
 $ memoryd --json entity history Mira met
-{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10101548930828663,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
+{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10097185075605594,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
 ```
 
 ```console

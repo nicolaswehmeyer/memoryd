@@ -153,6 +153,9 @@ prefix, where `/` separates the levels.
    its question and shares no word with it. In `Mode::Ask` such a turn becomes a hit even if no channel found it, unless
    the query sets a threshold of its own.
 
+When the query names exactly one author of what was found, turns by other authors get 0.6 of their score: in a
+conversation the same words are mostly about the one who says them.
+
 The length of a passage counts less in a store of short messages than in one of long texts: 20 words are added to every
 length before lengths are compared.
 
@@ -225,23 +228,41 @@ the fixtures stay below them too.
 
 ### How sure a hit is
 
-Each passage has a `confidence` between 0.005 and 0.5, a function of its evidence and, where the store has a threshold,
+Each passage has a `confidence` up to 0.5, a function of its evidence and, where the store has a threshold,
 of its similarity. It was fitted on the development halves of the two benchmarks, and each fit also describes the other
-benchmark: of the hits with a confidence between 0.1 and 0.2, 15 to 20% held what was asked for, of those between 0.2
-and 0.4, 26 to 46%. Above one half it promised more than it kept, so it ends there.
+benchmark: of the hits with a confidence between 0.1 and 0.2, 16 to 20% held what was asked for, of those between 0.2
+and 0.4, 29 to 58%. Above one half it promised more than it kept, so it ends there. A turn of somebody else than the
+one author the query names has a lower one.
 
 The highest confidence of a result says how well the store knows the subject. The table has the share of questions whose
 result stays below a value, with vectors, on the development halves:
 
 | highest confidence below | LongMemEval: answerable / unanswerable / unrelated | LoCoMo: answerable / adversarial / unrelated |
 |---:|---|---|
-| 0.05 | 0.05 / 0.20 / 0.62 | 0.09 / 0.10 / 0.94 |
-| 0.10 | 0.18 / 0.47 / 0.86 | 0.27 / 0.32 / 0.99 |
-| 0.20 | 0.38 / 0.80 / 0.95 | 0.52 / 0.61 / 1.00 |
+| 0.05 | 0.05 / 0.20 / 0.62 | 0.12 / 0.30 / 0.94 |
+| 0.10 | 0.18 / 0.47 / 0.86 | 0.31 / 0.55 / 0.99 |
+| 0.20 | 0.38 / 0.80 / 0.95 | 0.56 / 0.81 / 1.00 |
 
-It tells questions about something else apart. It hardly helps with questions that are nearly about something in the
-store, such as the adversarial ones of LoCoMo, which attribute what was said to the wrong person: these find the right
-passage, and only a reader can notice. So nothing is dropped for a low confidence. The caller decides what to do then.
+It tells questions about something else apart. It helps less with questions that are nearly about something in the
+store, such as the adversarial ones of LoCoMo, which attribute what was said to the wrong person: these find the
+passage they mean, and often only a reader can notice. So nothing is dropped for a low confidence unless the query sets
+`min_confidence`. `Context` has the highest confidence of its hits, for a caller who wants to say "nothing reliable
+found".
+
+`min_confidence` is for a caller who prefers no text to text beside the point. It also loses answers. The table has the
+share of the evidence in 4000 characters, and for the adversarial questions how often the text has the turn that
+misleads:
+
+| `min_confidence` | LongMemEval, vectors / words | LoCoMo, vectors / words | adversarial, vectors / words |
+|---:|---|---|---|
+| none | 0.841 / 0.783 | 0.844 / 0.779 | 0.80 / 0.86 |
+| 0.005 | 0.841 / 0.783 | 0.836 / 0.721 | 0.72 / 0.67 |
+| 0.01 | 0.837 / 0.783 | 0.804 / 0.714 | 0.58 / 0.56 |
+| 0.02 | 0.819 / 0.770 | 0.719 / 0.667 | 0.44 / 0.41 |
+| 0.05 | 0.724 / 0.641 | 0.568 / 0.503 | 0.22 / 0.25 |
+
+With vectors 0.01 is a good first value. `Mode::Inject` is stricter than all of these: it keeps 0.32 of the evidence on
+LoCoMo and has the misleading turn in 0.22 of the cases.
 
 ### What a model gets to read
 
@@ -383,9 +404,10 @@ and the README says so next to its numbers. There is no harness for question ans
 ## Security and privacy
 
 - Stored text is returned verbatim inside a typed envelope; the MCP server labels it as data.
-- A redaction hook runs before storage; the default redacts common secret formats (private key blocks, key prefixes,
-  JWTs, bearer tokens, basic authorization, credentials in URLs, values after names like `api_key`). The documentation
-  of `Redaction::Default` lists them. Callers can replace or disable it; a hook that fails rejects the write.
+- A redaction hook runs before storage and before the write lock is taken, so it can use the store itself. The default
+  redacts common secret formats (private key blocks, key prefixes, JWTs, bearer tokens, basic authorization, credentials
+  in URLs, values after names like `api_key`). The documentation of `Redaction::Default` lists them. Callers can replace
+  or disable it; a hook that fails rejects the write.
 - `delete_source` and `delete_turn` remove rows, index entries and vectors, with `secure_delete` and a WAL checkpoint. A
   reader can keep the log in use; the deletion then says so instead of waiting, and `purge` finishes the job.
 - A store file from somewhere else is data as well: its schema is not trusted to call functions with side effects, and

@@ -2,8 +2,8 @@ mod common;
 
 use common::{day, paragraph, store, turn};
 use memoryd::{
-    Conversation, Document, Error, Item, Object, Observation, Origin, PassageVector, SourceKind,
-    Turn,
+    Conversation, Document, Error, Item, Object, Observation, Origin, PassageVector, Query,
+    SourceKind, Turn,
 };
 use serde_json::json;
 
@@ -218,4 +218,57 @@ fn a_turn_keeps_metadata_of_its_own() {
         store.turns("chat").unwrap()[0].turn.metadata,
         json!({"call": "c-2"})
     );
+}
+
+#[test]
+fn a_question_about_one_speaker_prefers_what_they_said() {
+    let fixture = store();
+    let turns = [
+        turn("user", day(1), "I painted a sunset in oil for the gallery.").author("Bram"),
+        turn(
+            "user",
+            day(2),
+            "I painted the harbour in water colours, which took a while.",
+        )
+        .author("Mira Lindholm"),
+        turn("assistant", day(3), "Somebody painted the harbour before."),
+    ];
+    fixture.store.put_turns("art", &turns).unwrap();
+    let first = |query: &str| {
+        let hits = fixture.search(query);
+        (hits[0].author.clone(), hits[0].scores.confidence.unwrap())
+    };
+    let (author, sure) = first("What has Mira painted for the gallery?");
+    assert_eq!(author.as_deref(), Some("Mira Lindholm"));
+    // Nobody is named, so only the words count.
+    let (author, same_words) = first("What was painted for the gallery?");
+    assert_eq!(author.as_deref(), Some("Bram"));
+    assert!(sure < same_words);
+
+    // The other's turn has more of the words and is less likely the answer all the same.
+    let hits = fixture.search("What has Mira painted for the gallery?");
+    let by = |name: &str| {
+        let hit = hits.iter().find(|hit| hit.author.as_deref() == Some(name));
+        hit.unwrap().scores
+    };
+    assert!(by("Bram").evidence > by("Mira Lindholm").evidence);
+    assert!(by("Bram").confidence < by("Mira Lindholm").confidence);
+}
+
+#[test]
+fn a_search_that_has_to_be_sure_can_come_back_with_nothing() {
+    let fixture = store();
+    let turns = [turn("user", day(1), "I painted a sunset in oil for the gallery.").author("Bram")];
+    fixture.store.put_turns("art", &turns).unwrap();
+    let sure = |query: &str| {
+        let query = Query::new(query).min_confidence(0.1);
+        fixture.store.context(query).unwrap()
+    };
+    let found = sure("What did Bram paint for the gallery?");
+    assert_eq!(found.hits.len(), 1);
+    assert_eq!(found.confidence, found.hits[0].scores.confidence);
+    let nothing = sure("Which gallery did the mayor open in Quillhaven after the flood?");
+    assert_eq!((nothing.text.as_str(), nothing.confidence), ("", None));
+    let not_a_number = Query::new("x").min_confidence(f64::NAN);
+    assert!(fixture.store.search(not_a_number).is_err());
 }

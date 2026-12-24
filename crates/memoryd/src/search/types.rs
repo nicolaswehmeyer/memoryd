@@ -40,7 +40,7 @@ pub enum Channel {
     Dates,
     /// The turn before or after a hit: the question it answers, or the answer. Raises what other channels found, and in
     /// [`Mode::Ask`] also finds turns of its own, unless the query says what is
-    /// [good](Query::min_evidence) [enough](Query::min_similarity).
+    /// [good](Query::min_evidence) [enough](Query::min_similarity) or how [sure](Query::min_confidence) to be.
     Neighbours,
 }
 
@@ -264,6 +264,12 @@ pub struct Query {
     /// the value [the store has for its model](crate::Store::set_min_similarity), and without one a vector alone is never
     /// enough.
     pub min_similarity: Option<f64>,
+    /// The [confidence](Scores::confidence) a hit must have on top of everything else. For a caller who would rather hear
+    /// nothing than something beside the point: the result is empty when nothing reaches it. Hits without a confidence
+    /// are left out, which are entities and the turns beside a hit; those of [`recent`](Self::recent) stay.
+    ///
+    /// Every value also loses answers. `docs/design.md` has a table of how many.
+    pub min_confidence: Option<f64>,
     /// The time that decides which facts hold, how far they have faded, and what `last month` in the query means; now if
     /// `None`.
     pub now: Option<Timestamp>,
@@ -284,6 +290,7 @@ impl Default for Query {
             fusion: Fusion::default(),
             min_evidence: None,
             min_similarity: None,
+            min_confidence: None,
             now: None,
         }
     }
@@ -375,6 +382,12 @@ impl Query {
         self
     }
 
+    /// Sets [`min_confidence`](Self::min_confidence).
+    pub fn min_confidence(mut self, confidence: f64) -> Self {
+        self.min_confidence = Some(confidence);
+        self
+    }
+
     /// Sets [`min_evidence`](Self::min_evidence).
     pub fn min_evidence(mut self, evidence: f64) -> Self {
         self.min_evidence = Some(evidence);
@@ -436,6 +449,7 @@ impl Query {
         }
         for (field, gate) in [
             ("query.min_evidence", self.min_evidence),
+            ("query.min_confidence", self.min_confidence),
             ("query.min_similarity", self.min_similarity),
         ] {
             if gate.is_some_and(f64::is_nan) {
@@ -479,12 +493,13 @@ pub struct Scores {
     pub evidence: Option<f64>,
     /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
-    /// How likely this passage holds what was asked for, from 0.005 to 0.5, by its evidence and its similarity. Of the hits
+    /// How likely this passage holds what was asked for, up to 0.5, by its evidence and its similarity. It is lower for a turn
+    /// of somebody else when the query names one author. Of the hits
     /// with a confidence around 0.3, about a third held it in the two public benchmarks of this repository. That is a
     /// statement about those; read it as a scale that does not depend on the size of the store or on the model.
     ///
     /// The highest confidence of a result says how well the store knows the subject. It tells questions about something
-    /// else apart, but hardly those that are nearly about something in the store. Similarity counts only when
+    /// else apart, but much less well those that are nearly about something in the store. Similarity counts only when
     /// [the store has a threshold](crate::Store::set_min_similarity) for its model. `None` for an entity and for a source
     /// that was only added by [`Query::recent`].
     pub confidence: Option<f64>,

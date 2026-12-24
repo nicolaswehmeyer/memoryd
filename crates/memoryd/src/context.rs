@@ -42,6 +42,9 @@ pub struct Context {
     pub text: String,
     /// The hits that are in the text, best first. The text of the last one is cut where it was cut there.
     pub hits: Vec<Hit>,
+    /// The highest [confidence](crate::Scores::confidence) of these hits: how sure it is that the text has what was asked
+    /// for. Below 0.05 say so to whoever reads the text, or leave it out. `None` when no hit has one.
+    pub confidence: Option<f64>,
 }
 
 /// A hit as it is written.
@@ -85,6 +88,10 @@ pub(crate) fn render(hits: Vec<Hit>, languages: &[Language], rendering: &Renderi
     }
     Context {
         text: write(&entries),
+        confidence: taken
+            .iter()
+            .filter_map(|hit| hit.scores.confidence)
+            .max_by(f64::total_cmp),
         hits: taken,
     }
 }

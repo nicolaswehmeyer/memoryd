@@ -8,6 +8,7 @@ prove quality. That is what the public benchmarks are for.
 Where an entry has numbers of LongMemEval and LoCoMo, they are from the development halves, on which the choice was
 made. Four numbers in a row are: all evidence sessions among the first five, share of the evidence turns among the first
 ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vectors" means those of `bge-small-en-v1.5`.
+Numbers that explain a choice compare it with the search as it was then, so they are not all of the same version.
 
 ## The library and its storage
 
@@ -81,11 +82,28 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
   that has already changed something.
 - **Reason:** a store is shared between threads, and in Node.js and Python nobody can prove that a handle is the last
   one. Each binding had its own code to wait for running calls.
-- **Hooks:** a model or a redaction hook can call the store that has called it, also while a close is waiting. When it
+- **Hooks:** a hook can go on calling the store while a close is waiting. When it
   closes the store it gets `Error::CloseInCall`, because the close would wait for the hook. This is known per thread: a
   hook that waits for another thread to close the store waits forever.
 - **Consequence:** a deletion whose write-ahead log cannot be emptied, for whatever reason, reports `purged: false`. The
   deletion has happened, so an error would be wrong. `purge` reports the reason.
+
+### A hook can call the store that has called it
+
+- **Decision:** a redaction hook, an embedder and a reranker can read from the store and write to it, in every call that
+  uses them. The one thing they cannot do is close it (`Error::CloseInCall`).
+- **How:** no hook runs while the store holds its write lock. A write checks and redacts everything first and then
+  begins its transaction. `embed_pending` holds nothing while the model runs. A reranker runs while the search is
+  reading, which stops no writer; what it writes is not part of that search.
+- **What the hook sees:** the store without the write it is called for, which has not begun. When what it stores itself
+  conflicts with that write, the later one, which is the outer one, counts.
+- **`import`** redacts line by line within its transaction, so that an export of any size needs little memory. The store
+  does not exist for others until the import is done. A hook that has opened the same file on its own can read it and
+  gets `Error::Busy` when it writes.
+- **The caller's part:** a hook that writes text is called again for that text and has to end the recursion itself. A
+  hook that waits for another thread which waits for the hook waits forever.
+- **Alternatives:** refuse writes from a hook with an error; redact inside the transaction, where such a write would wait
+  for itself.
 
 ### Files are private
 
@@ -271,9 +289,9 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 - **Reason:** every caller needs it, and what is left out costs answers: a turn without its day cannot say when
   something happened. The ranking decides what is in the text; for reading, the order of time is the one in which it
   makes sense.
-- **Measured:** headings, speakers and dates take the place of some text. With vectors, 4000 characters then hold 0.813
-  of the evidence of LoCoMo and 0.831 of that of LongMemEval, instead of 0.826 and 0.841 for the bare texts, and of
-  0.815 and 0.835 with a date and a name in front of every hit.
+- **Measured:** headings, speakers and dates take the place of some text. With vectors, 4000 characters then hold 0.830
+  of the evidence of LoCoMo and 0.831 of that of LongMemEval, instead of 0.844 and 0.841 for the bare texts, and of
+  0.837 and 0.835 with a date and a name in front of every hit.
 
 ### Lengths are compared with twenty words added
 
@@ -295,7 +313,7 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 - **Reason:** the order alone does not say by how much the first is better than the second. Relative scores do, and do
   not depend on the scale of the model.
 - **Measured** with vectors, weighted sum and then RRF with `k = 5` and equal weights: LongMemEval 0.920 / 0.872 / 0.724
-  / 0.841 and 0.903 / 0.879 / 0.707 / 0.816, LoCoMo 0.828 / 0.730 / 0.556 / 0.826 and 0.813 / 0.729 / 0.543 / 0.839. The
+  / 0.841 and 0.903 / 0.879 / 0.707 / 0.816, LoCoMo 0.821 / 0.756 / 0.606 / 0.844 and 0.809 / 0.753 / 0.588 / 0.853. The
   weighted sum is better at putting evidence first and at finding every session. **RRF brings back slightly more in 4000
   characters on LoCoMo** and less on LongMemEval, so it is worth a try for stores of short messages where the order does
   not matter. `k = 60` was behind `k = 5` in nDCG@10 on both with equal weights.
@@ -352,24 +370,50 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 
   | passages read | LongMemEval | LoCoMo | median time, long and short turns |
   |---:|---|---|---:|
-  | 0 | 0.920 / 0.872 / 0.724 / 0.841 | 0.828 / 0.730 / 0.556 / 0.826 | 0.7 ms |
-  | 20 | 0.928 / 0.888 / 0.730 / 0.813 | 0.813 / 0.755 / 0.640 / 0.826 | 34 and 12 ms |
-  | 50 | 0.937 / 0.898 / 0.736 / 0.822 | 0.818 / 0.761 / 0.644 / 0.844 | 54 and 22 ms |
+  | 0 | 0.920 / 0.872 / 0.724 / 0.841 | 0.821 / 0.756 / 0.606 / 0.844 | 0.7 ms |
+  | 20 | 0.928 / 0.888 / 0.730 / 0.813 | 0.819 / 0.770 / 0.649 / 0.845 | 34 and 12 ms |
+  | 50 | 0.937 / 0.898 / 0.736 / 0.822 | 0.817 / 0.761 / 0.644 / 0.848 | 54 and 22 ms |
+
+  The histories of the benchmarks often have fewer than 50 short passages to read. Fifty passages of documentation, a
+  thousand characters each, take 140 to 180 ms in the MCP server, and about as long in a new process, which reads the
+  model first.
 
   The gain is mostly in what comes first. In 4000 characters LongMemEval loses a little, because an answer without its
   question looks poor to a reranker. `bge-reranker-v2-m3`, about 25 times as large, was tried before the neighbours were
   added: 0.844 / 0.799 / 0.690 / 0.836 on LoCoMo, and with 0.920 / 0.855 / 0.682 / 0.733 no better than none on
   LongMemEval.
 
-### Confidence is a scale and no gate
+### What somebody else said counts less when the query names one speaker
 
-- **Decision:** `Scores::confidence` is a logistic function of evidence and similarity, limited to 0.5. Nothing is
-  dropped because of it, and the gate of `Mode::Ask` stays at 0.15.
+- **Decision:** when exactly one author of what was found is named in the query, the turns of other authors get 0.6 of
+  their score (`Tuning::other_speakers`) and a lower confidence. Nothing is dropped. Turns without an author and
+  documents are left alone.
+- **Alternatives:** leave it to the reader of the text, who sees the names; drop the turns of others; 0.5 to 0.8.
+- **Reason:** in a conversation people mostly speak of themselves. LoCoMo has questions that ask one person about what
+  the other one did. Their words lead to the wrong person's turn, and a model that reads it tends to answer. How sure
+  the search is cannot tell them apart, because it finds just what the words say: every threshold loses as many answers
+  as it avoids traps. The speaker can. In the questions that name one, 96% of the evidence is their own, but 21% in
+  those misleading ones.
+- **Measured** on LoCoMo, without and with it: with vectors 0.828 / 0.730 / 0.556 / 0.826 and 0.821 / 0.756 / 0.606 /
+  0.844, by words 0.801 / 0.674 / 0.525 / 0.758 and 0.800 / 0.694 / 0.577 / 0.779. All gains but the first number are
+  outside the 95% interval of chance. The misleading turn is among the first ten for 0.617 of those questions instead
+  of 0.812 with vectors, and in 4000 characters for 0.803 instead of 0.916.
+- **Limit:** LongMemEval has no names, so this rests on one benchmark, in which two people talk about their own lives.
+  Where a group talks about somebody who is there as well, others know the answer more often. That is why the weight is
+  mild and the confidence falls less than LoCoMo would justify: to a seventh of the odds, where it measures between an
+  eighth and a fortieth.
+
+### Confidence is a scale, and a gate only on request
+
+- **Decision:** `Scores::confidence` is a logistic function of evidence and similarity, limited to 0.5. By default
+  nothing is dropped because of it, and the gate of `Mode::Ask` stays at 0.15. `Query::min_confidence` makes it a gate,
+  and `Context::confidence` is the highest one in a text.
 - **Alternatives:** no such number; a gate on it; the score of a reranker.
 - **Reason:** its factors were fitted on one benchmark and compared with the other. Up to one half it says about what is
-  true, above that it promises 0.7 where 0.45 are true. It tells unrelated questions apart (AUC 0.92 and 0.96), but not
-  the unanswerable ones (0.75 on LongMemEval, 0.54 on LoCoMo). A reranker does no better there (0.58 and 0.62). A gate
-  that keeps out half of the unanswerable questions would lose a fifth to a half of the others.
+  true, above that it promises 0.7 where 0.45 are true. It tells unrelated questions apart (AUC 0.92 and 0.96), but the
+  unanswerable ones less well (0.76 on LongMemEval; 0.67 on LoCoMo, and 0.55 before it knew who speaks). A reranker does
+  no better there (0.58 and 0.62). A gate that keeps out half of the unanswerable questions would lose a fifth to a half
+  of the others.
 
 ### Document frequencies come from `count(*)`, not from `fts5vocab`
 
@@ -622,7 +666,8 @@ Smaller choices.
   match needs a digit.
 - A private key block needs key material. The bare line `-----BEGIN … KEY-----` in a sentence stays, and so does the
   text after it.
-- A hook that returns an error rejects the write.
+- A hook that returns an error rejects the write. What it may do itself is under
+  [A hook can call the store that has called it](#a-hook-can-call-the-store-that-has-called-it).
 - Ids, collections, roles, authors, relation names and the keys of JSON objects are not redacted. They are keys, and
   changing them would break references or merge two of them.
 

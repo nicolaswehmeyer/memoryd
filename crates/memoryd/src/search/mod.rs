@@ -6,6 +6,7 @@ mod entities;
 mod lexical;
 mod neighbours;
 mod pack;
+mod speaker;
 mod types;
 
 pub use types::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Query, Scores};
@@ -30,6 +31,7 @@ use candidates::{Candidate, Candidates};
 use confidence::{Scale, confidence};
 use entities::EntityCard;
 use lexical::{Evidence, Matches};
+use speaker::Speaker;
 
 /// How many days after a time the preference for it has fallen to about a third.
 const DAYS_TO_TELL: f64 = 7.0;
@@ -45,6 +47,13 @@ impl Item {
         match self {
             Self::Passage(candidate) => candidate.time,
             Self::Entity(card) => card.time,
+        }
+    }
+
+    fn author(&self) -> Option<&str> {
+        match self {
+            Self::Passage(candidate) => candidate.author.as_deref(),
+            Self::Entity(_) => None,
         }
     }
 
@@ -183,6 +192,12 @@ pub(crate) fn search(
             threshold,
         });
     let mut found = ranking.found;
+    let authors = found.iter().filter_map(|found| found.item.author());
+    let speaker = Speaker::named(&query.text, authors, &languages);
+    let is_by_other = |item: &Item| {
+        let speaker = speaker.as_ref();
+        speaker.is_some_and(|speaker| speaker.is_other(item.author()))
+    };
     found.retain_mut(|found| {
         let evidence = match &found.item {
             Item::Passage(passage) => evidence_of(passage),
@@ -192,9 +207,13 @@ pub(crate) fn search(
         if matches!(found.item, Item::Passage(_)) {
             let evidence = found.scores.evidence.unwrap_or(0.0);
             let similarity = found.scores.similarity;
-            found.scores.confidence = Some(confidence(evidence, similarity, scale));
+            let is_by_other = is_by_other(&found.item);
+            found.scores.confidence = Some(confidence(evidence, similarity, scale, is_by_other));
         }
         gate.lets_through(found, evidence)
+            && query
+                .min_confidence
+                .is_none_or(|min| found.scores.confidence.is_some_and(|found| found >= min))
     });
     if query.channels.recency {
         add_recency(&mut found, &query.fusion);
@@ -209,7 +228,8 @@ pub(crate) fn search(
         // A caller who says what is good enough gets nothing that is not.
         let new = query.mode == Mode::Ask
             && query.min_evidence.is_none()
-            && query.min_similarity.is_none();
+            && query.min_similarity.is_none()
+            && query.min_confidence.is_none();
         neighbours::add(
             connection,
             &mut candidates,
@@ -217,6 +237,11 @@ pub(crate) fn search(
             weights.neighbours,
             new,
         )?;
+    }
+    for found in &mut found {
+        if is_by_other(&found.item) {
+            found.scores.fused *= tuning.other_speakers;
+        }
     }
     // Stable: among equals the order of the channels decides.
     found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
