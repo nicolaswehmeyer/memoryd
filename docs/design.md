@@ -324,9 +324,9 @@ Rules for the API:
   setting is noticed. Types that carry data ignore them.
 - Errors are one enum with stable, documented variants. `InvalidInput` names its argument with a path such as
   `document.id`, which is part of the API. A storage error has a `kind()`. No panics on bad input.
-- `Store` is `Send + Sync`; reads do not block each other. `close` takes a shared reference, waits for the calls that
-  are running, and lets later ones fail with `Error::Closed`. A dense search waits only when it needs vectors that
-  another one is reading from the file at that moment.
+- `Store` is `Send + Sync`; reads do not block each other. `close` takes a shared reference, waits until the
+  calls that are running have ended with their real results, and lets later ones fail with `Error::Closed`. A dense
+  search waits only when it needs vectors that another one is reading from the file at that moment.
 - The export has record types of its own and a format version, so that the API can change without the file format.
 - Sizes are in Unicode scalar values, times are UTC with millisecond precision (`i64` ms since the epoch in
   storage, RFC 3339 at the edges).

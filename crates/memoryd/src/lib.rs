@@ -65,6 +65,7 @@
 #[doc = include_str!("../README.md")]
 struct Readme;
 
+mod calls;
 mod context;
 mod db;
 mod error;

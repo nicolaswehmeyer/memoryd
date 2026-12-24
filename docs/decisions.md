@@ -73,13 +73,19 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 
 ### A store is closed through a shared reference
 
-- **Decision:** `Store::close(&self)` marks the store as closed, waits for the calls that are running, and closes the
-  connections. Later calls fail with `Error::Closed`. Closing again does nothing.
-- **Alternatives:** `close(self)`, as before.
+- **Decision:** `Store::close(&self)` lets no new call begin, waits for the running ones, and closes the connections.
+  Later calls fail with `Error::Closed`. Closing again does nothing.
+- **What is waited for:** whole public calls, not single transactions. A call that began before the close ends with its
+  real result, even when its redaction hook or its model is slow. One that is refused has changed nothing.
+- **Alternatives:** `close(self)`, as before; waiting for the transaction that is running, which reports a call as failed
+  that has already changed something.
 - **Reason:** a store is shared between threads, and in Node.js and Python nobody can prove that a handle is the last
   one. Each binding had its own code to wait for running calls.
-- **Limit:** a model or a redaction hook that the store has called must not close it, because the close would wait for
-  the hook. Other calls from a hook fail instead of waiting.
+- **Hooks:** a model or a redaction hook can call the store that has called it, also while a close is waiting. When it
+  closes the store it gets `Error::CloseInCall`, because the close would wait for the hook. This is known per thread: a
+  hook that waits for another thread to close the store waits forever.
+- **Consequence:** a deletion whose write-ahead log cannot be emptied, for whatever reason, reports `purged: false`. The
+  deletion has happened, so an error would be wrong. `purge` reports the reason.
 
 ### Files are private
 

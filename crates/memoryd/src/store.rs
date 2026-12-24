@@ -3,6 +3,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::calls::Calls;
 use crate::db::file::{Partial, with_suffix};
 use crate::db::{self, Database, index, meta};
 use crate::sources::{CheckedDocument, CheckedTurns};
@@ -56,6 +57,7 @@ pub struct Store {
     pub(crate) database: Database,
     options: Options,
     vectors: VectorCache,
+    pub(crate) calls: Calls,
 }
 
 impl fmt::Debug for Store {
@@ -78,19 +80,21 @@ impl Store {
             database: Database::open(path.as_ref(), &options)?,
             options,
             vectors: VectorCache::default(),
+            calls: Calls::default(),
         })
     }
 
     /// Closes the store and reports what goes wrong. Dropping it does the same silently.
     ///
-    /// Waits for the calls that other threads have running. Every later call fails with [`Error::Closed`], except this one,
-    /// which then does nothing. A model or a redaction hook that is called by the store must not close it.
+    /// Waits for the calls that are running, each of which ends with its real result. Every later call fails with
+    /// [`Error::Closed`], except this one, which then does nothing. A model or a redaction hook that the store has called
+    /// cannot close it and gets [`Error::CloseInCall`]. It must not wait for another thread that does.
     ///
     /// When no other process has the store open, everything is in the single database file afterwards.
     pub fn close(&self) -> Result<()> {
-        self.database.close()?;
+        self.calls.close()?;
         self.vectors.clear();
-        Ok(())
+        self.database.close()
     }
 
     /// Writes a copy of the store as it is now to a new file, which [`open`](Self::open) opens like any other. Reads and
@@ -99,6 +103,7 @@ impl Store {
     /// The file appears under its name when it is complete. Fails with [`Error::Io`] if there is a file already. While
     /// the backup runs, the write-ahead log cannot be emptied, so [`Deleted::purged`] is false for deletions.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<()> {
+        let _call = self.calls.enter()?;
         let copy = Partial::create(path.as_ref())?;
         self.database.copy_to(copy.path())?;
         copy.finish()
@@ -106,6 +111,7 @@ impl Store {
 
     /// Writes everything as JSON Lines, from one consistent snapshot. [`import`](Self::import) reads it back.
     pub fn export(&self, mut writer: impl Write) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| transfer::export(connection, &mut writer))
     }
@@ -151,6 +157,7 @@ impl Store {
 
     /// Counts and sizes.
     pub fn stats(&self) -> Result<Stats> {
+        let _call = self.calls.enter()?;
         let path = self.database.path();
         let file_bytes = file_size(path) + file_size(&with_suffix(path, "-wal"));
         self.database.read(|connection| {
@@ -180,6 +187,7 @@ impl Store {
 
     /// Changes the languages whose stemming and stop words apply, and builds the text index again if they differ.
     pub fn set_languages(&self, languages: &[Language]) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database.write(|transaction| {
             let before = meta::languages(transaction)?;
             meta::set_languages(transaction, languages)?;
@@ -193,6 +201,7 @@ impl Store {
     /// Changes the sizes text is split into from now on. Stored passages stay as they are; storing a document again
     /// splits it anew.
     pub fn set_passage_sizes(&self, sizes: &PassageSizes) -> Result<()> {
+        let _call = self.calls.enter()?;
         sizes.validate()?;
         self.database
             .write(|transaction| meta::set_passage_sizes(transaction, sizes))
@@ -204,6 +213,7 @@ impl Store {
     /// Waits up to [`Options::busy_timeout`] for readers, without holding up other writers, and returns false when one
     /// was still reading at the end.
     pub fn purge(&self) -> Result<bool> {
+        let _call = self.calls.enter()?;
         self.database.purge_patiently()
     }
 }
@@ -218,6 +228,7 @@ impl Store {
     /// The replaced text can stay in the write-ahead log for a while. To be sure that it is gone from the disk, use
     /// [`delete_source`](Self::delete_source) first.
     pub fn put_document(&self, document: &Document) -> Result<Stored> {
+        let _call = self.calls.enter()?;
         let mut stored = self.put_documents(std::slice::from_ref(document))?;
         // One document gives one result.
         stored
@@ -228,6 +239,7 @@ impl Store {
     /// Stores several documents like [`put_document`](Self::put_document), all or none. Faster than one call for each,
     /// because it is one transaction. Other writers wait until it is done.
     pub fn put_documents(&self, documents: &[Document]) -> Result<Vec<Stored>> {
+        let _call = self.calls.enter()?;
         // Everything that needs no transaction comes first, so that other writers do not wait for it.
         let checked = documents
             .iter()
@@ -274,6 +286,7 @@ impl Store {
         conversation: impl Into<Conversation>,
         turns: &[Turn],
     ) -> Result<Stored> {
+        let _call = self.calls.enter()?;
         let conversation = conversation.into();
         let checked = CheckedTurns::new(&self.options.redaction, &conversation, turns)?;
         let sizes = self.database.read(meta::passage_sizes)?;
@@ -290,10 +303,11 @@ impl Store {
     /// Deletes a document or conversation and everything derived from it: text, index entries, vectors, the
     /// observations made from it and the entities that only existed because of them.
     pub fn delete_source(&self, id: &str) -> Result<Deleted> {
+        let _call = self.calls.enter()?;
         let deleted = self
             .database
             .write(|transaction| sources::delete(transaction, id))?;
-        self.purge_after(deleted)
+        Ok(self.purge_after(deleted))
     }
 
     /// Deletes a single turn with everything derived from it, as [`delete_source`](Self::delete_source) does for a whole
@@ -305,33 +319,38 @@ impl Store {
     /// [`Error::InvalidInput`](crate::Error::InvalidInput) for a reference that is not that of a turn. A passage cannot be
     /// deleted, because a document is stored as a whole.
     pub fn delete_turn(&self, reference: &Reference) -> Result<Deleted> {
+        let _call = self.calls.enter()?;
         let deleted = self
             .database
             .write(|transaction| sources::delete_turn(transaction, reference))?;
-        self.purge_after(deleted)
+        Ok(self.purge_after(deleted))
     }
 
     /// A whole document as it is stored, with [`Document::time`] set to its last change. Storing it again changes
     /// nothing.
     pub fn document(&self, id: &str) -> Result<Document> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| item::document(connection, id))
     }
 
     /// Every turn of a conversation in order.
     pub fn turns(&self, conversation: &str) -> Result<Vec<StoredTurn>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| item::turns(connection, conversation))
     }
 
     /// The document or conversation with this id.
     pub fn source(&self, id: &str) -> Result<SourceInfo> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| sources::info(connection, id))
     }
 
     /// The collections in use and how many documents and conversations each has, by name.
     pub fn collections(&self, filter: &Filter) -> Result<Vec<CollectionInfo>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| sources::collections(connection, filter))
     }
@@ -339,14 +358,16 @@ impl Store {
     /// Documents and conversations that pass the filter, most recently updated first. The time limits apply to
     /// [`SourceInfo::updated`].
     pub fn sources(&self, filter: &Filter, limit: usize) -> Result<Vec<SourceInfo>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| sources::list(connection, filter, limit))
     }
 
     /// What was deleted is overwritten in the database file by the write itself; the log has to be emptied separately.
-    fn purge_after(&self, deleted: Deleted) -> Result<Deleted> {
-        let purged = self.database.purge_log(DELETION_PATIENCE)?;
-        Ok(Deleted { purged, ..deleted })
+    /// The deletion has happened, so trouble with the log is no failure of it: `purge` reports that.
+    fn purge_after(&self, deleted: Deleted) -> Deleted {
+        let purged = self.database.purge_log(DELETION_PATIENCE).unwrap_or(false);
+        Deleted { purged, ..deleted }
     }
 }
 
@@ -367,6 +388,7 @@ impl Store {
     /// # Ok::<(), memoryd::Error>(())
     /// ```
     pub fn search(&self, query: impl Into<Query>) -> Result<Vec<Hit>> {
+        let _call = self.calls.enter()?;
         let query = query.into();
         self.database.read(|connection| {
             search::search(
@@ -396,6 +418,7 @@ impl Store {
         reranker: &dyn Reranker,
         depth: usize,
     ) -> Result<Vec<Hit>> {
+        let _call = self.calls.enter()?;
         let query = query.into();
         self.database.read(|connection| {
             let reranker = Some((reranker, depth));
@@ -412,6 +435,7 @@ impl Store {
     /// Searches and writes the hits as text for a prompt, see [`render`](Self::render). The budget of the query is that of
     /// the text, everything that is added to the hits included.
     pub fn context(&self, query: impl Into<Query>) -> Result<Context> {
+        let _call = self.calls.enter()?;
         let query = query.into();
         let rendering = Rendering {
             budget: query.budget,
@@ -449,12 +473,14 @@ impl Store {
     /// The hits are taken in their order until the budget is used up, and the last one is cut at a sentence end. So search
     /// with [`Query::for_context`] before this, or call [`context`](Self::context), which does both.
     pub fn render(&self, hits: Vec<Hit>, rendering: &Rendering) -> Result<Context> {
+        let _call = self.calls.enter()?;
         let languages = self.database.read(meta::languages)?;
         Ok(context::render(hits, &languages, rendering))
     }
 
     /// The item with this reference and its neighbours.
     pub fn open_item(&self, reference: &Reference) -> Result<Item> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| item::open(connection, reference))
     }
@@ -498,12 +524,14 @@ impl Store {
     /// # Ok::<(), memoryd::Error>(())
     /// ```
     pub fn put_vectors(&self, model: &str, vectors: &[PassageVector]) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| vectors::put(transaction, model, vectors))
     }
 
     /// The model the stored vectors come from; `None` while there are none.
     pub fn vector_model(&self) -> Result<Option<String>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| meta::get(connection, meta::VECTOR_MODEL))
     }
@@ -519,18 +547,21 @@ impl Store {
     ///
     /// [`Error::InvalidInput`](crate::Error::InvalidInput) for a value that is not finite, and in a store without vectors.
     pub fn set_min_similarity(&self, similarity: Option<f64>) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| vectors::set_min_similarity(transaction, similarity))
     }
 
     /// Passages that have no vector yet, oldest first.
     pub fn pending_vectors(&self, limit: usize) -> Result<Vec<PendingVector>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| vectors::pending(connection, limit))
     }
 
     /// Removes all vectors, for example to change the model. Returns how many there were.
     pub fn clear_vectors(&self) -> Result<usize> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| vectors::clear(transaction))
     }
@@ -540,6 +571,7 @@ impl Store {
 impl Store {
     /// Stores an entity, replacing name, kind, aliases and attributes of the one with the same id.
     pub fn put_entity(&self, entity: &Entity) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database.write(|transaction| {
             graph::put_entity(transaction, &self.options.redaction, entity, true)
         })
@@ -561,6 +593,7 @@ impl Store {
     /// # Ok::<(), memoryd::Error>(())
     /// ```
     pub fn observe(&self, observations: &[Observation]) -> Result<Observed> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| graph::observe(transaction, &self.options.redaction, observations))
     }
@@ -568,17 +601,20 @@ impl Store {
     /// Declares what a relation means. Applies to existing observations too. A relation that was never declared is an
     /// event with a half-life of one year.
     pub fn declare_relation(&self, spec: &RelationSpec) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| graph::declare_relation(transaction, spec))
     }
 
     /// The declared relations by name.
     pub fn relations(&self) -> Result<Vec<RelationSpec>> {
+        let _call = self.calls.enter()?;
         self.database.read(graph::declared_specs)
     }
 
     /// The entity with this id, or the one it was merged into.
     pub fn entity(&self, id: &str) -> Result<EntityInfo> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| graph::entity(connection, id))
     }
@@ -586,30 +622,35 @@ impl Store {
     /// Entities in the order of their ids, starting behind the id `after`. For the next page pass the last id of this
     /// one. Merged entities are part of the one they were merged into.
     pub fn entities(&self, after: Option<&str>, limit: usize) -> Result<Vec<EntityInfo>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| graph::list(connection, after, limit))
     }
 
     /// Entities with a name or alias that has a word starting with the query; exact names first.
     pub fn find_entities(&self, query: &str, limit: usize) -> Result<Vec<EntityInfo>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| graph::find_entities(connection, query, limit))
     }
 
     /// Entities named in a text. Compares words without case and accents; no model is involved.
     pub fn link(&self, text: &str) -> Result<Vec<Mention>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| graph::mentions(connection, text, &meta::languages(connection)?))
     }
 
     /// The facts about an entity, as subject or object, that hold at a time. The strongest come first.
     pub fn neighbors(&self, entity: &str, query: &NeighborQuery) -> Result<Vec<Edge>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| graph::neighbors(connection, entity, query))
     }
 
     /// Everything a relation of an entity went through, oldest first, with the observations behind it.
     pub fn history(&self, subject: &str, relation: &str) -> Result<Vec<HistoryEntry>> {
+        let _call = self.calls.enter()?;
         self.database
             .read(|connection| graph::history(connection, subject, relation))
     }
@@ -617,12 +658,14 @@ impl Store {
     /// Declares two entities to be the same. `duplicate` lives on in `keep`: its names link to it and its facts count
     /// for it. [`unmerge`](Self::unmerge) takes it back.
     pub fn merge(&self, keep: &str, duplicate: &str) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| graph::merge(transaction, keep, duplicate))
     }
 
     /// Makes a merged entity independent again, with the facts that were observed for it.
     pub fn unmerge(&self, duplicate: &str) -> Result<()> {
+        let _call = self.calls.enter()?;
         self.database
             .write(|transaction| graph::unmerge(transaction, duplicate))
     }
@@ -637,6 +680,7 @@ impl Store {
     /// [`Error::NotFound`](crate::Error::NotFound) when none is stored exactly like this, and
     /// [`Error::InvalidInput`](crate::Error::InvalidInput) when it has no time.
     pub fn delete_observation(&self, observation: &Observation) -> Result<Deleted> {
+        let _call = self.calls.enter()?;
         let deleted = self.database.write(|transaction| {
             let redaction = &self.options.redaction;
             let facts = graph::delete_observation(transaction, redaction, observation)?;
@@ -646,16 +690,17 @@ impl Store {
                 ..Deleted::default()
             })
         })?;
-        self.purge_after(deleted)
+        Ok(self.purge_after(deleted))
     }
 
     /// Deletes an entity, everything merged into it and every observation about them. Text that names it stays; delete
     /// its source to remove that.
     pub fn delete_entity(&self, id: &str) -> Result<Deleted> {
+        let _call = self.calls.enter()?;
         let deleted = self
             .database
             .write(|transaction| graph::delete_entity(transaction, id))?;
-        self.purge_after(deleted)
+        Ok(self.purge_after(deleted))
     }
 }
 

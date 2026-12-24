@@ -89,6 +89,7 @@ impl Store {
     /// [`Error::Model`] when the model fails or returns another number of vectors than it got texts, and the errors of
     /// [`put_vectors`](Self::put_vectors).
     pub fn embed_pending(&self, embedder: &dyn Embedder) -> Result<usize> {
+        let _call = self.calls.enter()?;
         let mut embedded = 0;
         loop {
             let pending = self.pending_vectors(EMBED_BATCH)?;

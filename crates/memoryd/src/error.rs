@@ -116,6 +116,10 @@ pub enum Error {
     #[error("the store is closed")]
     Closed,
 
+    /// A hook that was called by the store tried to [close](crate::Store::close) it. The store stays open.
+    #[error("the store cannot be closed from inside one of its own calls")]
+    CloseInCall,
+
     /// Another connection held the database lock for longer than the busy timeout.
     #[error("the store is locked by another writer")]
     Busy,
