@@ -6,13 +6,7 @@ use std::process::Command;
 fn packages(features: &[&str]) -> Vec<String> {
     let output = Command::new(env!("CARGO"))
         .args(["tree", "--package", "memoryd-cli", "--edges", "normal"])
-        .args([
-            "--prefix",
-            "none",
-            "--format",
-            "{p}",
-            "--locked",
-        ])
+        .args(["--prefix", "none", "--format", "{p}", "--locked"])
         .args(features)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
