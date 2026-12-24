@@ -21,9 +21,12 @@ fi
 
 cd "$(dirname "$0")/.."
 
+# Room for a rendered image or the summary of a benchmark run, but not for a dataset, a store or a program.
 max_bytes=$((512 * 1024))
 # The tests of the redaction need keys and tokens that look real.
 secrets_allowed=':!crates/memoryd/src/redact.rs'
+# Licences are quoted as they are, with the addresses of their authors.
+emails_allowed=':!THIRD-PARTY-NOTICES'
 
 all_findings=$(mktemp)
 trap 'rm -f "$all_findings"' EXIT
@@ -55,12 +58,16 @@ files() {
 
 # Allowed are the names that are reserved for examples and private networks, and the addresses GitHub gives out for commits.
 # The password in a URL looks like an address too.
-search -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' |
+search -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' -- "$emails_allowed" |
   without '@([A-Za-z0-9-]+\.)*(example\.(com|net|org)|example|test|invalid|localhost|internal|users\.noreply\.github\.com)$' |
   report 'Email address (use one at example.com)'
 
 search -oE '(^|[^A-Za-z0-9._-])/(Users|home)/[A-Za-z0-9._-]+|[A-Za-z]:\\+(Users)\\+[A-Za-z0-9._-]+' |
   report 'Path of a home directory'
+
+# Some programs write the path of the source file into an image.
+LC_ALL=C search -a -lE '/(Users|home)/[A-Za-z0-9._-]+/' -- '*.png' '*.jpg' '*.jpeg' '*.gif' '*.webp' '*.ico' |
+  report 'Path of a home directory in an image'
 
 search -lE -e '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----' -- "$secrets_allowed" |
   report 'Private key'
@@ -99,7 +106,7 @@ while IFS= read -r -d '' file; do
   if [ "$size" -gt "$max_bytes" ]; then echo "$file: $size bytes, the limit is $max_bytes"; fi
 
   case "$file" in
-  *.png | *.jpg | *.gif | *.webp | *.ico | *.woff2) ;;
+  *.png | *.jpg | *.jpeg | *.gif | *.webp | *.ico | *.woff2) ;;
   *)
     # A zero byte is valid UTF-8, but never part of a text.
     if ! iconv -f UTF-8 -t UTF-8 "$file" >/dev/null 2>&1 || [ "$(tr -d '\0' <"$file" | wc -c)" -ne "$size" ]; then
