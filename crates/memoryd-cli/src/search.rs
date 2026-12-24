@@ -21,7 +21,7 @@ pub struct Search {
     /// Most characters of text to return, all hits together
     #[arg(long, value_name = "CHARS", default_value_t = Query::DEFAULT_BUDGET)]
     budget: usize,
-    /// Return every hit whole, however long; without --limit the first ten
+    /// Cut no hit, however long they are together; without --limit the first ten
     #[arg(long, conflicts_with = "budget")]
     no_budget: bool,
     /// Most hits to return; without it as many as fit into the budget

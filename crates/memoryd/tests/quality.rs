@@ -3,6 +3,7 @@
 //! - The main corpus has notes and conversations of similar length.
 //! - `mixed` has notes of about a thousand characters among short chat turns, as real stores do.
 //! - `memories` has a hundred and fifty short sentences about one person, as memory layers store them.
+//! - `languages` has notes in German and Spanish, with questions that repeat their words and questions that share none.
 //! - `graph` adds facts to the main corpus, with questions whose words are in a fact and not in the text.
 
 mod common;
@@ -13,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 use common::{Fixture, store};
 use memoryd::{
-    Channels, Conversation, Document, Entity, Item, Mode, Object, Observation, Origin, Query, Turn,
+    Channels, Conversation, Document, Entity, Item, Language, Mode, Object, Observation, Options,
+    Origin, PassageVector, Query, Turn,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -262,6 +264,61 @@ fn short_memories_about_one_person_are_found() {
     }
     // Next to a rarer word it does not count.
     assert_eq!(fixture.search("Lina hazelnuts").len(), 1);
+}
+
+#[derive(Deserialize)]
+struct Translated {
+    #[serde(flatten)]
+    question: Question,
+    /// Whether it shares no word with the note that answers it.
+    paraphrase: bool,
+}
+
+/// Questions without a word in common are answered by vectors alone. These stand in for those of a model: a note points
+/// into a direction of its own, and the question about it mostly into the same.
+#[test]
+fn paraphrases_are_found_by_their_vectors() {
+    for (code, language) in [("de", Language::German), ("es", Language::Spanish)] {
+        let fixture = common::store_with(Options::default().languages([language]));
+        let notes: Vec<Document> = lines(format!("languages/{code}.jsonl"));
+        fixture.store.put_documents(&notes).unwrap();
+        let direction = |reference: &str, noise: f32| -> Vec<f32> {
+            let known = |note: &Document| reference == format!("doc:{}#0", note.id);
+            let note = |note| if known(note) { 1.0 } else { noise };
+            notes.iter().map(note).collect()
+        };
+        let pending = fixture.store.pending_vectors(100).unwrap();
+        let vectors: Vec<_> = pending
+            .into_iter()
+            .map(|p| {
+                let vector = direction(&p.reference.to_string(), 0.0);
+                PassageVector::new(p.reference, vector)
+            })
+            .collect();
+        for question in lines::<Translated>(format!("languages/{code}-questions.jsonl")) {
+            let gold = &question.question.gold[0];
+            let text = question.question.question.as_str();
+            fixture.store.clear_vectors().unwrap();
+            let by_words = fixture.references(text);
+            assert_eq!(by_words.contains(gold), !question.paraphrase, "{text}");
+
+            fixture.store.put_vectors("test", &vectors).unwrap();
+            let query = Query::new(text).vector(direction(gold, 0.2));
+            let hits = fixture.store.search(&query).unwrap();
+            assert!(common::references(&hits[..3]).contains(gold), "{text}");
+            if question.paraphrase {
+                let unasked = query.mode(Mode::Inject);
+                assert!(fixture.store.search(&unasked).unwrap().is_empty(), "{text}");
+                fixture.store.set_min_similarity(Some(0.7)).unwrap();
+                let hits = fixture.store.search(&unasked).unwrap();
+                assert_eq!(common::references(&hits), [gold.as_str()], "{text}");
+                // Something else stays out, however much nearer to one note than to the others it is.
+                let unrelated = Query::new("Mongolia").mode(Mode::Inject);
+                let unrelated = unrelated.vector(direction(gold, 0.6));
+                assert!(fixture.store.search(unrelated).unwrap().is_empty());
+            }
+        }
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@ use memoryd::{
     ModelError, Object, Observation, Options, Origin, PassageVector, Query, Reference, Reranker,
     Tuning, Turn,
 };
+use proptest::prelude::*;
 use serde_json::json;
 
 fn small_store() -> Fixture {
@@ -1050,4 +1051,142 @@ fn metadata_is_a_filter() {
         .find(|hit| hit.kind == ItemKind::Entity)
         .unwrap();
     assert!(card.text.contains("plums") && !card.text.contains("figs"));
+}
+
+#[test]
+fn a_long_turn_is_judged_as_a_whole() {
+    let fixture = store();
+    let middle = paragraph("tides", 3000);
+    let both = format!("The zeppelin was late.\n\n{middle}The harbour was full.");
+    let first = format!("The zeppelin was late.\n\n{middle}The market was full.");
+    let last = format!("The tram was late.\n\n{middle}The harbour was full.");
+    for (id, text) in [("first", &first), ("both", &both), ("last", &last)] {
+        fixture
+            .store
+            .put_turns(id, &[turn("user", day(1), text)])
+            .unwrap();
+    }
+    let hits = fixture.search("zeppelin harbour");
+    assert_eq!(hits[0].reference.to_string(), "turn:both#0");
+    // Its pieces with the words are returned, not the text between them.
+    assert!(hits[0].text.contains("zeppelin") && hits[0].text.contains("harbour"));
+    assert!(hits[0].text.len() < both.len());
+}
+
+#[test]
+fn an_answer_profits_from_its_question() {
+    let fixture = store();
+    let answer = "It is a deep ochre colour.";
+    let alone = ["The weather is fine.", answer, "The tide is low."];
+    let asked = ["Which colour did you paint the boathouse?", answer, "Good."];
+    for (id, texts) in [("alone", alone), ("asked", asked)] {
+        let turns = texts.map(|text| turn("user", day(1), text));
+        fixture.store.put_turns(id, &turns).unwrap();
+    }
+    let hits = fixture.references("the colour of the boathouse");
+    assert_eq!(hits, ["turn:asked#0", "turn:asked#1", "turn:alone#1"]);
+    // Without a word of the query a turn is not found, whatever is next to it.
+    assert!(!hits.contains(&"turn:asked#2".to_owned()));
+}
+
+#[test]
+fn a_time_in_the_question_prefers_what_is_from_then() {
+    let fixture = store();
+    for (id, at) in [
+        ("january", "2026-01-20T12:00:00Z"),
+        ("march", "2026-03-20T12:00:00Z"),
+        ("april", "2026-04-03T12:00:00Z"),
+        ("june", "2026-06-20T12:00:00Z"),
+    ] {
+        let turns = [turn("user", common::time(at), "We went to the regatta.")];
+        fixture.store.put_turns(id, &turns).unwrap();
+    }
+    let found = |text: &str, dates| {
+        let query = Query {
+            channels: Channels {
+                dates,
+                ..Channels::default()
+            },
+            now: Some(common::time("2026-07-01T09:00:00Z")),
+            ..Query::new(text)
+        };
+        references(&fixture.store.search(query).unwrap())
+    };
+    let march = found("Which regatta did we see in March?", true);
+    // What was told shortly after comes next, and nothing is left out.
+    assert_eq!(march[..2], ["turn:march#0", "turn:april#0"]);
+    assert_eq!(march.len(), 4);
+    assert_eq!(
+        found("Which regatta did we see last month?", true)[0],
+        "turn:june#0"
+    );
+    assert_eq!(
+        found("Which regatta did we see in March?", false)[0],
+        "turn:june#0"
+    );
+}
+
+#[test]
+fn confidence_follows_words_and_vectors() {
+    let fixture = with_vectors();
+    let confidence = |query: Query| {
+        let hits = fixture.store.search(query).unwrap();
+        hits.iter()
+            .map(|hit| hit.scores.confidence)
+            .collect::<Vec<_>>()
+    };
+    let words = confidence(Query::new("trellis zeppelin"));
+    assert!(
+        words
+            .iter()
+            .all(|confidence| confidence.is_some_and(|c| c < 0.2))
+    );
+    assert_eq!(confidence(Query::new("trellis"))[0], Some(0.5));
+    // A vector counts once the store knows what similar means.
+    let similar = || Query::new("zeppelin").vector(vec![1.0, 0.0, 0.0]).limit(1);
+    let before = confidence(similar())[0];
+    fixture.store.set_min_similarity(Some(0.7)).unwrap();
+    assert!(confidence(similar())[0] > before);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn budget_and_limit_hold(
+        texts in prop::collection::vec("([a-c]{1,3}[ .\n]{1,2}){1,400}", 1..8),
+        budget in prop::option::of(0_usize..3000),
+        limit in prop::option::of(0_usize..6),
+        per_source in 1_usize..9,
+    ) {
+        let fixture = store();
+        for (index, text) in texts.iter().enumerate() {
+            if index % 2 == 0 {
+                fixture.store.put_document(&Document::new(format!("d{index}"), text)).unwrap();
+            } else {
+                let turns = [turn("user", day(1), text), turn("user", day(2), "abc")];
+                fixture.store.put_turns(format!("c{index}"), &turns).unwrap();
+            }
+        }
+        let query = Query { budget, limit, ..Query::new("a b c abc aa").per_source(per_source) };
+        let hits = fixture.store.search(query).unwrap();
+        let chars = |hits: &[memoryd::Hit]| -> usize {
+            hits.iter().map(|hit| hit.text.chars().count()).sum()
+        };
+        if let Some(budget) = budget {
+            prop_assert!(chars(&hits) <= budget);
+        } else {
+            prop_assert!(hits.iter().all(|hit| !hit.truncated));
+        }
+        let most = limit.unwrap_or(if budget.is_none() { Query::DEFAULT_LIMIT } else { usize::MAX });
+        prop_assert!(hits.len() <= most);
+        for hit in &hits {
+            let same = hits.iter().filter(|other| other.source == hit.source);
+            let passages: usize = same.map(|other| 1 + other.merged.len()).sum();
+            prop_assert!(hit.source.is_none() || passages <= per_source);
+        }
+        // Only the last hit is ever cut.
+        let last = hits.len().saturating_sub(1);
+        prop_assert!(hits[..last].iter().all(|hit| !hit.truncated));
+    }
 }

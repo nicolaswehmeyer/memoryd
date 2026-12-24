@@ -792,3 +792,89 @@ fn colours_need_a_terminal_or_a_wish() {
     assert!(forced(""));
     assert!(!forced("1"));
 }
+
+#[test]
+fn a_search_can_go_without_a_budget_and_filter_by_metadata() {
+    let sandbox = Sandbox::new();
+    let long = "The heron nests by the weir. ".repeat(300);
+    let line = |conversation: &str, collection: &str, text: &str, call: i32| {
+        json!({
+            "conversation": conversation, "role": "tool", "text": text, "collection": collection,
+            "metadata": {"call": call}, "time": "2026-03-01T09:00:00Z",
+        })
+        .to_string()
+    };
+    let log = [
+        line("a", "mira/planner", &long, 1),
+        line("b", "mirabel", "A heron.", 2),
+    ];
+    let imported = sandbox.run_with(&["import-chat", "-"], &log.join("\n"));
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+
+    let chars = |hits: &[Value]| -> usize {
+        let texts = hits.iter().map(|hit| hit["text"].as_str().unwrap());
+        texts.map(|text| text.chars().count()).sum()
+    };
+    let within = sandbox.json(&["search", "heron", "--budget", "500"]);
+    assert!(chars(&within) <= 500);
+    assert!(chars(&sandbox.json(&["search", "heron", "--no-budget"])) > 3000);
+    sandbox
+        .run(&["search", "heron", "--no-budget", "--budget", "5"])
+        .fails(2, "cannot be used with");
+
+    let found = |arguments: &[&str]| {
+        let hits = sandbox.json(&[&["search", "heron"], arguments].concat());
+        hits.iter()
+            .map(|hit| hit["source"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(&["--collection-prefix", "mira"]), ["a"]);
+    assert_eq!(found(&["--metadata", "call=2"]), ["b"]);
+    assert!(found(&["--metadata", "call=\"2\""]).is_empty());
+}
+
+#[test]
+fn a_single_turn_and_a_single_fact_are_deleted() {
+    let sandbox = Sandbox::new();
+    import_chat(&sandbox);
+    observe_moves(&sandbox);
+    let before = sandbox.json(&["stats"]).remove(0);
+    let count = |stats: &Value, what: &str| stats[what].as_u64().unwrap();
+    let turn = sandbox
+        .json(&["search", "heron"])
+        .first()
+        .map(|hit| hit["reference"].clone());
+    let turn = turn.unwrap_or_else(|| sandbox.json(&["search", "the"])[0]["reference"].clone());
+    let deleted = sandbox
+        .json(&["delete", "--turn", turn.as_str().unwrap()])
+        .remove(0);
+    assert_eq!(deleted["turns"], 1);
+    let after = sandbox.json(&["stats"]).remove(0);
+    assert_eq!(count(&after, "turns"), count(&before, "turns") - 1);
+
+    let fact = [
+        "observe",
+        "--subject",
+        "Bram",
+        "--relation",
+        "likes",
+        "--value",
+        "figs",
+        "--at",
+        "2026-03-01",
+    ];
+    sandbox.json(&fact);
+    let facts = count(&sandbox.json(&["stats"]).remove(0), "observations");
+    let removed = sandbox.json(&[&fact[..], &["--remove"]].concat()).remove(0);
+    assert_eq!(removed["observations"], 1);
+    assert_eq!(
+        count(&sandbox.json(&["stats"]).remove(0), "observations"),
+        facts - 1
+    );
+    sandbox
+        .run(&[&fact[..], &["--remove"]].concat())
+        .fails(1, "not found");
+    sandbox
+        .run(&[&fact[..7], &["--remove"]].concat())
+        .fails(2, "--at");
+}

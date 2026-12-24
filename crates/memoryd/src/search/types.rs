@@ -225,7 +225,7 @@ pub struct Query {
     /// How sure the search has to be.
     pub mode: Mode,
     /// The texts of all hits together are at most this long, in Unicode scalar values. The search fills it with the next
-    /// best hits as far as there are any. `None`: no matter how long, every hit is whole.
+    /// best hits as far as there are any. `None`: no limit, and no hit is cut.
     pub budget: Option<usize>,
     /// At most this many hits, up to [`MAX_LIMIT`](Self::MAX_LIMIT). `None`: as many as fit into the budget, and
     /// [`DEFAULT_LIMIT`](Self::DEFAULT_LIMIT) without a budget.
@@ -314,7 +314,7 @@ impl Query {
         self
     }
 
-    /// Lets the hits be as long as they are: no [`budget`](Self::budget).
+    /// Sets no [`budget`](Self::budget), so no hit is cut.
     pub fn no_budget(mut self) -> Self {
         self.budget = None;
         self
