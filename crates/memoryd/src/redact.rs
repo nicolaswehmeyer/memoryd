@@ -18,6 +18,9 @@ pub type RedactError = Box<dyn std::error::Error + Send + Sync>;
 ///
 /// An error rejects the whole write, so nothing is stored that was not looked at.
 ///
+/// It runs before the write begins, so it can read from the store and write to it, but not close it. What it writes is passed
+/// to it as well.
+///
 /// Implemented for closures that return a `String`, or a `Result` when they can fail:
 ///
 /// ```

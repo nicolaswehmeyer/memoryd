@@ -6,14 +6,16 @@ use std::time::Duration;
 use crate::calls::Calls;
 use crate::db::file::{Partial, with_suffix};
 use crate::db::{self, Database, index, meta};
+use crate::graph::{CheckedEntity, CheckedObservations};
+use crate::redact::RedactionPass;
 use crate::sources::{CheckedDocument, CheckedTurns};
 use crate::vectors::{self, VectorCache};
 use crate::{
     CollectionInfo, Context, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error,
-    Filter, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Observation, Observed,
-    Options, PassageSizes, PassageVector, PendingVector, Query, Reference, RelationSpec, Rendering,
-    Reranker, Result, SourceInfo, Stats, Stored, StoredTurn, Turn, context, graph, item, search,
-    sources, transfer,
+    Filter, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Object, Observation,
+    Observed, Options, PassageSizes, PassageVector, PendingVector, Query, Reference, RelationSpec,
+    Rendering, Reranker, Result, SourceInfo, Stats, Stored, StoredTurn, Turn, context, graph, item,
+    search, sources, transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -572,9 +574,9 @@ impl Store {
     /// Stores an entity, replacing name, kind, aliases and attributes of the one with the same id.
     pub fn put_entity(&self, entity: &Entity) -> Result<()> {
         let _call = self.calls.enter()?;
-        self.database.write(|transaction| {
-            graph::put_entity(transaction, &self.options.redaction, entity, true)
-        })
+        let checked = CheckedEntity::new(&self.options.redaction, entity)?;
+        self.database
+            .write(|transaction| graph::put_entity(transaction, &checked, true))
     }
 
     /// Stores observations and updates the edges that follow from them. All or none are stored.
@@ -594,8 +596,9 @@ impl Store {
     /// ```
     pub fn observe(&self, observations: &[Observation]) -> Result<Observed> {
         let _call = self.calls.enter()?;
+        let checked = CheckedObservations::new(&self.options.redaction, observations)?;
         self.database
-            .write(|transaction| graph::observe(transaction, &self.options.redaction, observations))
+            .write(|transaction| graph::observe(transaction, &checked))
     }
 
     /// Declares what a relation means. Applies to existing observations too. A relation that was never declared is an
@@ -681,9 +684,12 @@ impl Store {
     /// [`Error::InvalidInput`](crate::Error::InvalidInput) when it has no time.
     pub fn delete_observation(&self, observation: &Observation) -> Result<Deleted> {
         let _call = self.calls.enter()?;
+        let value = match &observation.object {
+            Object::Entity(_) => None,
+            Object::Value(text) => Some(RedactionPass::new(&self.options.redaction).text(text)?),
+        };
         let deleted = self.database.write(|transaction| {
-            let redaction = &self.options.redaction;
-            let facts = graph::delete_observation(transaction, redaction, observation)?;
+            let facts = graph::delete_observation(transaction, observation, value.as_deref())?;
             Ok(Deleted {
                 observations: facts.observations,
                 entities: facts.entities,

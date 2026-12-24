@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::db::index::{self, NewPassage};
 use crate::db::meta;
+use crate::graph::{CheckedEntity, CheckedObservations};
 use crate::model::check_key;
 use crate::redact::{Redaction, RedactionPass};
 use crate::sources::{self, NewSource, meta_text, parse_meta, timestamp};
@@ -587,7 +588,8 @@ impl Import<'_> {
                     aliases,
                     attrs,
                 };
-                graph::put_entity(self.connection, self.redaction, &entity, declared)
+                let checked = CheckedEntity::new(self.redaction, &entity)?;
+                graph::put_entity(self.connection, &checked, declared)
             }
             Record::Merge { duplicate, into } => {
                 graph::restore_merge(self.connection, &duplicate, &into)
@@ -672,7 +674,8 @@ impl Import<'_> {
     }
 
     fn flush(&mut self) -> Result<()> {
-        graph::observe(self.connection, self.redaction, &self.observations)?;
+        let checked = CheckedObservations::new(self.redaction, &self.observations)?;
+        graph::observe(self.connection, &checked)?;
         self.observations.clear();
         if !self.vectors.is_empty() {
             let model = self

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -22,25 +23,47 @@ pub(super) fn require(connection: &Connection, key: &str) -> Result<i64> {
     find(connection, key)?.ok_or_else(|| Error::missing(&Reference::Entity { id: key.to_owned() }))
 }
 
+/// An entity that was checked and redacted, which needs no transaction.
+pub(crate) struct CheckedEntity<'a> {
+    entity: &'a Entity,
+    /// Its name and its aliases.
+    names: Vec<Cow<'a, str>>,
+    attrs: Option<String>,
+}
+
+impl<'a> CheckedEntity<'a> {
+    pub(crate) fn new(redaction: &Redaction, entity: &'a Entity) -> Result<Self> {
+        check_key("entity.id", &entity.id)?;
+        if let Some(kind) = &entity.kind {
+            check_key("entity.kind", kind)?;
+        }
+        let mut redaction = RedactionPass::new(redaction);
+        let mut names = vec![redaction.text(&entity.name)?];
+        check_key("entity.name", &names[0])?;
+        for alias in &entity.aliases {
+            let alias = redaction.text(alias)?;
+            check_key("entity.aliases", &alias)?;
+            names.push(alias);
+        }
+        let attrs = meta_text("entity.attrs", &redaction.json(&entity.attrs)?)?;
+        Ok(Self {
+            entity,
+            names,
+            attrs,
+        })
+    }
+}
+
 pub(crate) fn put_entity(
     connection: &Connection,
-    redaction: &Redaction,
-    entity: &Entity,
+    checked: &CheckedEntity<'_>,
     declared: bool,
 ) -> Result<()> {
-    check_key("entity.id", &entity.id)?;
-    if let Some(kind) = &entity.kind {
-        check_key("entity.kind", kind)?;
-    }
-    let mut redaction = RedactionPass::new(redaction);
-    let mut names = vec![redaction.text(&entity.name)?];
-    check_key("entity.name", &names[0])?;
-    for alias in &entity.aliases {
-        let alias = redaction.text(alias)?;
-        check_key("entity.aliases", &alias)?;
-        names.push(alias);
-    }
-    let attrs = meta_text("entity.attrs", &redaction.json(&entity.attrs)?)?;
+    let CheckedEntity {
+        entity,
+        names,
+        attrs,
+    } = checked;
     connection
         .prepare_cached(
             "INSERT INTO entities (key, kind, attrs, declared) VALUES (?1, ?2, ?3, ?4) \
@@ -54,7 +77,7 @@ pub(crate) fn put_entity(
     connection
         .prepare_cached("DELETE FROM name_words WHERE entity_id = ?1")?
         .execute([id])?;
-    for (position, name) in (0..).zip(&names) {
+    for (position, name) in (0..).zip(names) {
         insert_name(connection, id, position, name)?;
     }
     Ok(())
@@ -88,42 +111,85 @@ fn find_or_create(connection: &Connection, key: &str, created: &mut Vec<String>)
     Ok(id)
 }
 
+/// Observations that were checked and redacted, which needs no transaction.
+pub(crate) struct CheckedObservations<'a> {
+    observations: Vec<(&'a Observation, CheckedObject<'a>)>,
+    redacted: usize,
+}
+
+enum CheckedObject<'a> {
+    Entity(&'a str),
+    Value(Cow<'a, str>),
+}
+
+impl<'a> CheckedObservations<'a> {
+    pub(crate) fn new(redaction: &Redaction, observations: &'a [Observation]) -> Result<Self> {
+        let mut redaction = RedactionPass::new(redaction);
+        let observations = observations
+            .iter()
+            .map(|observation| Ok((observation, check(&mut redaction, observation)?)))
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            observations,
+            redacted: redaction.changed,
+        })
+    }
+}
+
+fn check<'a>(
+    redaction: &mut RedactionPass<'_>,
+    observation: &'a Observation,
+) -> Result<CheckedObject<'a>> {
+    check_key("observation.subject", &observation.subject)?;
+    check_key("observation.relation", &observation.relation)?;
+    if !(observation.weight > 0.0 && observation.weight <= Observation::MAX_WEIGHT) {
+        return Err(Error::invalid(
+            "observation.weight",
+            format!(
+                "must be more than 0 and at most {:e}",
+                Observation::MAX_WEIGHT
+            ),
+        ));
+    }
+    match &observation.object {
+        Object::Entity(id) => {
+            check_key("observation.object", id)?;
+            Ok(CheckedObject::Entity(id))
+        }
+        Object::Value(text) => {
+            let text = redaction.text(text)?;
+            if text.trim().is_empty() {
+                return Err(Error::invalid("observation.object", "must not be empty"));
+            }
+            check_text("observation.object", &text)?;
+            Ok(CheckedObject::Value(text))
+        }
+    }
+}
+
 pub(crate) fn observe(
     connection: &Connection,
-    redaction: &Redaction,
-    observations: &[Observation],
+    checked: &CheckedObservations<'_>,
 ) -> Result<Observed> {
-    let mut redaction = RedactionPass::new(redaction);
-    let mut result = Observed::default();
+    let mut result = Observed {
+        redacted: checked.redacted,
+        ..Observed::default()
+    };
     let now = Timestamp::now();
     let mut specs: HashMap<&str, RelationSpec> = HashMap::new();
     // States with an observation out of order are derived once at the end, so that a history loaded newest first does
     // not derive them for every line.
     let mut out_of_order: BTreeSet<Group> = BTreeSet::new();
 
-    for observation in observations {
-        check_key("observation.subject", &observation.subject)?;
-        check_key("observation.relation", &observation.relation)?;
-        if !(observation.weight > 0.0 && observation.weight <= Observation::MAX_WEIGHT) {
-            return Err(Error::invalid(
-                "observation.weight",
-                format!(
-                    "must be more than 0 and at most {:e}",
-                    Observation::MAX_WEIGHT
-                ),
-            ));
-        }
-        if let Object::Entity(id) = &observation.object {
-            check_key("observation.object", id)?;
-        }
+    for (observation, object) in &checked.observations {
         let (source, n) = resolve_origin(connection, observation.source.as_ref())?;
         let subject = find_or_create(
             connection,
             &observation.subject,
             &mut result.entities_created,
         )?;
-        let object = match &observation.object {
-            Object::Entity(id) => ObjectKey {
+        let object = match object {
+            CheckedObject::Entity(id) => ObjectKey {
                 entity: Some(find_or_create(
                     connection,
                     id,
@@ -131,17 +197,10 @@ pub(crate) fn observe(
                 )?),
                 value: None,
             },
-            Object::Value(text) => {
-                let text = redaction.text(text)?;
-                if text.trim().is_empty() {
-                    return Err(Error::invalid("observation.object", "must not be empty"));
-                }
-                check_text("observation.object", &text)?;
-                ObjectKey {
-                    entity: None,
-                    value: Some(text.into_owned()),
-                }
-            }
+            CheckedObject::Value(text) => ObjectKey {
+                entity: None,
+                value: Some(text.clone().into_owned()),
+            },
         };
         let at = observation.at.unwrap_or(now);
         let fact = params![
@@ -206,7 +265,6 @@ pub(crate) fn observe(
     for group in &out_of_order {
         edges::rebuild(connection, group)?;
     }
-    result.redacted = redaction.changed;
     Ok(result)
 }
 
@@ -389,11 +447,12 @@ pub(crate) fn remove_observations(
     remove(connection, &removed)
 }
 
-/// Removes an observation that is stored exactly like this one.
+/// Removes the observation that is stored exactly like this one. `value` is its literal object, the way the redaction leaves
+/// it.
 pub(crate) fn delete_observation(
     connection: &Connection,
-    redaction: &Redaction,
     observation: &Observation,
+    value: Option<&str>,
 ) -> Result<RemovedFacts> {
     let missing = || {
         Error::NotFound(Missing::Observation {
@@ -407,13 +466,9 @@ pub(crate) fn delete_observation(
     })?;
     let entity = |key: &str| find(connection, key)?.ok_or_else(missing);
     let subject = entity(&observation.subject)?;
-    let (object, value) = match &observation.object {
-        Object::Entity(key) => (Some(entity(key)?), None),
-        Object::Value(text) => {
-            // It is stored the way the redaction left it.
-            let text = RedactionPass::new(redaction).text(text)?;
-            (None, Some(text.into_owned()))
-        }
+    let object = match &observation.object {
+        Object::Entity(key) => Some(entity(key)?),
+        Object::Value(_) => None,
     };
     let (source, n) = resolve_origin(connection, observation.source.as_ref())?;
     let removed = collect(
