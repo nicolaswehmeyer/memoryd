@@ -86,6 +86,9 @@ enum Command {
         /// Numbers of passages.
         #[arg(long, value_delimiter = ',', default_value = "10000,100000,1000000")]
         passages: Vec<u64>,
+        /// Also search with a reranker.
+        #[arg(long)]
+        rerank: bool,
     },
     /// Print the tables of a results folder, or write them into a document between its markers.
     Report {
@@ -231,8 +234,9 @@ fn main() -> Result<()> {
             println!("results in {}", folder.display());
             Ok(())
         }
-        Command::Speed { passages } => {
-            let folder = speed::run(&passages, &cli.output)?;
+        Command::Speed { passages, rerank } => {
+            let reranker = rerank.then(|| Reranker::load(&cli.cache)).transpose()?;
+            let folder = speed::run(&passages, reranker.as_ref(), &cli.output)?;
             println!("results in {}", folder.display());
             Ok(())
         }

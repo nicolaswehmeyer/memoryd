@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::Result;
-use memoryd::{Channels, Document, Options, PassageVector, Query, Store};
+use memoryd::{Channels, Document, Options, PassageVector, Query, Store, Timestamp, Turn};
 use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
 
 use crate::baseline::Baseline;
 use crate::data::TurnId;
+use crate::embed::Reranker;
 use crate::metrics::{Random, percentile};
 use crate::provenance::Provenance;
 use crate::run::{milliseconds, write_json};
@@ -22,6 +24,8 @@ const LONG_QUERY_WORDS: usize = 20;
 const QUERIES: usize = 200;
 /// Documents of one transaction when they are stored in batches.
 const BATCH: usize = 100;
+/// A reranker takes a hundred times as long as the search.
+const RERANKED_QUERIES: usize = 50;
 const DIMENSION: usize = 384;
 const VECTOR_BATCH: usize = 4096;
 
@@ -45,6 +49,11 @@ pub struct Measured {
     /// Words and vectors together, the default with vectors.
     pub hybrid_short: Latency,
     pub hybrid_long: Latency,
+    /// The same short queries with a reranker behind them, if there is one.
+    pub reranked_short: Option<Latency>,
+    /// The same text as turns of conversations, where a search also looks at the turns beside a hit.
+    pub turns_short: Latency,
+    pub turns_long: Latency,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,12 +74,12 @@ pub struct Latency {
     pub p99: f64,
 }
 
-pub fn run(sizes: &[u64], output: &Path) -> Result<PathBuf> {
+pub fn run(sizes: &[u64], reranker: Option<&Reranker>, output: &Path) -> Result<PathBuf> {
     let provenance = Provenance::collect()?;
     let folder = output.join(provenance.folder());
     let sizes = sizes
         .iter()
-        .map(|&passages| measure(passages))
+        .map(|&passages| measure(passages, reranker))
         .collect::<Result<_>>()?;
     fs::create_dir_all(&folder)?;
     write_json(&folder.join("speed.json"), &Speed { provenance, sizes })?;
@@ -133,7 +142,27 @@ fn fill(directory: &Path, words: &Words, passages: u64, batch: usize) -> Result<
     Ok(filled)
 }
 
-fn measure(passages: u64) -> Result<Measured> {
+/// The text as conversations of ten turns, two people taking turns, one conversation a minute.
+fn as_turns(words: &Words, passages: u64) -> Result<(TempDir, Store)> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path().join("turns.db"), Options::default())?;
+    let mut random = Random::new(7);
+    for number in 0..passages.div_ceil(PARAGRAPHS_PER_DOCUMENT as u64) {
+        let time = Timestamp::from_millis(1_700_000_000_000 + number as i64 * 60_000)?;
+        let turns: Vec<Turn> = paragraphs(words, &mut random)
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let author = if index % 2 == 0 { "Ines" } else { "Tomasz" };
+                Turn::new("user", text).author(author).time(time)
+            })
+            .collect();
+        store.put_turns(format!("conversation-{number}"), &turns)?;
+    }
+    Ok((directory, store))
+}
+
+fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
     eprintln!("{passages} passages");
     let words = Words::new();
     let (library_batched, baseline_batched) = {
@@ -220,6 +249,24 @@ fn measure(passages: u64) -> Result<Measured> {
         latency(&queries, search)
     };
     let (hybrid_short, hybrid_long) = (both(&short)?, both(&long)?);
+    let reranked = |reranker: &Reranker| -> Result<Latency> {
+        let queries: Vec<Query> = short
+            .iter()
+            .take(RERANKED_QUERIES)
+            .map(|text| Query::new(text.as_str()).vector(vector(&mut random)))
+            .collect();
+        latency(&queries, |query| {
+            store.search_reranked(query.clone(), reranker, Reranker::DEPTH)?;
+            Ok(())
+        })
+    };
+    let reranked_short = reranker.map(reranked).transpose()?;
+    let turns = as_turns(&words, passages)?;
+    let by_turn = |text: &String| -> Result<()> {
+        turns.1.search(Query::new(text.as_str()))?;
+        Ok(())
+    };
+    let (turns_short, turns_long) = (latency(&short, by_turn)?, latency(&long, by_turn)?);
     Ok(Measured {
         passages: stored,
         text_mib: bytes as f64 / f64::from(1 << 20),
@@ -230,6 +277,9 @@ fn measure(passages: u64) -> Result<Measured> {
         first_dense_ms,
         hybrid_short,
         hybrid_long,
+        reranked_short,
+        turns_short,
+        turns_long,
         dense: latency(&queries[1..], search)?,
     })
 }
@@ -339,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_small_measurement_is_complete() {
-        let measured = measure(20).unwrap();
+        let measured = measure(20, None).unwrap();
         assert!(measured.passages >= 20);
         assert!(measured.file_mib_with_vectors >= measured.memoryd.file_mib);
         assert!(measured.dense.p50 <= measured.dense.p99);

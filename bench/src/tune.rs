@@ -63,18 +63,12 @@ impl Parameter {
     }
 }
 
-const RANKING: [Parameter; 11] = [
+const RANKING: [Parameter; 10] = [
     Parameter {
         name: "length_prior",
         grid: &[0.0, 10.0, 20.0, 40.0, 80.0],
         get: |s| s.tuning.length_prior,
         set: |s, value| s.tuning.length_prior = value,
-    },
-    Parameter {
-        name: "neighbour_weight",
-        grid: &[0.0, 0.1, 0.2, 0.3, 0.5],
-        get: |s| s.tuning.neighbour_weight,
-        set: |s, value| s.tuning.neighbour_weight = value,
     },
     Parameter {
         name: "length_penalty",

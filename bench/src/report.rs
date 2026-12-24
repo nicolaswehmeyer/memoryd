@@ -636,21 +636,39 @@ fn speed(speed: &Speed) -> String {
         line(Arm::Baseline.label(), &size.baseline);
     }
     text.push_str(
-        "\n| passages | vectors stored/s | file with vectors, MiB | first dense search, ms | dense search | short query and vector | long query and vector |\n\
-         |---:|---:|---:|---:|---:|---:|---:|\n",
+        "\n| passages | vectors stored/s | file with vectors, MiB | first dense search, ms | dense search | short query and vector | long query and vector | \
+         short, vector, reranker |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
     for size in &speed.sizes {
         push(
             &mut text,
             format_args!(
-                "| {} | {:.0} | {:.0} | {:.1} | {} | {} | {} |\n",
+                "| {} | {:.0} | {:.0} | {:.1} | {} | {} | {} | {} |\n",
                 size.passages,
                 size.passages as f64 / size.vector_store_seconds,
                 size.file_mib_with_vectors,
                 size.first_dense_ms,
                 percentiles(&size.dense),
                 percentiles(&size.hybrid_short),
-                percentiles(&size.hybrid_long)
+                percentiles(&size.hybrid_long),
+                size.reranked_short
+                    .as_ref()
+                    .map_or("-".to_owned(), percentiles)
+            ),
+        );
+    }
+    text.push_str(
+        "\nThe same text as turns of conversations, words only.\n\n\
+         | turns | short query | long query |\n|---:|---:|---:|\n",
+    );
+    for size in &speed.sizes {
+        push(
+            &mut text,
+            format_args!(
+                "| {} | {} | {} |\n",
+                size.passages,
+                percentiles(&size.turns_short),
+                percentiles(&size.turns_long)
             ),
         );
     }

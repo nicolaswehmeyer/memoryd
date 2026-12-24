@@ -86,9 +86,10 @@ def judge(hosted, dataset, question, response):
 
 
 def rendered(hit, history):
-    """An excerpt with its date, and with the speaker where the hit is a single turn that does not name him."""
+    """An excerpt as its system returned it, with the date of the session, and with the speaker where it is a single
+    turn that does not name him."""
     if "date" in hit:
-        return hit["date"], f"[{hit['date']}] {hit['text']}"
+        return [(hit["date"], f"[{hit['date']}] {hit['text']}")]
     span = hit["spans"][0]
     session = history["sessions"][span["session"]]
     date, text = session["time"][:10], hit["text"].strip()
@@ -97,21 +98,45 @@ def rendered(hit, history):
         name = turn["author"] or turn["role"].capitalize()
         if name not in text[: len(name) + 14]:
             text = f"{name}: {text}"
-    return date, f"[{date}] {text}"
+    return [(date, f"[{date}] {text}")]
 
 
-def context(hits, history):
+LABEL = re.compile(r"^(\[\d{4}-\d\d-\d\d [^\]]*\] |- \*\*[^*]*:\*\* )")
+
+
+def turn_by_turn(hit, history):
+    """The same words with date and speaker in front of every turn, in one format for all systems. Titles, markup and
+    whatever else a system puts between the turns is gone."""
+    if "date" in hit:
+        return rendered(hit, history)
+    lines = []
+    for span in hit["spans"]:
+        session = history["sessions"][span["session"]]
+        turn = session["turns"][span["turn"]]
+        text = hit["text"]
+        if len(hit["spans"]) > 1:
+            text = text[span["start"] : span["start"] + span["chars"]]
+        text = text.strip()
+        # Labels of the systems themselves: a bracket with date and speaker, a bullet with the speaker.
+        text = LABEL.sub("", text)
+        name = turn["author"] or turn["role"].capitalize()
+        text = text.removeprefix(f"{name}: ")
+        lines.append((session["time"][:10], f"[{session['time'][:10]}] {name}: {text}"))
+    return lines
+
+
+def context(hits, history, render):
     """As many characters of the hits as fit, the last one cut, in the order of the dates."""
     chosen, remaining = [], BUDGET
     for rank, hit in enumerate(hits):
-        if remaining <= 0:
-            break
         if not hit["spans"] and "date" not in hit:
             continue
-        date, text = rendered(hit, history)
-        chosen.append((date, rank, text[:remaining]))
-        remaining -= len(text) + 2
-    return "\n\n".join(text for _, _, text in sorted(chosen))
+        for date, text in render(hit, history):
+            if remaining <= 0:
+                break
+            chosen.append((date, rank, len(chosen), text[:remaining]))
+            remaining -= len(text) + 2
+    return "\n\n".join(text for _, _, _, text in sorted(chosen))
 
 
 def words(text):
@@ -153,7 +178,8 @@ def load(dataset, sample):
 
 
 def returned(dataset, system):
-    """The hits of a system by question; `<label>:default` stops where a call without a limit would."""
+    """The hits of a system by question; `<label>:default` stops where a call without a limit would, and
+    `<label>:library` is the text the system itself writes for a prompt."""
     label, _, mode = system.partition(":")
     found = {}
     with open(CACHE / f"{dataset}.{label}.jsonl") as lines:
@@ -161,6 +187,9 @@ def returned(dataset, system):
             record = json.loads(line)
             if record["type"] == "query":
                 hits = record["hits"]
+                if mode == "library":
+                    found[record["question"]] = record["context"]
+                    continue
                 found[record["question"]] = hits[: record["default_hits"]] if mode == "default" else hits
     return found
 
@@ -171,11 +200,13 @@ def run(options):
     gold = json.loads((CACHE / f"{options.dataset}.evidence.json").read_text())
     lock = threading.Lock()
     hosted = Hosted(f"answers {options.dataset}")
+    render = turn_by_turn if options.common else rendered
     for system in options.systems:
-        path = FOLDER / f"{options.dataset}.{system.replace(':', '-')}.jsonl"
+        name = system.replace(":", "-") + ("+common" if options.common else "")
+        path = FOLDER / f"{options.dataset}.{name}.jsonl"
         done = set()
         if path.exists():
-            done = {json.loads(line)["question"] for line in path.read_text().splitlines()}
+            done = {json.loads(line)["question"] for line in path.read_text().rstrip("\n").split("\n")}
         found = {} if system in ("oracle", "nothing") else returned(options.dataset, system)
         work = []
         for history in histories:
@@ -200,7 +231,7 @@ def run(options):
 
             def answer(item):
                 history, question, hits = item
-                excerpts = context(hits, history)
+                excerpts = hits if isinstance(hits, str) else context(hits, history, render)
                 usage.reset()
                 response = answer_question(hosted, options.dataset, question, excerpts)
                 record = {
@@ -223,7 +254,7 @@ def run(options):
                     file.flush()
 
             list(pool.map(answer, work))
-        records = [json.loads(line) for line in path.read_text().splitlines()]
+        records = [json.loads(line) for line in path.read_text().rstrip("\n").split("\n")]
         asked = [record for record in records if record["answerable"]]
         right = sum(record["correct"] for record in asked) / max(len(asked), 1)
         print(f"{options.dataset} {system}: {right:.3f} of {len(asked)}, {time.time() - start:.0f} s", flush=True)
@@ -234,6 +265,7 @@ def main():
     parser.add_argument("dataset", choices=["locomo", "longmemeval"])
     parser.add_argument("systems", nargs="+", help="labels of result files, `oracle` or `nothing`")
     parser.add_argument("--sample", type=int, help="only this many histories, as in the adapters")
+    parser.add_argument("--common", action="store_true", help="date and speaker in front of every turn, for all alike")
     parser.add_argument("--jobs", type=int, default=24)
     run(parser.parse_args())
 

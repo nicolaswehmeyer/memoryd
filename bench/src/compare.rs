@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
-use memoryd::Query;
+use memoryd::{Query, Rendering};
 use serde::{Deserialize, Serialize};
 
 use crate::baseline::Baseline;
@@ -146,6 +146,9 @@ enum Line {
         hits: Vec<Hit>,
         /// How many of them, from the first on, a call without a limit returns.
         default_hits: usize,
+        /// The text the system itself writes for a prompt, if it does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<String>,
     },
     /// Everything about a history was written, so an interrupted run can go on behind it.
     Done { instance: String },
@@ -216,11 +219,13 @@ impl Own<'_> {
                 };
                 let default = search(query.clone())?.len();
                 let elapsed = milliseconds(start);
+                let context =
+                    store.render(search(query.clone().for_context())?, &Rendering::default())?;
                 let hits = search(query.limit(DEPTH).no_budget())?
                     .into_iter()
                     .filter_map(|hit| Some(whole(memory.turn(&hit.reference)?, hit.text)))
                     .collect();
-                output.query(question, elapsed, hits, default)?;
+                output.query(question, elapsed, hits, default, Some(context.text))?;
             }
         }
         output.writer.flush()?;
@@ -255,7 +260,7 @@ pub fn run_baseline(dataset: &Dataset, folder: &Path) -> Result<()> {
                     Some(whole(turn, text.clone()))
                 })
                 .collect();
-            output.query(question, elapsed, hits, Query::DEFAULT_LIMIT)?;
+            output.query(question, elapsed, hits, Query::DEFAULT_LIMIT, None)?;
         }
     }
     output.writer.flush()?;
@@ -316,12 +321,14 @@ impl Output {
         ms: f64,
         hits: Vec<Hit>,
         default_hits: usize,
+        context: Option<String>,
     ) -> Result<()> {
         self.line(&Line::Query {
             question: question.id.clone(),
             ms,
             hits,
             default_hits,
+            context,
         })
     }
 
@@ -454,6 +461,7 @@ fn read(
                 ms,
                 hits,
                 default_hits,
+                ..
             } => {
                 let Some(question) = questions.get(id.as_str()) else {
                     continue;

@@ -12,6 +12,7 @@ import json
 import random
 import statistics
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from answers import FOLDER, judge_as_longmemeval, load
 from common import CACHE
@@ -57,16 +58,16 @@ def interval(values):
 
 def read(dataset, system):
     path = FOLDER / f"{dataset}.{system.replace(':', '-')}.jsonl"
-    return {record["question"]: record for record in map(json.loads, path.read_text().splitlines())}
+    return {record["question"]: record for record in map(json.loads, path.read_text().rstrip("\n").split("\n"))}
 
 
 def write_side(dataset, system, questions):
     """What storing the histories took, from the file of the adapter."""
-    path = CACHE / f"{dataset}.{system.split(':')[0]}.jsonl"
+    path = CACHE / f"{dataset}.{system.split(':')[0].removesuffix('+common')}.jsonl"
     total = {}
     if not path.exists():
         return total
-    for record in map(json.loads, path.read_text().splitlines()):
+    for record in map(json.loads, path.read_text().rstrip("\n").split("\n")):
         if record["type"] == "ingest":
             total["seconds"] = total.get("seconds", 0) + record["ms"] / 1000
             for key in ("prompt_tokens", "cached_tokens", "completion_tokens", "dollars", "failed", "calls", "memories"):
@@ -84,6 +85,7 @@ def main():
     parser.add_argument("systems", nargs="+")
     parser.add_argument("--json")
     parser.add_argument("--second-judge", type=int, default=0, help="how many answers a stricter judge sees as well")
+    parser.add_argument("--strict", nargs="*", default=[], help="systems of which the stricter judge sees all answers")
     parser.add_argument("--audit", type=int, default=0, help="print this many judged answers for a person to check")
     options = parser.parse_args()
     histories = load(options.dataset, None)
@@ -157,6 +159,32 @@ def main():
         result["second_judge"] = {"answers": len(pairs), "same": same, "only_first": lenient, "only_second": harsh}
         print(f"\nSecond judge on {len(pairs)} answers: same verdict {same:.3f}, only the first says correct "
               f"{lenient:.3f}, only the second {harsh:.3f}")
+    if options.strict:
+        hosted = Hosted("second judge")
+        verdicts = {}
+
+        def strict(item):
+            system, id = item
+            response = answers[system][id]["answer"]
+            return float(judge_as_longmemeval(hosted, "gpt-4o-2024-08-06", questions[id], response))
+
+        with ThreadPoolExecutor(24) as pool_of_threads:
+            for system in options.strict:
+                verdicts[system] = list(pool_of_threads.map(strict, [(system, id) for id in asked]))
+        base = verdicts[options.strict[0]]
+        print("\n| system | accuracy with the stricter judge | difference | " + " | ".join(kinds) + " |")
+        print("|---|---:|---:|" + "---:|" * len(kinds))
+        result["strict"] = []
+        for system, values in verdicts.items():
+            difference = interval([a - b for a, b in zip(values, base)])
+            by_type = {
+                kind: statistics.fmean(v for v, id in zip(values, asked) if questions[id]["kind"] == kind)
+                for kind in kinds
+            }
+            row = {"id": system, "accuracy": interval(values), "difference": difference, "by_type": by_type}
+            result["strict"].append(row)
+            cells = " | ".join(f"{by_type[kind]:.3f}" for kind in kinds)
+            print(f"| {system} | {show(row['accuracy'])} | {show(difference)} | {cells} |")
     if options.audit:
         print("\n| system | question | expected | answer | verdict |\n|---|---|---|---|---|")
         for system, id in chance.sample(pool, options.audit):

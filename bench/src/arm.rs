@@ -13,7 +13,7 @@ pub enum Arm {
     Lexical,
     /// Lexical and recency.
     Recency,
-    /// And the preference for the days a question names: the library as it is without a graph and vectors.
+    /// And the days a question names and the turns beside a hit: the library as it is without a graph and vectors.
     Words,
     /// The same with the graph channel.
     Graph,
@@ -86,6 +86,7 @@ impl Arm {
         };
         let words = Channels {
             dates: true,
+            neighbours: true,
             ..recency
         };
         Some(match self {
