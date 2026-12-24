@@ -1,8 +1,7 @@
 # memoryd design
 
-This document describes what memoryd is, the decisions behind it and the evidence for each. Where a decision rests on
-a measurement we have not made yet, it says so and names the benchmark that will settle it. `decisions.md` has the
-alternatives and the details.
+This document describes what memoryd is, the decisions behind it and the evidence for each. Where no measurement supports
+a decision, it says so. `decisions.md` has the alternatives and the details, `benchmarks.md` the measurements.
 
 ## What it is
 
@@ -36,8 +35,8 @@ Consequences we accept:
 - The graph is filled by the caller (an agent that states a fact, an importer that knows the structure of its
   source) or by an optional pass the caller runs. memoryd does not invent entities from prose.
 - Dense retrieval is optional. The caller supplies vectors as plain numbers; without them everything works.
-- If the graph and the dense channel do not beat plain FTS5 over raw text on the public benchmarks, the README
-  says so.
+- Where a channel does not beat plain FTS5 over raw text on the public benchmarks, the README says so. The graph and the
+  dense channel add little there, see `benchmarks.md`.
 
 ## Principles
 
@@ -99,8 +98,8 @@ file.
 - Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model
   name and dimension recorded per store. Search is an exact scan with SIMD-friendly loops, parallel over chunks.
   This is deliberate: embedded vector indexes for SQLite are pre-1.0 as of this writing, and an exact scan is
-  fast enough far beyond the size of an agent's memory. The scan sits behind an internal trait so an index can
-  replace it. The size at which it stops being fast enough is an open measurement of the benchmark `speed`.
+  fast enough far beyond the size of an agent's memory. The benchmark `speed` has its times up to a million vectors.
+  The scan sits behind an internal trait so an index can replace it.
 - A `meta` table records the schema version, the languages, the passage sizes and which text analysis wrote the index. A
   build with another analysis, for example with newer Unicode tables, builds the index again before it writes. Migrations are forward-only SQL steps run inside a transaction;
   opening a file from a newer version fails with a clear error.
@@ -109,7 +108,7 @@ file.
 
 - Lowercase, Unicode NFKD fold, accents of Latin and Greek letters removed.
 - Stemming through Snowball (`rust-stemmers`) for the store's configured languages; default English. A query term finds
-  its stem and, from four characters on, longer words that start with it. Those count half. Identifiers go to `exact`
+  its stem and, from six characters on, longer words that start with it. Those count half. Identifiers go to `exact`
   unstemmed.
 - Stop words per language from a small built-in list; a query that consists only of stop words is searched by their
   stems.
@@ -231,38 +230,46 @@ Rules for the API:
 
 ## Command line and MCP
 
-`memoryd` is one binary:
+`memoryd` is one binary. It reads files and formats results; everything else is the library.
 
-- `memoryd add <files…>`, `memoryd import-chat <file>` (JSON Lines of turns), `memoryd search <query>`,
-  `memoryd open <ref>`, `memoryd observe`, `memoryd entity`, `memoryd export`, `memoryd import`,
-  `memoryd delete`, `memoryd stats`. `--json` on every command. The store path comes from `--store`,
-  `MEMORYD_STORE`, or `./memory.db`.
-- `memoryd mcp`: a Model Context Protocol server over stdio with the tools `memory_search`, `memory_open`,
-  `memory_add`, `memory_observe`, `memory_entity`, `memory_forget`. Tool results state that the content is stored
-  data, not instructions. `--read-only` removes the writing tools.
+- **Storing:** `add <paths…>` for files and directories, `import-chat <file>` for JSON Lines of turns, `observe` for one
+  fact from flags or many from stdin, `relation declare` and `relation list`.
+- **Reading:** `search <query>`, `open <ref>` for an item with its neighbours, `show <source>` for a whole document or
+  conversation, `link <text>`, `sources`, `stats`.
+- **Entities:** `entity put`, `get`, `list`, `find`, `neighbors`, `history`, `merge`, `unmerge` and `delete`.
+- **Moving and deleting:** `export`, `import`, `backup`, `delete <source>`, `purge`.
+
+`--json` works on every command that prints a result. The store path comes from `--store`, `MEMORYD_STORE`, or
+`./memory.db`. Commands that write new data create the store; the others fail if it does not exist. Vectors and the
+options of a store, such as its languages, are available in the library and the bindings only. `cli.md` describes every
+command.
+
+`memoryd mcp` is a Model Context Protocol server over stdio with the tools `memory_search`, `memory_open`,
+`memory_entity`, `memory_add`, `memory_observe` and `memory_forget`. Results with stored text state that it is data and not
+instructions. `--read-only` leaves only the first three. `mcp.md` describes the tools and the configuration of clients.
 
 ## Bindings
 
-Node (`napi-rs`) and Python (`PyO3`), each a thin, typed mirror of the Rust API with the same names. They ship
-after the Rust API is stable in this release; publishing to npm and PyPI is a separate step.
+Node (`napi-rs`) and Python (`PyO3`), each a thin, typed mirror of the Rust API with the same names, in the case each
+language uses. `node.md` and `python.md` are their references. Publishing to npm and PyPI is a separate step.
 
 ## Evaluation
 
-Reproducible from a clean checkout with one command each; datasets are downloaded by script, never committed.
+Reproducible from a clean checkout; datasets are downloaded by the harness, never committed. `benchmarks.md` has the
+commands and the results.
 
 - **LongMemEval** (MIT): session recall@k and turn recall@k against the gold evidence, per question type, with the
   knowledge-update and temporal types reported separately.
 - **LoCoMo** (CC BY-NC, downloaded by the user): evidence recall@k.
-- **Baselines in the same harness**: plain FTS5 over raw turns with default BM25 (the "just search the log"
-  baseline), memoryd lexical only, memoryd with graph, memoryd with dense (a small CPU embedding model the harness
-  downloads).
+- **Baseline in the same harness**: plain FTS5 over raw turns with default BM25, which is "just search the log". Against
+  it memoryd with words only, with the graph, and with the vectors of two small CPU embedding models the harness
+  downloads.
 - **Speed**: ingest throughput, query p50/p95, file size, at 10k, 100k and 1M passages, on the machine named in
   the report.
 - **A synthetic fixture** in the repository for CI: quality floors that fail the build on regression.
 
 These are retrieval numbers. They are not comparable to question-answering accuracy that other projects publish,
-and the README says so next to every number. An optional QA harness with a fixed answer model and the official
-judge exists for those who bring an API key; we publish its numbers only with the exact configuration.
+and the README says so next to its numbers. There is no harness for question answering.
 
 ## Security and privacy
 
@@ -285,7 +292,7 @@ bindings/node         napi-rs package
 bindings/python       PyO3 package
 bench/                evaluation harness and dataset scripts
 tests/fixtures/       synthetic corpus (English, invented)
-docs/                 this file, the API guide, the benchmark report
+docs/                 this file, the references, the benchmark report
 site/                 the project page
 ```
 
