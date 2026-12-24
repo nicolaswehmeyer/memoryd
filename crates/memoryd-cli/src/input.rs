@@ -38,7 +38,7 @@ impl Input {
         }
     }
 
-    /// Every line as JSON. Blank lines are skipped.
+    /// Every line as a JSON object. Blank lines are skipped.
     pub fn json_lines<T: DeserializeOwned>(self) -> Result<Vec<T>, Failure> {
         let mut values = Vec::new();
         for (index, line) in self.reader.lines().enumerate() {
@@ -46,15 +46,30 @@ impl Input {
             if line.trim().is_empty() {
                 continue;
             }
-            values.push(serde_json::from_str(&line).map_err(|error| {
-                let reason = error.to_string();
-                // serde_json counts lines within this one, so its position would mislead.
-                let reason = reason.split(" at line ").next().unwrap_or_default();
+            let value = parse_object(&line).map_err(|reason| {
                 Failure::Failed(format!("{}, line {}: {reason}", self.name, index + 1))
-            })?);
+            })?;
+            values.push(value);
         }
         Ok(values)
     }
+}
+
+/// Reads one line that has to be a JSON object, or says what is wrong with it.
+fn parse_object<T: DeserializeOwned>(line: &str) -> Result<T, String> {
+    if !line.trim_start().starts_with('{') {
+        return Err("not a JSON object".to_owned());
+    }
+    serde_json::from_str(line).map_err(|error| {
+        let reason = error.to_string();
+        // serde_json counts lines within this one, so its position would mislead.
+        let reason = reason.split(" at line ").next().unwrap_or_default();
+        if error.is_data() {
+            reason.to_owned()
+        } else {
+            format!("not valid JSON: {reason} at column {}", error.column())
+        }
+    })
 }
 
 /// An RFC 3339 time, or a date for its start in UTC.
