@@ -1,0 +1,259 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use memoryd::{Error, Language, Redaction, Result};
+use napi::bindgen_prelude::{Either, Null};
+use napi_derive::napi;
+
+use super::{parse, set, set_whole, whole};
+use crate::redactor::{JsRedactor, RedactFunction};
+
+/// How a store is opened. Everything left out has the default of the library.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct Options {
+    /// Languages whose stemming and stop words apply; `['en']` by default. Used when the file is created; an existing
+    /// store keeps its own, see `setLanguages`.
+    #[napi(ts_type = "Array<Language>")]
+    pub languages: Option<Vec<String>>,
+    /// What happens to secrets in text before it is stored. `'default'` replaces common secret formats: provider key
+    /// prefixes, private key blocks, JSON Web Tokens, bearer tokens, credentials in URLs and values after names like
+    /// `api_key`. `'off'` stores text as given. A function returns the text to store and should be idempotent, because
+    /// importing an export runs it again.
+    ///
+    /// A function runs on the event loop while the write waits for it, so a store opened with one refuses the `Sync`
+    /// form of every write. What the function throws rejects the promise of the write, and nothing is stored.
+    #[napi(ts_type = "'default' | 'off' | ((text: string) => string)")]
+    pub redaction: Option<Either<String, RedactFunction>>,
+    /// How long a call waits for another process that is writing, in milliseconds; 10000 by default.
+    pub busy_timeout: Option<f64>,
+    /// Sizes, weights and thresholds. Experimental.
+    pub tuning: Option<Tuning>,
+}
+
+impl TryFrom<Options> for memoryd::Options {
+    type Error = Error;
+
+    fn try_from(options: Options) -> Result<Self> {
+        let mut converted = Self::default();
+        if let Some(codes) = options.languages {
+            converted.languages = languages(codes)?;
+        }
+        converted.redaction = match options.redaction {
+            None => Redaction::Default,
+            Some(Either::A(name)) => match name.as_str() {
+                "default" => Redaction::Default,
+                "off" => Redaction::Off,
+                _ => {
+                    return Err(Error::InvalidInput {
+                        field: "redaction".into(),
+                        reason: format!("{name:?} is neither \"default\" nor \"off\""),
+                    });
+                }
+            },
+            Some(Either::B(function)) => Redaction::Custom(Arc::new(JsRedactor(function))),
+        };
+        let mut milliseconds = 0;
+        set_whole(&mut milliseconds, "busy_timeout", options.busy_timeout)?;
+        if options.busy_timeout.is_some() {
+            converted.busy_timeout = Duration::from_millis(milliseconds);
+        }
+        if let Some(tuning) = options.tuning {
+            converted.tuning = tuning.try_into()?;
+        }
+        Ok(converted)
+    }
+}
+
+pub fn languages(codes: Vec<String>) -> Result<Vec<Language>> {
+    codes
+        .into_iter()
+        .map(|code| parse("languages", code))
+        .collect()
+}
+
+/// Every constant that shapes splitting and ranking.
+///
+/// Experimental: fields, their meaning and their defaults may change in any release. Apart from the passage sizes
+/// nothing here is stored in the file.
+#[napi(object, object_to_js = false)]
+pub struct Tuning {
+    /// Passage sizes. Used when the file is created; an existing store keeps its own, see `setPassageSizes`.
+    pub passages: Option<PassageSizes>,
+    /// Weight of a match by the column it is in.
+    pub columns: Option<ColumnWeights>,
+    /// How much repeating a word adds: the `k1` of BM25. 1.2 by default.
+    pub saturation: Option<f64>,
+    /// How much a match in a long passage counts less, from 0 to 1: the `b` of BM25. 0.75 by default.
+    pub length_penalty: Option<f64>,
+    /// A query term that occurs in more than this share of all passages is dropped while a rarer one remains. 0.25 by
+    /// default.
+    pub common_term_share: Option<f64>,
+    /// At most this many query terms are scored; the rarest are kept. 12 by default.
+    pub max_query_terms: Option<f64>,
+    /// Bounds the work of one search in a large store: terms are scored from the rarest on until their matches add up
+    /// to this many. 200000 by default.
+    pub max_matches: Option<f64>,
+    /// A stem with at least this many characters also matches longer words that start with it. 4 by default; `null`
+    /// turns prefixes off.
+    #[napi(ts_type = "number | null")]
+    pub min_prefix_chars: Option<Either<f64, Null>>,
+    /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
+    /// 0.5 by default.
+    pub prefix_weight: Option<f64>,
+    /// A store with fewer passages is scored as if it had this many. 100 by default.
+    pub min_collection: Option<f64>,
+    /// The evidence a query can ask for: as much as this many of its rarest terms. 3 by default.
+    pub evidence_terms: Option<f64>,
+    /// Evidence from 0 to 1 a hit needs in mode `'ask'`, see `Scores.evidence`. 0.25 by default.
+    pub ask_gate: Option<f64>,
+    /// The same threshold for mode `'inject'`. 0.6 by default.
+    pub inject_gate: Option<f64>,
+    /// How many different terms of the query a passage must contain in mode `'inject'`. 2 by default.
+    pub inject_min_terms: Option<f64>,
+    /// Cosine similarity from which a vector alone is enough in mode `'ask'`. Never by default, because it depends on
+    /// the embedding model.
+    pub ask_similarity: Option<f64>,
+    /// The same threshold for mode `'inject'`.
+    pub inject_similarity: Option<f64>,
+    /// How many candidates each channel hands to the fusion. 100 by default.
+    pub candidates: Option<f64>,
+    /// How many candidates of one channel may come from the same source. 10 by default.
+    pub candidates_per_source: Option<f64>,
+    /// How many of the strongest facts about each linked entity are followed to their passages, and how many are shown
+    /// in the text of an entity hit. 8 by default.
+    pub graph_edges: Option<f64>,
+}
+
+impl TryFrom<Tuning> for memoryd::Tuning {
+    type Error = Error;
+
+    fn try_from(tuning: Tuning) -> Result<Self> {
+        let mut t = Self::default();
+        if let Some(passages) = tuning.passages {
+            t.passages = passages.try_into()?;
+        }
+        if let Some(columns) = tuning.columns {
+            t.columns = columns.into();
+        }
+        set(&mut t.saturation, tuning.saturation);
+        set(&mut t.length_penalty, tuning.length_penalty);
+        set(&mut t.common_term_share, tuning.common_term_share);
+        set_whole(
+            &mut t.max_query_terms,
+            "tuning.max_query_terms",
+            tuning.max_query_terms,
+        )?;
+        set_whole(&mut t.max_matches, "tuning.max_matches", tuning.max_matches)?;
+        match tuning.min_prefix_chars {
+            None => {}
+            Some(Either::A(value)) => {
+                t.min_prefix_chars = Some(whole("tuning.min_prefix_chars", value)?);
+            }
+            Some(Either::B(_)) => t.min_prefix_chars = None,
+        }
+        set(&mut t.prefix_weight, tuning.prefix_weight);
+        set_whole(
+            &mut t.evidence_terms,
+            "tuning.evidence_terms",
+            tuning.evidence_terms,
+        )?;
+        set_whole(
+            &mut t.inject_min_terms,
+            "tuning.inject_min_terms",
+            tuning.inject_min_terms,
+        )?;
+        set_whole(
+            &mut t.min_collection,
+            "tuning.min_collection",
+            tuning.min_collection,
+        )?;
+        set(&mut t.ask_gate, tuning.ask_gate);
+        set(&mut t.inject_gate, tuning.inject_gate);
+        t.ask_similarity = tuning.ask_similarity;
+        t.inject_similarity = tuning.inject_similarity;
+        set_whole(&mut t.candidates, "tuning.candidates", tuning.candidates)?;
+        set_whole(
+            &mut t.candidates_per_source,
+            "tuning.candidates_per_source",
+            tuning.candidates_per_source,
+        )?;
+        set_whole(&mut t.graph_edges, "tuning.graph_edges", tuning.graph_edges)?;
+        Ok(t)
+    }
+}
+
+/// Sizes of the passages text is split into, in Unicode code points. Needs `tail <= targetMin <= targetMax <= max` and
+/// `targetMax > 0`. Experimental like `Tuning`.
+#[napi(object)]
+pub struct PassageSizes {
+    /// A section shorter than this shares a passage with a neighbour, and no split leaves less than this on a side. 200
+    /// by default.
+    pub tail: Option<f64>,
+    /// A split between two blocks leaves at least this much on both sides, unless `max` leaves no choice. 400 by
+    /// default.
+    pub target_min: Option<f64>,
+    /// A longer stretch is split between blocks where that is possible. 900 by default.
+    pub target_max: Option<f64>,
+    /// No passage is longer. Longer paragraphs are split at sentences. 1300 by default.
+    pub max: Option<f64>,
+}
+
+impl From<memoryd::PassageSizes> for PassageSizes {
+    fn from(sizes: memoryd::PassageSizes) -> Self {
+        Self {
+            tail: Some(sizes.tail as f64),
+            target_min: Some(sizes.target_min as f64),
+            target_max: Some(sizes.target_max as f64),
+            max: Some(sizes.max as f64),
+        }
+    }
+}
+
+impl TryFrom<PassageSizes> for memoryd::PassageSizes {
+    type Error = Error;
+
+    fn try_from(sizes: PassageSizes) -> Result<Self> {
+        let mut s = Self::default();
+        set_whole(&mut s.tail, "tuning.passages.tail", sizes.tail)?;
+        set_whole(
+            &mut s.target_min,
+            "tuning.passages.target_min",
+            sizes.target_min,
+        )?;
+        set_whole(
+            &mut s.target_max,
+            "tuning.passages.target_max",
+            sizes.target_max,
+        )?;
+        set_whole(&mut s.max, "tuning.passages.max", sizes.max)?;
+        Ok(s)
+    }
+}
+
+/// Weight of a match by the column of the text index it is in.
+#[napi(object, object_to_js = false)]
+pub struct ColumnWeights {
+    /// The title of the source. 4 by default.
+    pub title: Option<f64>,
+    /// The headings above the passage. 3 by default.
+    pub heading: Option<f64>,
+    /// The passage itself. 1 by default.
+    pub body: Option<f64>,
+    /// Identifiers as typed: paths, symbols, version numbers, error codes. 2 by default.
+    pub exact: Option<f64>,
+    /// The author of the turn. Only the order depends on it. 1 by default.
+    pub author: Option<f64>,
+}
+
+impl From<ColumnWeights> for memoryd::ColumnWeights {
+    fn from(weights: ColumnWeights) -> Self {
+        let mut w = Self::default();
+        set(&mut w.title, weights.title);
+        set(&mut w.heading, weights.heading);
+        set(&mut w.body, weights.body);
+        set(&mut w.exact, weights.exact);
+        set(&mut w.author, weights.author);
+        w
+    }
+}

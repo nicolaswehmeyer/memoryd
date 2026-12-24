@@ -1,0 +1,32 @@
+[package]
+name = "memoryd-node"
+description = "Node.js bindings of memoryd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nicolaswehmeyer/memoryd"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+memoryd = { path = "../../crates/memoryd" }
+# `napi6` stores the error class per environment, so that every worker thread has its own.
+napi = { version = "3.18", default-features = false, features = ["dyn-symbols", "napi6", "serde-json"] }
+napi-derive = "3.9"
+serde = "1.0"
+serde_json = "1.0"
+
+[build-dependencies]
+napi-build = "2.8"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = true
+strip = "symbols"

@@ -1,0 +1,60 @@
+// Only type-checked, never run.
+import { MemorydError, Store } from 'memoryd'
+import type { Document, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Query, SourceInfo } from 'memoryd'
+
+const options: Options = {
+  languages: ['en', 'de'] satisfies Language[],
+  redaction: (text) => text.replaceAll('secret', '[secret]'),
+  busyTimeout: 500,
+  tuning: { passages: { max: 2000 }, askGate: 0.4, minPrefixChars: null },
+}
+
+export async function example(path: string): Promise<Hit[]> {
+  await using store = await Store.open(path, options)
+  await store.putDocument({ id: 'a', text: 'x', time: new Date(), meta: { any: ['json'] } })
+  await store.putTurns('chat', [{ role: 'user', text: 'x' }])
+  const { references } = await store.putTurns({ id: 'chat', title: 'Chat' }, [])
+
+  const object: FactObject = { kind: 'value', value: 'x' }
+  const observation: Observation = { subject: 'a', relation: 'b', object }
+  await store.observe([observation, { ...observation, source: { kind: 'item', reference: references[0]! } }])
+  await store.putVectors('model', [{ reference: 'doc:a#0', vector: new Float32Array(3) }])
+
+  const copy: Document = await store.document('a')
+  await store.putDocuments([copy])
+  const { max }: { max: number } = (await store.stats()).passageSizes
+  await store.setPassageSizes({ max: max * 2 })
+  for (let page = await store.entities(null, 10); page.length > 0; page = await store.entities(page.at(-1)!.id, 10));
+
+  const query: Query = { text: 'x', mode: 'inject', fusion: { kind: 'rrf', k: 10 }, filter: { kinds: ['turn'] } }
+  return store.search(query)
+}
+
+export function describe(item: Item): string {
+  switch (item.kind) {
+    case 'document':
+      return item.passage.text
+    case 'turn':
+      return `${item.turn.role}: ${item.turn.text}`
+    case 'entity':
+      return item.entity.name
+  }
+}
+
+export function read(store: Store): SourceInfo | undefined {
+  try {
+    return store.sourceSync('a')
+  } catch (error) {
+    if (error instanceof MemorydError && error.code === 'NOT_FOUND') return undefined
+    throw error
+  }
+}
+
+export const code: ErrorCode = 'BUSY'
+
+// @ts-expect-error A mode is one of two strings.
+export const wrongMode: Query = { text: 'x', mode: 'guess' }
+// @ts-expect-error The text is required.
+export const noText: Query = {}
+// @ts-expect-error A vector is a Float32Array.
+export const wrongVector: Query = { text: 'x', vector: [1, 2] }
