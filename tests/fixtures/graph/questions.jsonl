@@ -1,0 +1,22 @@
+{"question": "What are Olin's duties in disaster recovery?", "gold": ["doc:work/backup#0"]}
+{"question": "How did Tess fix the duplicate billing?", "gold": ["doc:work/incident-july#0"]}
+{"question": "When is Olin on vacation?", "gold": ["turn:work/holiday-cover#0"]}
+{"question": "Who substitutes for Olin?", "gold": ["turn:work/holiday-cover#1"]}
+{"question": "What is Juno allergic to?", "gold": ["doc:work/offsite#0"]}
+{"question": "Which feedback came from Ottoline?", "gold": ["doc:work/ellery-feedback#0"]}
+{"question": "What is the job title of Ottoline Frey?", "gold": ["doc:work/ellery-feedback#0"]}
+{"question": "Which company replaced Larkwire?", "gold": ["doc:work/pilot-messages#0"]}
+{"question": "In what role does Sorrel join?", "gold": ["turn:work/sorrel-decision#3"]}
+{"question": "Who is the veterinarian of Biscuit?", "gold": ["doc:home/cat#0"]}
+{"question": "Which allergies does Biscuit have?", "gold": ["doc:home/cat#0"]}
+{"question": "What does Leonie teach?", "gold": ["doc:home/piano#0"]}
+{"question": "Which accounting service is hosted on petrel?", "gold": ["doc:work/saltmere-machines#0"]}
+{"question": "What is the subscription fee for Heron?", "gold": ["doc:work/pricing#0"]}
+{"question": "Is there a cruise from Port Ellery?", "gold": ["turn:home/present-mother#1"]}
+{"question": "What monitoring did Olin add?", "gold": ["doc:work/incident-march#0"]}
+{"question": "Which middleware did Tess evaluate?", "gold": ["turn:work/queue-choice#2"]}
+{"question": "What is the shoe size of Olin?", "gold": []}
+{"question": "Did Tess win the lottery?", "gold": []}
+{"question": "Which guitar does Bram play?", "gold": []}
+{"question": "Where did Juno go to university?", "gold": []}
+{"question": "How old is Ottoline?", "gold": []}

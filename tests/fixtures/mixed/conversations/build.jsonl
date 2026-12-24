@@ -1,0 +1,24 @@
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:00:00Z", "text": "is the build green"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:01:00Z", "text": "almost, one test left"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:02:00Z", "text": "which one"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:03:00Z", "text": "the slow one again"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:04:00Z", "text": "run it once more"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:05:00Z", "text": "running"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:06:00Z", "text": "still red"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:07:00Z", "text": "let me look"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:08:00Z", "text": "it is the clock"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:09:00Z", "text": "the clock"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:10:00Z", "text": "it assumes summer time"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:11:00Z", "text": "ha"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:12:00Z", "text": "fixed and pushed"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:13:00Z", "text": "green now"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:14:00Z", "text": "merge it"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:15:00Z", "text": "merged"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:16:00Z", "text": "can I take the afternoon off"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:17:00Z", "text": "sure"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:18:00Z", "text": "see you tomorrow"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:19:00Z", "text": "see you"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:20:00Z", "text": "wait, the branch"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:21:00Z", "text": "what about it"}
+{"role": "user", "author": "Rosalind", "time": "2026-03-11T17:22:00Z", "text": "delete it please"}
+{"role": "user", "author": "Theo", "time": "2026-03-11T17:23:00Z", "text": "gone"}

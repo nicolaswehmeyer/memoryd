@@ -1,0 +1,30 @@
+{"question": "zeppelin", "gold": ["doc:hangar#0"]}
+{"question": "gondola", "gold": ["doc:hangar#0"]}
+{"question": "Who has the key of the zeppelin hangar?", "gold": ["doc:hangar#0"]}
+{"question": "hygrometer", "gold": ["doc:greenhouse#0"]}
+{"question": "How often do the citrus trees get water in winter?", "gold": ["doc:greenhouse#0"]}
+{"question": "parchment maps", "gold": ["doc:archive#0"]}
+{"question": "Which boxes are in quarantine?", "gold": ["doc:archive#0"]}
+{"question": "What does the chequered flag mean?", "gold": ["doc:regatta#0"]}
+{"question": "sextant", "gold": ["doc:regatta#0"]}
+{"question": "thermocouple", "gold": ["doc:kiln#0"]}
+{"question": "E-17", "gold": ["doc:kiln#0"]}
+{"question": "What temperature does a glaze firing need?", "gold": ["doc:kiln#0"]}
+{"question": "Marzipan", "gold": ["doc:beehives#0"]}
+{"question": "How do we treat the hives against varroa?", "gold": ["doc:beehives#0"]}
+{"question": "xenon lamp", "gold": ["doc:cinema#0"]}
+{"question": "Who changes the lamp of the projector?", "gold": ["doc:cinema#0"]}
+{"question": "When does the last ferry leave on Sundays?", "gold": ["doc:ferry#0"]}
+{"question": "Where can I buy a season ticket?", "gold": ["doc:ferry#0"]}
+{"question": "snails", "gold": ["turn:garden#4"]}
+{"question": "What was wrong with the slow test?", "gold": ["turn:build#3", "turn:build#8", "turn:build#10"]}
+{"question": "cartridge", "gold": ["turn:printer#13"]}
+{"question": "Who has the bibs?", "gold": ["turn:football#6"]}
+{"question": "submarine", "gold": []}
+{"question": "Which violin did the orchestra buy?", "gold": []}
+{"question": "How tall is the lighthouse keeper of Tasmania?", "gold": []}
+{"question": "What is the boiling point of mercury?", "gold": []}
+{"question": "tax return deadline", "gold": []}
+{"question": "Where is the passport office?", "gold": []}
+{"question": "dentist appointment", "gold": []}
+{"question": "How many planets have rings?", "gold": []}
