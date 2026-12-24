@@ -1,0 +1,35 @@
+# Checks of the dependencies with cargo-deny, see .github/workflows/audit.yml:
+#
+#   cargo deny --all-features --manifest-path Cargo.toml check
+
+[advisories]
+# Vulnerabilities and unsound code always fail. A crate that is no longer maintained fails only if it is a direct
+# dependency, because nothing can be done here about the others.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+# Every licence in the tree that a dependency has no alternative to. None of them asks more than to keep a notice.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+# The bindings do not need every licence of the workspace.
+unused-allowed-license = "allow"
+
+[bans]
+# Two versions of a crate cost build time and nothing else.
+multiple-versions = "allow"
+# A path without a version cannot be published. The bindings are not published to crates.io.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
