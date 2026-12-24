@@ -1,0 +1,110 @@
+{"question": "How many times do we retry a failed card charge?", "gold": ["doc:work/retry-policy#0"]}
+{"question": "Which decline code is never retried?", "gold": ["doc:work/retry-policy#0"]}
+{"question": "Where is charge_backoff configured?", "gold": ["doc:work/retry-policy#0"]}
+{"question": "Who is the first customer of Heron?", "gold": ["doc:work/heron-overview#0"]}
+{"question": "When does the contract with Port Ellery end?", "gold": ["doc:work/heron-overview#0", "turn:work/contract-ellery#2"]}
+{"question": "What does the planner publish when a berth is assigned?", "gold": ["doc:work/architecture#1"]}
+{"question": "How long does a rollback take?", "gold": ["doc:work/architecture#1"]}
+{"question": "Why do consumers have to be idempotent?", "gold": ["doc:work/architecture#1"]}
+{"question": "How fast do I have to acknowledge an alert when I am on call?", "gold": ["doc:work/oncall#0"]}
+{"question": "What do I get for being paged at night?", "gold": ["doc:work/oncall#0"]}
+{"question": "What caused the outage in March?", "gold": ["doc:work/incident-march#0"]}
+{"question": "Why were invoices sent twice?", "gold": ["doc:work/incident-july#0"]}
+{"question": "What does LEDGER_DUP_1042 mean?", "gold": ["doc:work/incident-july#0"]}
+{"question": "How large may a pull request be?", "gold": ["doc:work/style-guide#0"]}
+{"question": "What does the interview process for designers look like?", "gold": ["doc:work/hiring#0"]}
+{"question": "Who gets a new release first?", "gold": ["doc:work/release-process#0"]}
+{"question": "Can we release on a Friday?", "gold": ["doc:work/release-process#0", "turn:work/friday-deploy#1"]}
+{"question": "Who owns the bulk_assign flag?", "gold": ["doc:work/feature-flags#0"]}
+{"question": "How long may a text message to a pilot be?", "gold": ["doc:work/pilot-messages#0"]}
+{"question": "Why did we leave Larkwire?", "gold": ["doc:work/pilot-messages#0", "turn:work/larkwire#1"]}
+{"question": "How long do we keep daily backups?", "gold": ["doc:work/backup#0"]}
+{"question": "Where is the key for the backups?", "gold": ["doc:work/backup#0"]}
+{"question": "What did the screen reader test find?", "gold": ["doc:work/accessibility#0"]}
+{"question": "How much does a seat cost?", "gold": ["doc:work/pricing#0"]}
+{"question": "Who can use Heron for free?", "gold": ["doc:work/pricing#0"]}
+{"question": "Which machine runs the database?", "gold": ["doc:work/saltmere-machines#0"]}
+{"question": "How does the planner decide where a ship goes?", "gold": ["doc:work/planner-algorithm#0"]}
+{"question": "How long is the raw access log kept?", "gold": ["doc:work/analytics#0"]}
+{"question": "When does the train to Dunmarrow leave?", "gold": ["doc:work/offsite#0"]}
+{"question": "Who cannot eat nuts?", "gold": ["doc:work/offsite#0"]}
+{"question": "What is demurrage?", "gold": ["doc:work/glossary#0"]}
+{"question": "What does Ottoline Frey want changed?", "gold": ["doc:work/ellery-feedback#0"]}
+{"question": "When is the rent due?", "gold": ["doc:home/flat#0"]}
+{"question": "What is the notice period of the flat?", "gold": ["doc:home/flat#0"]}
+{"question": "Does the household insurance cover the bicycle?", "gold": ["doc:home/insurance#0"]}
+{"question": "How much dry food does Biscuit get?", "gold": ["doc:home/cat#0"]}
+{"question": "Who feeds the cat when we travel?", "gold": ["doc:home/cat#0"]}
+{"question": "Which vet do we go to?", "gold": ["doc:home/cat#0"]}
+{"question": "Which oil does the car need?", "gold": ["doc:home/car#0"]}
+{"question": "Where is the spare key of the car?", "gold": ["doc:home/car#0"]}
+{"question": "Who tunes the piano and what does it cost?", "gold": ["doc:home/piano#0"]}
+{"question": "How long does the sourdough bake?", "gold": ["doc:home/bread#0"]}
+{"question": "What is the code of the shed on the allotment?", "gold": ["doc:home/allotment#0"]}
+{"question": "When is the next dentist appointment?", "gold": ["doc:home/dentist#0"]}
+{"question": "When does my passport expire?", "gold": ["doc:home/passport#0"]}
+{"question": "Where is the birth certificate?", "gold": ["doc:home/passport#0"]}
+{"question": "Who is my tax adviser?", "gold": ["doc:home/taxes#0"]}
+{"question": "Which beach on Fennick is the best?", "gold": ["doc:home/holiday#0"]}
+{"question": "What does error F28 on the boiler mean?", "gold": ["doc:home/heating#0", "turn:home/heating-error#0"]}
+{"question": "What is the name of the guest wifi?", "gold": ["doc:home/internet#0"]}
+{"question": "On which day do I run intervals?", "gold": ["doc:home/running#0"]}
+{"question": "Which book did Tess recommend?", "gold": ["doc:home/books#0"]}
+{"question": "Who has my Field Guide to Fog?", "gold": ["doc:home/books#0"]}
+{"question": "What does Leonie like as a present?", "gold": ["doc:home/birthdays#0"]}
+{"question": "Which bicycle workshop is cheaper?", "gold": ["doc:home/bicycle#0"]}
+{"question": "Where do I take old batteries?", "gold": ["doc:home/recycling#0"]}
+{"question": "How much have I saved for the kitchen?", "gold": ["doc:home/savings#0"]}
+{"question": "What do we wear at the choir concert?", "gold": ["doc:home/choir#0"]}
+{"question": "What did Olin promise about the old images on staging?", "gold": ["turn:work/standup-0302#2"]}
+{"question": "Which message broker did we pick and why?", "gold": ["turn:work/queue-choice#2", "turn:work/queue-choice#3"]}
+{"question": "Why is the date picker being replaced?", "gold": ["turn:work/date-picker#0", "doc:work/accessibility#0"]}
+{"question": "What made the berth map slow?", "gold": ["turn:work/slow-map#1", "turn:work/slow-map#2"]}
+{"question": "How did I fix E0499?", "gold": ["turn:work/rust-lifetimes#1", "turn:work/rust-lifetimes#0"]}
+{"question": "When does Sorrel start?", "gold": ["turn:work/sorrel-decision#3", "turn:work/interview-sorrel#2"]}
+{"question": "Where does Sorrel want to work from?", "gold": ["turn:work/interview-sorrel#2"]}
+{"question": "How long did the Postgres upgrade take in the end?", "gold": ["turn:work/db-upgrade-after#0"]}
+{"question": "What price did Mira offer Ottoline?", "gold": ["turn:work/contract-ellery#2"]}
+{"question": "What does the bird in the logo look like from afar?", "gold": ["turn:work/logo#1"]}
+{"question": "Why was the disk of petrel full?", "gold": ["turn:work/logging#0", "turn:work/logging#2"]}
+{"question": "Who is second line while Olin is on the boat?", "gold": ["turn:work/holiday-cover#1"]}
+{"question": "Will the sofa fit through the stairwell?", "gold": ["turn:home/moving-sofa#0", "turn:home/moving-sofa#3"]}
+{"question": "What was dripping under the kitchen sink?", "gold": ["turn:home/leak#0", "turn:home/leak#1", "turn:home/leak#2"]}
+{"question": "What deadline did I give Corvin Lettings for the window?", "gold": ["turn:home/landlord-window#2", "turn:home/landlord-window#1"]}
+{"question": "What was my time in the half marathon?", "gold": ["turn:home/marathon-result#0"]}
+{"question": "How many days at home did I claim for taxes?", "gold": ["turn:home/tax-question#2", "turn:home/tax-question#1"]}
+{"question": "What did I book for my mother's birthday?", "gold": ["turn:home/present-mother#1", "turn:home/present-mother#2"]}
+{"question": "Which kitchen offer did I accept?", "gold": ["turn:home/kitchen-quote#2", "turn:home/kitchen-quote#0"]}
+{"question": "Who plays the drums upstairs?", "gold": ["turn:home/neighbour-noise#0", "turn:home/neighbour-noise#2"]}
+{"question": "What is the police case number for the stolen bicycle?", "gold": ["turn:home/bike-stolen#2", "turn:home/bike-stolen#1"]}
+{"question": "How much money do I get back for the late train?", "gold": ["turn:home/train-refund#1", "turn:home/train-refund#2"]}
+{"question": "What is the capital of Mongolia?", "gold": []}
+{"question": "Which cinema shows the new space film?", "gold": []}
+{"question": "How do I knit a scarf for a child?", "gold": []}
+{"question": "What is our policy on parental leave?", "gold": []}
+{"question": "Did the volcano erupt again?", "gold": []}
+{"question": "How many moons does Saturn have?", "gold": []}
+{"question": "Which gym membership did I cancel?", "gold": []}
+{"question": "What was the score of the football final?", "gold": []}
+{"question": "Who won the chess tournament?", "gold": []}
+{"question": "How do I configure Kubernetes ingress?", "gold": []}
+{"question": "What is the best recipe for lasagne?", "gold": []}
+{"question": "When was the lawn mower repaired?", "gold": []}
+{"question": "Which hotel did we book in Lisbon?", "gold": []}
+{"question": "What did the lawyer say about the inheritance?", "gold": []}
+{"question": "How do I reset the thermostat password?", "gold": []}
+{"question": "Which podcast did Harriet mention?", "gold": []}
+{"question": "What is the warranty on the washing machine?", "gold": []}
+{"question": "Who designed the wedding invitations?", "gold": []}
+{"question": "What does the marketing agency charge?", "gold": []}
+{"question": "How do I renew my fishing permit?", "gold": []}
+{"question": "Which vaccine does the dog need?", "gold": []}
+{"question": "Where did I park the caravan?", "gold": []}
+{"question": "What is the wifi speed at the airport?", "gold": []}
+{"question": "Why did the GraphQL migration fail?", "gold": []}
+{"question": "Who approved the travel budget for Tokyo?", "gold": []}
+{"question": "Which guitar strings should I buy?", "gold": []}
+{"question": "What did the plumber charge for the bathroom?", "gold": []}
+{"question": "How long is the visa valid for Brazil?", "gold": []}
+{"question": "What is the serial number of the drone?", "gold": []}
+{"question": "When is the parent-teacher meeting?", "gold": []}

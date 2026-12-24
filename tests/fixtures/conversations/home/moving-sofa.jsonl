@@ -1,0 +1,4 @@
+{"role": "user", "time": "2026-02-08T18:20:00Z", "text": "The sofa is 212 cm long and the stairwell turns after each floor. Will it fit?"}
+{"role": "assistant", "time": "2026-02-08T18:21:00Z", "text": "It depends on the clear diagonal at the landing. Measure the height of the ceiling there and the width of the stairs."}
+{"role": "user", "time": "2026-02-08T18:22:00Z", "text": "240 cm high and 105 cm wide."}
+{"role": "assistant", "time": "2026-02-08T18:23:00Z", "text": "Then it goes up standing on its end. Take off the feet and wrap the corners."}

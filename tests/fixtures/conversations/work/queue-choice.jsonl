@@ -1,0 +1,4 @@
+{"role": "user", "author": "Tess", "time": "2026-01-19T13:30:00Z", "text": "We have to choose a broker. I compared Rivulet and Tidepool on the same machine."}
+{"role": "user", "author": "Mira", "time": "2026-01-19T13:31:00Z", "text": "And?"}
+{"role": "user", "author": "Tess", "time": "2026-01-19T13:32:00Z", "text": "Rivulet is faster, but Tidepool survives a power cut without losing messages. I pulled the plug six times."}
+{"role": "user", "author": "Mira", "time": "2026-01-19T13:33:00Z", "text": "Then we take Tidepool. Losing a berth change is worse than being slow."}
