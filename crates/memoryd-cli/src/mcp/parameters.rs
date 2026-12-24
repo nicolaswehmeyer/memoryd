@@ -15,7 +15,9 @@ use crate::input;
 pub struct Search {
     /// What to look for: a question or a few specific words. Names, identifiers and rare words work best.
     pub query: String,
-    /// "ask" answers a question and is lenient. "inject" is strict, for context nobody asked for.
+    /// "ask" is lenient, for a question somebody asked: a hit needs a good part of what the query says. "inject" is
+    /// strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words
+    /// when it is long.
     #[serde(default)]
     #[schemars(with = "String", extend("enum" = ["ask", "inject"]))]
     pub mode: Mode,
@@ -140,7 +142,10 @@ pub struct Relation {
     /// as for meetings. A relation that is not declared is an event.
     #[schemars(with = "String", extend("enum" = ["state", "event"]))]
     pub kind: RelationKind,
-    /// For events: days after which a fact counts half. 365 if left out.
+    #[schemars(description = format!(
+        "For events: days after which a fact counts half. {} if left out.",
+        RelationSpec::DEFAULT_HALF_LIFE_DAYS
+    ))]
     pub half_life_days: Option<f64>,
 }
 

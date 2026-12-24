@@ -137,12 +137,38 @@ doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00
   The delay lives in `charge_backoff` in `billing/config.toml`. Raising the number of attempts above three needs a word with Tess first, since the processor charges us per attempt.
 ```
 
-Prints the best hits first, and nothing when nothing is good enough. `--budget` limits the text of all hits together in
-characters (4000), `--limit` their number (10), `--per-source` the passages of one source (2).
+Prints the best hits first, and nothing when nothing is good enough. `--budget` limits the text of all hits together,
+`--limit` their number and `--per-source` the passages of one source. The defaults are those of the library:
 
-`--mode inject` is stricter, for context nobody asked for: a hit needs two words of the query that make up most of it.
-`--min-evidence <SHARE>` replaces the threshold of the mode with a share of the query from 0 to 1, where rare words weigh
-more than common ones.
+```console
+$ memoryd search -h
+Search documents, conversations and the graph
+
+Usage: memoryd search [OPTIONS] <QUERY>
+
+Arguments:
+  <QUERY>  A question or keywords
+
+Options:
+      --mode <MODE>           ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for [default: ask]
+      --budget <CHARS>        Most characters of text to return, all hits together [default: 4000]
+      --limit <N>             Most hits to return [default: 10]
+      --per-source <N>        Most passages of the same source [default: 8]
+      --min-evidence <SHARE>  How much of the query a hit must contain, from 0 to 1; replaces the threshold of the mode
+      --kind <KIND>           Only this kind; can be repeated [possible values: document, turn, entity]
+      --collection <NAME>     Only this collection; can be repeated
+      --after <TIME>          Only items from this time on: a date or an RFC 3339 time
+      --before <TIME>         Only items from before this time
+      --recent <N>            Add up to N of the most recently updated sources, whatever they are about
+      --store <FILE>          The store file [env: MEMORYD_STORE] [default: ./memory.db]
+      --json                  Print JSON: one document, or one per line for lists
+  -h, --help                  Print help (see more with '--help')
+```
+
+`--mode ask` is lenient, for a question somebody asked: a hit needs a good part of what the query says. `--mode inject` is
+strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words when the
+query is long. `--min-evidence <SHARE>` replaces the threshold of the mode with a share of the query from 0 to 1, where
+rare words weigh more than common ones.
 
 ```console
 $ memoryd search "card charge refunds" --min-evidence 0.9
@@ -442,7 +468,7 @@ $ memoryd --json add notes/work/pricing.md
 
 ```console
 $ memoryd --json search "price of a seat" --limit 1 --budget 60 --kind document
-{"reference":"doc:work/pricing.md#0","merged":[],"kind":"document","source":"work/pricing.md","title":"Pricing","heading":"Pricing","collection":null,"time":"2026-03-01T09:00:00.000Z","role":null,"author":null,"text":"# Pricing\n\nA seat costs 29 crowns a month.","truncated":true,"channels":["lexical"],"scores":{"fused":0.01721311475409836,"evidence":1.0,"similarity":null}}
+{"reference":"doc:work/pricing.md#0","merged":[],"kind":"document","source":"work/pricing.md","title":"Pricing","heading":"Pricing","collection":null,"time":"2026-03-01T09:00:00.000Z","role":null,"author":null,"text":"# Pricing\n\nA seat costs 29 crowns a month.","truncated":true,"channels":["lexical"],"scores":{"fused":0.175,"evidence":1.0,"similarity":null}}
 ```
 
 ```console
@@ -457,7 +483,7 @@ $ memoryd --json show work/pricing.md
 
 ```console
 $ memoryd --json open entity:Mira
-{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999921313201,"valid_from":"2026-12-24T06:59:37.468Z","last_seen":"2026-12-24T06:59:37.468Z","valid_to":null}]}
+{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999865704933,"valid_from":"2026-12-24T10:24:33.798Z","last_seen":"2026-12-24T10:24:33.798Z","valid_to":null}]}
 ```
 
 ```console
@@ -483,7 +509,7 @@ $ memoryd --json entity neighbors Mira --relation met --at 2026-03-02
 
 ```console
 $ memoryd --json entity history Mira met
-{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10130393397434563,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
+{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10119295437947415,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
 ```
 
 ```console

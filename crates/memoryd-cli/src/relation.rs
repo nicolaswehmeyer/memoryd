@@ -22,8 +22,10 @@ pub struct Declare {
     /// state: a newer fact replaces the older one; event: every fact counts and fades
     #[arg(value_parser = input::one_of::<RelationKind>(&["state", "event"]), hide_possible_values = true)]
     kind: RelationKind,
-    /// For events: days after which a fact counts half; 365 without it
-    #[arg(long, value_name = "DAYS")]
+    #[arg(long, value_name = "DAYS", help = format!(
+        "For events: days after which a fact counts half; {} without it",
+        RelationSpec::DEFAULT_HALF_LIFE_DAYS
+    ))]
     half_life: Option<f64>,
 }
 
