@@ -118,9 +118,11 @@ const RANKING: [Parameter; 9] = [
     },
 ];
 
+// Less than the default limit of 10. With as much, a long document could fill the whole result, and neither benchmark has
+// documents that would show it.
 const DELIVERY: [Parameter; 1] = [Parameter {
     name: "per_source",
-    grid: &[1.0, 2.0, 3.0, 4.0, 6.0, 10.0],
+    grid: &[1.0, 2.0, 3.0, 4.0, 6.0, 8.0],
     get: |s| s.per_source as f64,
     set: |s, value| s.per_source = value as usize,
 }];
