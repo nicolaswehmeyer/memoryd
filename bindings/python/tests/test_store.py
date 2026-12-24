@@ -7,7 +7,6 @@ from array import array
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
@@ -141,9 +140,10 @@ def test_turns_are_added_once(store: Store) -> None:
 
 
 def test_times_are_utc_with_milliseconds(store: Store) -> None:
+    summer = timezone(timedelta(hours=2))
     for number, (given, expected) in enumerate(
         [
-            (datetime(2026, 7, 1, 12, tzinfo=ZoneInfo("Europe/Oslo")), datetime(2026, 7, 1, 10, tzinfo=timezone.utc)),
+            (datetime(2026, 7, 1, 12, tzinfo=summer), datetime(2026, 7, 1, 10, tzinfo=timezone.utc)),
             (MARCH + timedelta(microseconds=999), MARCH),
             (
                 datetime(1969, 12, 31, 23, 59, 59, 999_500, tzinfo=timezone.utc),
@@ -356,7 +356,7 @@ def test_stats_and_languages(store: Store) -> None:
 
 def test_the_stub_describes_the_extension() -> None:
     stub = Path(memoryd.__file__).with_name("_native.pyi")
-    [described] = [node for node in ast.parse(stub.read_text()).body if isinstance(node, ast.ClassDef)]
+    [described] = [node for node in ast.parse(stub.read_text(encoding="utf-8")).body if isinstance(node, ast.ClassDef)]
     assert ast.get_docstring(described) == Store.__doc__
     methods = {node.name: node for node in described.body if isinstance(node, ast.FunctionDef)}
     public = {name for name in vars(Store) if not name.startswith("_")}

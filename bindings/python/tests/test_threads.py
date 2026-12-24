@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -82,21 +83,19 @@ def test_closing_waits_for_running_calls(path: Path) -> None:
         assert finish.wait(timeout=10)
         return text
 
-    store = Store.open(path, Options(redaction=redact))
-    with ThreadPoolExecutor() as pool:
+    with Store.open(path, Options(redaction=redact)) as store, ThreadPoolExecutor() as pool:
         write = pool.submit(store.put_document, Document("a", "x"))
         assert writing.wait(timeout=10)
         close = pool.submit(store.close)
-        while True:
-            try:
+        with pytest.raises(ClosedError):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
                 store.stats()
-            except ClosedError:
-                break
         assert not close.done()
         finish.set()
         assert write.result(timeout=10).added == 1
         close.result(timeout=10)
-    assert not path.with_name(path.name + "-wal").exists()
+        assert not path.with_name(path.name + "-wal").exists()
 
 
 def test_a_store_locked_by_another_writer_is_busy(path: Path) -> None:
