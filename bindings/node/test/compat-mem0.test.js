@@ -14,7 +14,7 @@ const { closing, folder } = require('./helpers')
 const CHAT = [
   { role: 'user', content: "I'm planning a trip. Any recommendations?" },
   { role: 'assistant', content: 'How about the coast? It is quiet in spring.' },
-  { role: 'user', content: 'I am not a big fan of the coast, but I love mountains.' },
+  { role: 'user', content: 'I never liked the coast, but I love mountains.' },
 ]
 const NOOR = { user_id: 'noor' }
 
@@ -329,6 +329,16 @@ test('changes at the same time are all kept, and none brings a deleted memory ba
   assert.deepEqual(Object.keys((await memory.get(id)).metadata), numbers)
   await Promise.allSettled([memory.update(id, 'Two'), memory.delete(id), memory.update(id, 'Three')])
   assert.equal(await memory.get(id), null)
+})
+
+test('the path can be the first argument, as in Python', async (t) => {
+  const path = join(folder(t), 'mem0.db')
+  const first = new Memory(path)
+  await first.add('Noor plays chess', { userId: 'noor' })
+  await first.close()
+  const second = closing(t, new Memory(path, { options: { redaction: 'off' } }))
+  assert.deepEqual(texts(await second.getAll({ filters: NOOR })), ['Noor plays chess'])
+  assert.throws(() => new Memory(path, { llm: {} }), UnsupportedError)
 })
 
 test('a store that cannot be opened is reported by the first call', async (t) => {

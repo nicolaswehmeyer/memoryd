@@ -106,7 +106,7 @@ test('the same calls return the same shapes as in mem0', async (t) => {
   const expected = await record(reference)
   assert.ok(expected.search.results.length > 0 && expected.addWithExtraction.results.length > 0)
 
-  const memory = closing(t, new Memory({ path: join(directory, 'memory.db'), extractor: () => FACTS }))
+  const memory = closing(t, new Memory(join(directory, 'memory.db'), { extractor: () => FACTS }))
   const actual = await record(memory)
   for (const name of Object.keys(expected)) assert.deepEqual(shape(actual[name]), shape(expected[name]), name)
 })

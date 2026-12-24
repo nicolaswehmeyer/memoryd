@@ -37,5 +37,7 @@ export function handlers(store: Store): Handlers {
 
 export const execute = (files: MemoryFiles) => files.execute({ command: 'view', path: '/memories' })
 
+export const byPath = new Memory('memory.db', { options: {} })
+
 // @ts-expect-error A setting of mem0.
 export const wrongSetting = new Memory({ llm: { provider: 'openai' } })

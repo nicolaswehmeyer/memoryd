@@ -41,7 +41,8 @@ class Memory {
   // One after the other, so that no text is embedded twice.
   #embedding = new Queue()
 
-  constructor(config = {}) {
+  constructor(pathOrConfig = {}, settings = {}) {
+    const config = typeof pathOrConfig === 'string' ? { ...settings, path: pathOrConfig } : pathOrConfig
     const { path, extractor, embedder, options, ...others } = config
     const unknown = Object.keys(others)
     // The setting of mem0 has the same name and no methods.

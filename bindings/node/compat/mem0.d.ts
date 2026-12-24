@@ -1,8 +1,8 @@
 /**
  * The interface of the open-source `Memory` of mem0 3.x: `import { Memory } from 'memoryd/compat/mem0'` replaces
  * `import { Memory } from 'mem0ai/oss'`. No model is called unless the caller passes one: messages are stored word for
- * word, one memory for each, and a search matches words. An `extractor` makes something else of the messages, and an
- * `embedder` adds the search by meaning.
+ * word apart from redacted secrets, one memory for each, and a search matches words. An `extractor` makes something
+ * else of the messages, and an `embedder` adds the search by meaning.
  */
 
 import type { Embedder, Options, Store } from '../index.js'
@@ -127,6 +127,8 @@ export interface HistoryRow {
 export declare class Memory {
   /** The store is opened in the background. The first call reports it when that fails. */
   constructor(config?: MemoryConfig)
+  /** With the path in front, as in Python. */
+  constructor(path: string, settings?: Omit<MemoryConfig, 'path'>)
 
   /** The same as the constructor. Throws an {@link UnsupportedError} for the settings of mem0. */
   static fromConfig(config: MemoryConfig): Memory
