@@ -104,7 +104,7 @@ class Memory:
         _refuse(timestamp=timestamp, memory_type=memory_type, prompt=prompt)
         addition = _Addition.of(messages, user_id, agent_id, run_id, metadata, expiration_date)
         extractor = _chosen(self._extractor, infer)
-        if extractor is None:
+        if extractor is None or not addition.messages:
             return self._engine.add_messages(addition)
         return self._engine.add_texts(addition, extractor(addition.messages))
 
@@ -232,7 +232,7 @@ class AsyncMemory:
         _refuse(timestamp=timestamp, memory_type=memory_type, prompt=prompt)
         addition = _Addition.of(messages, user_id, agent_id, run_id, metadata, expiration_date)
         extractor = _chosen(self._extractor, infer)
-        if extractor is None:
+        if extractor is None or not addition.messages:
             return await asyncio.to_thread(self._engine.add_messages, addition)
         texts = await asyncio.to_thread(extractor, addition.messages)
         if inspect.isawaitable(texts):

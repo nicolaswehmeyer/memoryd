@@ -73,7 +73,7 @@ class Memory {
     const entries = partitions.entries(partition, labelsOf(scope))
     const collection = partitions.collection(partition)
     let documents
-    if (extractor === undefined) {
+    if (extractor === undefined || texts.length === 0) {
       documents = texts.map(({ role, content }) => create(content, collection, { ...common, role }))
     } else {
       const memories = await extractor(texts)

@@ -227,6 +227,7 @@ test('an extractor makes the memories and the messages are kept', async (t) => {
     CHAT.map(({ content }) => content),
   )
   await memory.add('Word for word', { userId: 'noor', infer: false })
+  assert.deepEqual(await memory.add([{ role: 'system', content: 'x' }], { userId: 'noor' }), { results: [] })
   assert.equal(seen.length, 1)
   for (const { id } of (await memory.getAll({ filters: NOOR })).results) await memory.delete(id)
   await memory.deleteAll({ userId: 'noor' })

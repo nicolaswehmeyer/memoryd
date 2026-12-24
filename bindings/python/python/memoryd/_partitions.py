@@ -72,7 +72,7 @@ class Partitions:
         accept: Callable[[SourceInfo], bool] = lambda _: True,
         limit: int = UNLIMITED,
     ) -> list[SourceInfo]:
-        """The first ``limit`` sources in these partitions that are accepted, most recently updated first."""
+        """The accepted ones of the first ``limit`` sources in these partitions, most recently updated first."""
         collections = [self.collection(partition, kind) for partition in partitions for kind in kinds]
         # A filter without collections would let everything through.
         if not collections:

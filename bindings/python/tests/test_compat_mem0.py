@@ -342,6 +342,7 @@ def test_an_extractor_makes_the_memories_and_the_messages_are_kept(path: Path) -
         assert [turn.text for turn in memory.store.turns(source)] == [message["content"] for message in CHAT]
 
         memory.add("Word for word", user_id="noor", infer=False)
+        assert memory.add([{"role": "system", "content": "x"}], user_id="noor") == {"results": []}
         assert len(seen) == 1
         assert "Word for word" in texts(memory.get_all(filters=NOOR))
 
