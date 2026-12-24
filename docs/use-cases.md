@@ -1,7 +1,8 @@
 # Use cases
 
 Seven things memoryd can be used for today, each with a small example. The commands and programs run as shown, against
-version 0.1. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory.
+version 0.1. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The
+time of a document is that of its file, so yours will differ from the ones shown.
 
 The packages for Python and Node.js are built [from source](../bindings/python/README.md#install-from-source) until they
 are published.
@@ -17,14 +18,14 @@ memoryd --store project.db add tests/fixtures/notes/work --collection docs
 claude mcp add --scope project --transport stdio memoryd -- memoryd --store "$PWD/project.db" mcp
 ```
 
-The second command is for Claude Code, [other clients](mcp.md#client-configuration) have a file for it. With
+The second command is for Claude Code; [other clients](mcp.md#client-configuration) use a configuration file. With
 `--read-only` after `mcp` an agent can search and not change anything. Several agents can use one store, each with a
 server of its own.
 
 ## A personal assistant on the device
 
-An assistant can keep whole conversations, in the words that were used. The log can be passed again after every message:
-turns with a time are stored once. `context` gives the model the parts that belong to a question.
+An assistant can keep whole conversations word for word. The whole log can be passed again after every message: a turn
+with a time is stored only once. `context` gives the model the parts that belong to a question.
 
 ```python
 from datetime import datetime, timezone
@@ -54,7 +55,7 @@ user: No, I stay with my sister.
 ## A support or sales assistant with a store for each customer
 
 One file for each customer keeps their data apart, also in the statistics a search uses. A request to delete can concern
-one conversation or everything.
+one conversation or all data of a customer.
 
 ```python
 from pathlib import Path
@@ -117,7 +118,8 @@ may read the file.
 
 ## A store for an agent framework, without a server
 
-A LangGraph agent gets long-term memory from a `BaseStore`. This one is a file:
+A LangGraph agent gets long-term memory from a `BaseStore`. This one is a file. It needs LangGraph, which the extra
+`langgraph` installs; in `bindings/python` that is `uv pip install -e ".[langgraph]"`.
 
 ```python
 from memoryd import Store
@@ -154,25 +156,27 @@ I love climbing and chess.
 ## Edge and offline devices
 
 The command line tool is one program without a runtime, and the library builds into a Rust program. Neither needs a
-model or a network. A store can be copied while it is in use, and moved between systems as text:
+model or a network. A store can be copied while it is in use, and moved between systems as text. The sizes are those of
+the store from [the knowledge assistant](#an-internal-knowledge-assistant-on-premises-or-without-a-network) above, with
+its vectors:
 
 ```console
 $ memoryd backup copy.db | tail -1
-size           180 KiB
+size           224 KiB
 
 $ memoryd export notes.jsonl | tail -1
-size           184 KiB
+size           224 KiB
 
 $ memoryd --store other.db import notes.jsonl | tail -1
-size           184 KiB
+size           224 KiB
 ```
 
 There is no sync between devices. An import needs a new store, so two stores are not merged.
 
 ## Research notes in which every fact names its source
 
-A fact in the graph can point to the passage it was found in. So it can be checked later, and it goes when its source is
-deleted.
+A fact in the graph can point to the passage it was found in. So it can be checked later, and it is deleted together
+with its source.
 
 ```console
 $ memoryd --store research.db add tests/fixtures/notes/work/incident-march.md

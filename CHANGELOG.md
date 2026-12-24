@@ -30,7 +30,8 @@ The first version.
 - **Backup** while the store is in use, and export and import as JSON Lines.
 - **The command line tool `memoryd`**, with JSON output. The feature `models`, which is off by default, adds local models
   for search by meaning in English or about a hundred languages, and a reranker.
-- **An MCP server** over stdin and stdout, with six tools and a read-only mode.
+- **An MCP server** over stdin and stdout, with a read-only mode and six tools: `memory_search`, `memory_open`,
+  `memory_entity`, `memory_add`, `memory_observe` and `memory_forget`.
 - **Packages** for Python 3.11 or later and Node.js 22 or later.
 - **Interfaces of other libraries**: mem0 in Python and Node.js, a store for LangGraph, a retriever and a chat history
   for LangChain, a retriever for LlamaIndex, a session for the OpenAI Agents SDK, and Anthropic's memory tool.

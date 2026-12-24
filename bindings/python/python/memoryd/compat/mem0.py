@@ -1,8 +1,8 @@
 """The interface of the open-source ``Memory`` and ``AsyncMemory`` of mem0 2.x.
 
-``from memoryd.compat.mem0 import Memory`` replaces ``from mem0 import Memory``. No model is called unless the
-caller passes one: messages are stored word for word, one memory for each, and a search matches words. An ``extractor``
-makes something else of the messages, and an ``embedder`` adds the search by meaning.
+``from memoryd.compat.mem0 import Memory`` replaces ``from mem0 import Memory``. No model is called unless the caller
+passes one: messages are stored word for word apart from redacted secrets, one memory for each, and a search matches
+words. An ``extractor`` makes something else of the messages, and an ``embedder`` adds the search by meaning.
 """
 
 from __future__ import annotations

@@ -9,7 +9,7 @@ memoryd is long-term memory for AI agents in one local file. It stores three kin
 together:
 
 - **Documents**: notes, wiki pages, any Markdown or plain text, split into passages.
-- **Conversations**: turns of earlier sessions, kept verbatim.
+- **Conversations**: turns of earlier sessions, kept word for word apart from redacted secrets.
 - **A temporal knowledge graph**: entities and relations, each backed by observations that name their source and
   time, with validity intervals and decay.
 
@@ -20,7 +20,7 @@ with small models that run on the same machine.
 ## What it is not
 
 - Not an agent runtime. It does not decide what to remember; the caller does.
-- Not an extraction pipeline. It never rewrites what you store. Raw text is the source of truth and every derived
+- Not an extraction pipeline. It never rewrites what you store. Apart from the redaction of secrets, raw text is the source of truth, and every derived
   fact points back to it.
 - Not a hosted service.
 
@@ -99,7 +99,9 @@ prefix, where `/` separates the levels.
   it. This is documented behaviour of SQLite: [How To Corrupt An SQLite Database
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
-- On Unix new files are created with mode 0600. On Windows they get the permissions of their folder.
+- On Unix new files are created with mode 0600: stores, backups, and the exports of the command line tool and of the
+  Node.js package. The library itself and the Python package write an export to a writer of the caller. On Windows they
+  get the permissions of their folder.
 - Text index: FTS5 with columns `title`, `heading`, `body`, `exact`, `author`; tokenizer
   `unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'`. The additional token characters keep identifiers whole:
   `exact` holds them unsplit (paths, symbols, version numbers, error codes), so `parse_config` or `E0502` match as

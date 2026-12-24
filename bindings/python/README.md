@@ -1,9 +1,9 @@
 # memoryd for Python
 
 Long-term memory for AI agents in one local file. A store keeps documents, conversations and a temporal knowledge graph
-and searches them together. Text is stored verbatim, and nothing calls a model. A search returns nothing when no item
-contains enough of the query's words. The default threshold is lenient: one matching word can be enough, see the
-[weak spots](https://github.com/nicolaswehmeyer/memoryd#where-it-is-weak).
+and searches them together. Text is stored word for word, apart from keys and tokens, which are replaced, and nothing
+calls a model. A search returns nothing when no item contains enough of the query's words. The default threshold is
+lenient: one matching word can be enough, see the [limitations](https://github.com/nicolaswehmeyer/memoryd#limitations).
 
 This package is a typed mirror of the Rust library `memoryd`. It needs CPython 3.11 or later and has no dependencies.
 

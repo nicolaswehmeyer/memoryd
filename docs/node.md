@@ -35,7 +35,7 @@ import { Store, MemorydError } from 'memoryd'
 |---|---|---|
 | `Store.open(path, options?)` | `Store` | Opens a store, creating or upgrading the file. |
 | `Store.import(path, file, options?)` | `Store` | Creates a store from the export in `file`. |
-| `export(file)` | | Writes everything as JSON Lines to a new file. Never overwrites one. |
+| `export(file)` | | Writes everything as JSON Lines to a new file, as private as a store. Never overwrites one. |
 | `close()` | | Closes the store and reports what goes wrong. Waits for the calls made before, which end with their real results. |
 | `backup(path)` | | Writes a complete copy to a new file while the store is in use. Never overwrites one. |
 | `purge()` | `boolean` | Empties the write-ahead log after a deletion with `purged: false`. False when a reader still kept it. |
@@ -146,7 +146,7 @@ while the write waits for it on another thread. That has two consequences:
 
 A redaction function, an embedder and a reranker can read from the store that has called them and write to it. A write
 redacts everything before it begins, so a redaction function sees the store without the write it is called for; what it
-stores itself is passed to it as well, and it has to end that recursion. What a reranker writes is not part of the
+stores itself is passed to it as well, and it has to end that recursion. What a reranker writes does not affect the
 search that has called it. The exception is `Store.import`, which redacts within its transaction: a function that has
 opened the same file on its own can read it, and gets `BUSY` when it writes.
 
@@ -163,8 +163,8 @@ opened the same file on its own can read it, and gets `BUSY` when it writes.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
   (`NEWER_SCHEMA`). The schema version is 3: 2 came with metadata for turns, and with 3 the text index is built again
   once, which takes a moment in a large store. Exports have format version 2; version 1 can still be imported.
-- **Permissions.** On Unix a new store can only be read and written by its owner. On Windows it gets the permissions of
-  its folder.
+- **Permissions.** On Unix a new store, a backup and an export can only be read and written by their owner. On Windows
+  they get the permissions of their folder.
 
 ## Methods
 
@@ -418,10 +418,10 @@ type Reranker = (query: string, passages: Array<string>) => Array<number> | Prom
   finds nothing by its vector alone until the query or the store says how similar is similar enough, see
   `setMinSimilarity`. The right value depends on the embedding model: look at the similarity of texts that have nothing
   to do with each other and stay above it. A query vector of zeros is an error.
-- **Dates.** A time the query names, such as `in March 2026` or `two weeks ago`, prefers passages from then. `now` decides
-  what it means.
+- **Dates.** A time the query names, such as `in March 2026` or `two weeks ago`, prefers passages from then. `now`
+  decides what it means.
 - **Confidence.** `scores.confidence`, up to 0.5, estimates how likely a hit holds what was asked for, on a scale that
-  does not depend on the size of the store or on the model. The highest one of a result says how well the store knows
+  does not depend on the store's size or on the model. The highest one of a result says how well the store knows
   the subject; `context` returns it. `Query.minConfidence` leaves out what does not reach it, down to an empty result,
   for a caller who would rather hear nothing than something beside the point. It is off by default, because every value
   also loses answers: [design.md](design.md) has a table. With vectors 0.01 is a good first value.
@@ -606,6 +606,7 @@ differs. Neither needs another package.
 
 ```ts
 new Memory({ path?: string, extractor?, embedder?: Embedder, options?: Options })
+new Memory(path: string, { extractor?, embedder?: Embedder, options?: Options }?)
 new MemoryFiles(store: Store, collection?: string)
 ```
 

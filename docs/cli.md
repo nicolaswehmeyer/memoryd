@@ -26,7 +26,8 @@ Stores Markdown and text files. A directory is read recursively: files ending in
 hidden files and symbolic links. A file named directly can have any ending but must be UTF-8.
 
 The id is the path relative to the directory given, or the file name if the file itself was given; `--root` makes ids
-relative to another directory. The title is the first heading, the time is when the file was last changed.
+relative to another directory. The title is the first heading, and the time is when the file was last changed. The
+examples on this page show `2026-03-01 09:00` for the notes; yours will show the time of your files.
 
 ```console
 $ memoryd add notes | head -3
@@ -242,7 +243,7 @@ Prints a whole document as its text, or every turn of a conversation.
 $ memoryd show home/bread.md
 # Sourdough bread
 
-500 g flour, 350 g water, 100 g starter, 10 g salt. Mix, wait half an hour, fold four times in two hours. Leave it in the fridge overnight and bake for 45 minutes at 240 degrees, the first half with the lid on.
+500 g flour, 350 g water, 100 g starter, 10 g salt. Mix, wait half an hour, fold four times in two hours. Leave it overnight in the fridge and bake for 45 minutes at 240 degrees, the first half with the lid on.
 
 If the loaf is flat, the starter was too cold. Feed the starter every Sunday.
 ```
@@ -385,7 +386,8 @@ deleted 1 fact, 1 entity
 
 ### export
 
-Writes the whole store as JSON Lines to stdout or to a new file. An existing file is not overwritten.
+Writes the whole store as JSON Lines to stdout or to a new file. An existing file is not overwritten. On
+Unix only the owner can read the new file; on Windows it has the permissions of its folder.
 
 ```console
 $ memoryd export backup.jsonl
@@ -472,8 +474,9 @@ cargo install --locked --git https://github.com/nicolaswehmeyer/memoryd memoryd-
 ```
 
 The default build has neither these commands nor any network code. In a build with the feature, `models download` is the
-only command that uses the network: it gets the files from huggingface.co, each at a fixed revision, and compares their
-checksums. Everything else works offline, and a command that needs a missing model says so and downloads nothing.
+only command that uses the network: it gets the files over HTTPS from huggingface.co and the hosts it redirects to, each
+at a fixed revision, and compares their checksums. Nothing of a store is sent. A proxy in the environment is used.
+Everything else works offline, and a command that needs a missing model says so and downloads nothing.
 
 ```console
 $ memoryd models list

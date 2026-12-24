@@ -22,7 +22,8 @@ mem0.
 ## What differs everywhere
 
 - **No model of its own.** memoryd calls no language model and no embedding model. What you add is what is stored, word
-  for word. Facts written by a model need a model of yours, and so does the search by meaning.
+  for word, apart from the secrets named below. Facts written by a model need a model of yours, and so does the search
+  by meaning.
 - **Search matches words, unless you bring an embedder.** A question finds a memory that shares words with it. "What do
   you know about me?" shares none with "I love climbing". Names and concrete words work, and stems count: "climbs" finds
   "climbing". With an `embedder` the mem0 interface compares vectors too, and the retrievers through `to_query`. The
@@ -69,17 +70,18 @@ Hi, I'm Noor. I love climbing and chess. {'topic': 'hobbies'}
 import { Memory } from 'memoryd/compat/mem0' // was: from 'mem0ai/oss'
 
 const memory = new Memory()
-await memory.add("I'm not a big fan of the coast, but I love mountains.", { userId: 'noor' })
+await memory.add("I never liked the coast, but I love mountains.", { userId: 'noor' })
 const { results } = await memory.search('Which mountains?', { filters: { user_id: 'noor' } })
 console.log(results[0].memory)
 await memory.close()
 ```
 
 ```text
-I'm not a big fan of the coast, but I love mountains.
+I never liked the coast, but I love mountains.
 ```
 
-The store is the file `memory.db` in the current folder. Give another path to the constructor or in `MEMORYD_STORE`.
+The store is the file `memory.db` in the current folder. Another path goes to the constructor, as in `Memory("mem0.db")`
+and `new Memory('mem0.db')`, or into the variable `MEMORYD_STORE`.
 
 **The same:** the methods `add`, `search`, `get`, `get_all`, `update`, `delete`, `delete_all`, `history`, `reset` and
 `close`, their parameters, and the keys and types of what they return; `user_id`, `agent_id` and `run_id`, given to
