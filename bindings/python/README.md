@@ -79,6 +79,6 @@ as such.
 
 The complete reference is in [docs/python.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/python.md).
 
-## License
+## Licence
 
-MIT or Apache-2.0, at your option.
+MIT or Apache-2.0, at your option. `THIRD-PARTY-NOTICES` has the licences of what is compiled into the package.

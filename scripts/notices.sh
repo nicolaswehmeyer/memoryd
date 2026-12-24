@@ -1,34 +1,50 @@
 #!/usr/bin/env bash
-# Writes THIRD-PARTY-NOTICES, the licences of everything that is compiled into the program `memoryd`.
+# Writes the files THIRD-PARTY-NOTICES, the licences of everything that is compiled into the program `memoryd`, the
+# addon for Node.js and the extension for Python. Each has other dependencies and so a file of its own.
 #
-#   scripts/notices.sh           write the file
-#   scripts/notices.sh --check   fail if the file is not current
+#   scripts/notices.sh           write the files
+#   scripts/notices.sh --check   fail if one of them is not current
 #
 # It needs cargo-about, in the version that .github/workflows/ci.yml installs.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+raw=$(mktemp)
 new=$(mktemp)
-trap 'rm -f "$new"' EXIT
+trap 'rm -f "$raw" "$new"' EXIT
 
-# --offline: only the licence files inside the crates count, so that the result is the same everywhere.
-cargo fetch --locked
-cargo about generate --config about.toml --manifest-path crates/memoryd-cli/Cargo.toml \
-  --locked --offline --fail --output-file "$new" about.hbs
+# Writes or checks the file $2 for the crate with the manifest $1.
+notices() {
+  # --offline: only the licence files inside the crates count, so that the result is the same everywhere.
+  cargo fetch --locked --manifest-path "$1"
+  cargo about generate --config about.toml --manifest-path "$1" --locked --offline --fail --output-file "$raw" about.hbs
 
-# The text for a crate without a licence file of its own.
-if grep -n -B 20 '<copyright holders>' "$new" >&2; then
-  echo 'A licence has no copyright holder. Add the crate to about.toml.' >&2
-  exit 1
-fi
+  # A crate without a licence file gets a text with a placeholder. The crates of napi-rs are such, and the copyright line
+  # is that of the licence in their repository. It is filled in only where no other crate shares the text.
+  awk '
+    /^=+$/ { if (!header) others = 0; header = !header }
+    /^- / && !/^- napi(-[a-z-]+)? / { others = 1 }
+    !others { sub(/<year> <copyright holders>/, "2020-present LongYinan") }
+    { print }
+  ' "$raw" >"$new"
 
-if [ "${1:-}" = --check ]; then
-  if ! diff -u THIRD-PARTY-NOTICES "$new"; then
-    echo 'THIRD-PARTY-NOTICES is not current. Run scripts/notices.sh and commit the result.' >&2
+  if grep -n -B 20 '<copyright holders>' "$new" >&2; then
+    echo 'A licence has no copyright holder. Add the crate to about.toml.' >&2
     exit 1
   fi
-  echo 'THIRD-PARTY-NOTICES is current.'
-else
-  cat "$new" >THIRD-PARTY-NOTICES
-fi
+
+  if [ "$mode" != --check ]; then
+    cat "$new" >"$2"
+  elif diff -u "$2" "$new"; then
+    echo "$2 is current."
+  else
+    echo "$2 is not current. Run scripts/notices.sh and commit the result." >&2
+    exit 1
+  fi
+}
+
+mode=${1:-}
+notices crates/memoryd-cli/Cargo.toml THIRD-PARTY-NOTICES
+notices bindings/node/Cargo.toml bindings/node/THIRD-PARTY-NOTICES
+notices bindings/python/Cargo.toml bindings/python/THIRD-PARTY-NOTICES

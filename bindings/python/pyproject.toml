@@ -8,7 +8,7 @@ description = "Long-term memory for AI agents in one SQLite file: documents, con
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
-license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES"]
 keywords = ["memory", "agents", "sqlite", "search", "knowledge-graph"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -27,6 +27,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
+Homepage = "https://nicolaswehmeyer.github.io/memoryd/"
 Repository = "https://github.com/nicolaswehmeyer/memoryd"
 Issues = "https://github.com/nicolaswehmeyer/memoryd/issues"
 

@@ -16,7 +16,7 @@
     "url": "git+https://github.com/nicolaswehmeyer/memoryd.git",
     "directory": "bindings/node"
   },
-  "homepage": "https://github.com/nicolaswehmeyer/memoryd#readme",
+  "homepage": "https://nicolaswehmeyer.github.io/memoryd/",
   "bugs": "https://github.com/nicolaswehmeyer/memoryd/issues",
   "main": "index.js",
   "types": "index.d.ts",
@@ -32,7 +32,8 @@
     "index.d.ts",
     "binding.js",
     "LICENSE-APACHE",
-    "LICENSE-MIT"
+    "LICENSE-MIT",
+    "THIRD-PARTY-NOTICES"
   ],
   "engines": {
     "node": ">=22"
