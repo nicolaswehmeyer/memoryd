@@ -281,7 +281,7 @@ fn search_applies_its_filters() {
         ]
     );
     let document = ["doc:export.md#0"];
-    let turn = ["turn:standup#0"];
+    let turn = ["turn:standup#0", "turn:standup#1"];
     assert_eq!(references(&search(&["--kind", "document"])), document);
     assert_eq!(references(&search(&["--kind", "turn"])), turn);
     assert_eq!(references(&search(&["--collection", "work"])), turn);
@@ -291,7 +291,7 @@ fn search_applies_its_filters() {
         document
     );
     assert_eq!(search(&["--limit", "1"]).len(), 1);
-    assert_eq!(search(&["--kind", "document", "--kind", "turn"]).len(), 2);
+    assert_eq!(search(&["--kind", "document", "--kind", "turn"]).len(), 3);
     let characters: usize = search(&["--budget", "40"])
         .iter()
         .map(|hit| hit["text"].as_str().unwrap().chars().count())

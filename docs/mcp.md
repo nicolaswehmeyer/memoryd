@@ -23,8 +23,9 @@ Every tool returns text and the same result as `structuredContent`, with the typ
 of the text and in the field `notice`. This is a label, not a protection. A client that gives a model both untrusted
 text and powerful tools has to ask before it acts.
 
-The budget of `memory_search` limits the text of the hits, counted once; references, titles and scores come on top.
-`memory_open` returns complete items, however long they are.
+The text of `memory_search` has the hits by conversation and day or by document, the oldest first, with speakers,
+references, and the dates behind words such as `last week`. The budget limits this text. `hits` in the structured result
+are the same hits, best first, as they were stored. `memory_open` returns complete items, however long they are.
 
 `memory_observe` stores relations first, then entities, then facts. All facts are stored or none; when they are refused,
 the message says whether relations and entities were stored before. Naming an entity again replaces its name, kind and

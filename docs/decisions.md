@@ -71,6 +71,16 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 - **Reason:** the last connection to close moves the log into the database file, and one that was opened for reading
   cannot. In the other order a closed store leaves its last writes in `-wal`.
 
+### A store is closed through a shared reference
+
+- **Decision:** `Store::close(&self)` marks the store as closed, waits for the calls that are running, and closes the
+  connections. Later calls fail with `Error::Closed`. Closing again does nothing.
+- **Alternatives:** `close(self)`, as before.
+- **Reason:** a store is shared between threads, and in Node.js and Python nobody can prove that a handle is the last
+  one. Each binding had its own code to wait for running calls.
+- **Limit:** a model or a redaction hook that the store has called must not close it, because the close would wait for
+  the hook. Other calls from a hook fail instead of waiting.
+
 ### Files are private
 
 - **Decision:** the library creates the database file itself with mode 0600; SQLite gives its companions the same mode.
@@ -207,15 +217,57 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
   0.794 at 1.5, more than anything else without vectors. But only LongMemEval supports it, where the evidence is mostly
   in short messages of the user among long answers of an assistant. That is a property of the dataset.
 
-### A turn profits from its neighbours
+### The answer is found beside its question
 
-- **Decision:** a turn gets 0.2 (`Tuning::neighbour_weight`) of the score by words of the turn before or after it,
-  whichever is better. Only turns that have a word of the query themselves are looked at.
-- **Alternatives:** none; more or less of it.
-- **Reason:** an answer leaves out what its question said.
-- **Measured** without vectors: LoCoMo 0.769 / 0.616 / 0.480 / 0.682 without and 0.778 / 0.638 / 0.501 / 0.690 with it,
-  LongMemEval 0.806 / 0.818 / 0.674 / 0.726 and 0.827 / 0.818 / 0.674 / 0.729. With 0.35, nDCG@10 falls a little on
-  LongMemEval.
+- **Decision:** the turns before and after a hit get a share of its score, `0.5 * 200 / (200 + characters of the turn)`,
+  once and from the better hit (`Channel::Neighbours`). In `Mode::Ask` a turn that nothing else found becomes a hit this
+  way. In `Mode::Inject`, and with a threshold in the query, the share only changes the order.
+- **Alternatives:** none; a share of the score by words only and only for turns that have a word themselves; the same
+  share for turns of every length; only the turn after a hit; shares of 0.3 and 0.7; embedding a short turn together
+  with the one before it.
+- **Reason:** "How did the crew react to the new timetable?" can be answered by "With a shrug.", which shares no word
+  with the question and names nobody. Many questions of LoCoMo that a system with memories written by a model answered
+  and memoryd did not are of this kind. A long turn stands for itself, and giving it the same share puts the long
+  answers of an assistant in front of what the user said.
+- **Measured**, without and with it: LoCoMo by words 0.799 / 0.658 / 0.526 / 0.712 and 0.801 / 0.674 / 0.525 / 0.758,
+  with vectors 0.813 / 0.689 / 0.548 / 0.805 and 0.828 / 0.730 / 0.556 / 0.826. LongMemEval by words 0.840 / 0.813 /
+  0.677 / 0.727 and 0.831 / 0.832 / 0.700 / 0.783, with vectors 0.911 / 0.863 / 0.706 / 0.795 and 0.920 / 0.872 / 0.724
+  / 0.841. For the single-hop questions of LoCoMo with vectors, 4000 characters hold 0.903 of the evidence instead of
+  0.866. The same share for every length loses 0.034 of nDCG@10 on LongMemEval with vectors.
+- **Embedding the pair** instead of the short turn alone adds 0.010 in 4000 characters on LoCoMo on top of this, and
+  takes 0.013 of the sessions and 0.010 on LongMemEval. The vector of a turn would also depend on the one before it,
+  which can be deleted. Not adopted.
+- **What this does not solve:** a turn that says "she" or "that trip" and has nothing near it that names them. Finding
+  out who is meant takes a model.
+
+### Times such as `last week` are resolved
+
+- **Decision:** a turn that means days without naming them gets their dates as words in the index, and `render` shows
+  them. They are counted from the time of the turn, in the ten languages. The text is stored as it was said. The same
+  rules read the question.
+- **Alternatives:** none; the dates in the vector as well; the day of every turn in the index.
+- **Reason:** "What did Mira do to the hull in May 2026?" shares nothing with "repainted it last week" said on 20 May
+  2026, and a model that answers has to work the date out.
+- **Measured** on LoCoMo without vectors and without neighbours: 0.786 / 0.647 / 0.517 / 0.698 before and 0.799 / 0.658
+  / 0.526 / 0.712 with it, for its temporal questions 0.783 and 0.812 of the evidence among the first ten. LongMemEval
+  does not change beyond 0.006. With the dates in the vector as well, LoCoMo loses 0.007 of the evidence among the first
+  ten. The day of every turn in the index helps the words on LoCoMo by 0.003 and costs LongMemEval 0.005 to 0.014.
+- **Never a wrong date in silence:** what can mean two things gets none, such as `next Friday` said on a Monday or `last
+  Monday` said on a Wednesday. `Last week` gets everything from the Monday of the week before until yesterday, because
+  people mean either, and `two weeks ago` a week. Documents get none, because nobody knows when a sentence in them was
+  written. A quotation of somebody else, or a film called Yesterday, is read like the rest.
+
+### One text for a prompt
+
+- **Decision:** `Store::context` and `Store::render` write hits as text: by conversation and day, the oldest first, with
+  speakers and resolved dates, inside a budget that counts everything. The MCP server uses it.
+- **Alternatives:** leave it to the caller; the order of the ranking.
+- **Reason:** every caller needs it, and what is left out costs answers: a turn without its day cannot say when
+  something happened. The ranking decides what is in the text; for reading, the order of time is the one in which it
+  makes sense.
+- **Measured:** headings, speakers and dates take the place of some text. With vectors, 4000 characters then hold 0.813
+  of the evidence of LoCoMo and 0.831 of that of LongMemEval, instead of 0.826 and 0.841 for the bare texts, and of
+  0.815 and 0.835 with a date and a name in front of every hit.
 
 ### Lengths are compared with twenty words added
 
@@ -236,11 +288,11 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
   BM25 relative to the best possible score; looking up the similarity of what only words found, and the other way round.
 - **Reason:** the order alone does not say by how much the first is better than the second. Relative scores do, and do
   not depend on the scale of the model.
-- **Measured** with vectors, weighted sum and then RRF with `k = 5` and equal weights: LongMemEval 0.916 / 0.861 / 0.702
-  / 0.781 and 0.907 / 0.871 / 0.691 / 0.789, LoCoMo 0.815 / 0.698 / 0.548 / 0.805 and 0.805 / 0.704 / 0.536 / 0.815. The
-  weighted sum is better at putting evidence first and at finding every session. **RRF is slightly better at how much
-  comes back**, so it is the choice for a caller who reranks or passes everything on. `k = 60` was behind `k = 5` in
-  nDCG@10 on both with equal weights.
+- **Measured** with vectors, weighted sum and then RRF with `k = 5` and equal weights: LongMemEval 0.920 / 0.872 / 0.724
+  / 0.841 and 0.903 / 0.879 / 0.707 / 0.816, LoCoMo 0.828 / 0.730 / 0.556 / 0.826 and 0.813 / 0.729 / 0.543 / 0.839. The
+  weighted sum is better at putting evidence first and at finding every session. **RRF brings back slightly more in 4000
+  characters on LoCoMo** and less on LongMemEval, so it is worth a try for stores of short messages where the order does
+  not matter. `k = 60` was behind `k = 5` in nDCG@10 on both with equal weights.
 - **On documents** the choice makes little difference. Of the 59 questions of the main corpus that a document answers,
   58 are found among the first five and 54 in first place with the weighted sum, 58 and 53 with RRF. Of 20 questions
   about short memories, 18 and 15 are answered in first place. Without vectors both give the same.
@@ -249,16 +301,15 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 
 ### A time in the question is a preference
 
-- **Decision:** days, months and years that the query names, and in English also `yesterday`, `last month` or `two weeks
-  ago`, raise what is from then (`Channel::Dates`, weight 0.3). The preference fades within some weeks after the time,
-  and what is from before gets none. A fixed set of rules reads them, without a model.
+- **Decision:** days, months and years that the query names, and times such as `last month` or `two weeks ago`, raise
+  what is from then (`Channel::Dates`, weight 0.3). The preference fades within some weeks after the time, and what is
+  from before gets none. A fixed set of rules reads them, without a model.
 - **Alternatives:** none; a filter, which loses everything told at another time; weights from 0.1 to 0.5.
 - **Reason:** 13% of the questions of LoCoMo and 9% of those of LongMemEval name a time, and people tell things on the
   day they happen or a little later.
 - **Measured** with vectors on the 101 questions of LoCoMo that name a time: 0.780 / 0.661 / 0.475 / 0.741 without and
   0.870 / 0.736 / 0.535 / 0.841 with it. The 21 of LongMemEval do not change beyond one question. 0.5 gains more on
   LoCoMo and loses a session on LongMemEval.
-- **Limit:** times counted from now are only understood in English.
 
 ### No second search
 
@@ -295,12 +346,14 @@ ten, nDCG@10 of turns, and share of the evidence in 4000 characters. "With vecto
 
   | passages read | LongMemEval | LoCoMo | median time, long and short turns |
   |---:|---|---|---:|
-  | 0 | 0.916 / 0.861 / 0.702 / 0.781 | 0.804 / 0.688 / 0.540 / 0.792 | 0.7 ms |
-  | 20 | 0.932 / 0.881 / 0.726 / 0.797 | 0.812 / 0.725 / 0.626 / 0.793 | 34 and 12 ms |
-  | 50 | 0.941 / 0.895 / 0.735 / 0.819 | 0.806 / 0.748 / 0.639 / 0.819 | 54 and 22 ms |
+  | 0 | 0.920 / 0.872 / 0.724 / 0.841 | 0.828 / 0.730 / 0.556 / 0.826 | 0.7 ms |
+  | 20 | 0.928 / 0.888 / 0.730 / 0.813 | 0.813 / 0.755 / 0.640 / 0.826 | 34 and 12 ms |
+  | 50 | 0.937 / 0.898 / 0.736 / 0.822 | 0.818 / 0.761 / 0.644 / 0.844 | 54 and 22 ms |
 
-  LoCoMo is without the preference for dates here. `bge-reranker-v2-m3`, about 25 times as large, reaches 0.844 / 0.799
-  / 0.690 / 0.836 on LoCoMo, and with 0.920 / 0.855 / 0.682 / 0.733 loses on LongMemEval.
+  The gain is mostly in what comes first. In 4000 characters LongMemEval loses a little, because an answer without its
+  question looks poor to a reranker. `bge-reranker-v2-m3`, about 25 times as large, was tried before the neighbours were
+  added: 0.844 / 0.799 / 0.690 / 0.836 on LoCoMo, and with 0.920 / 0.855 / 0.682 / 0.733 no better than none on
+  LongMemEval.
 
 ### Confidence is a scale and no gate
 

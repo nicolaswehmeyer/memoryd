@@ -121,6 +121,10 @@ prefix, where `/` separates the levels.
 - Stemming through Snowball (`rust-stemmers`) for the store's configured languages; default English. A query term finds
   its stem and, from six characters on, longer words that start with it. Those count half. Identifiers go to `exact`
   unstemmed.
+- A turn that says `last week` or `two months ago` means days, counted from its own time. The index gets their dates as
+  words, so that "May 2026" finds "repainted the hull last week" said on the 20th. Only what has one meaning is
+  resolved: `next Friday` said on a Monday, `the last week` and `in two weeks` are left alone. The stored text is not
+  changed.
 - Stop words per language from a small built-in list; a query that consists only of stop words is searched by their
   stems.
 - Query terms that occur in more than a quarter of all passages are no evidence while a rarer term remains. They still
@@ -128,14 +132,11 @@ prefix, where `/` separates the levels.
 
 ## Retrieval
 
-`search` runs up to three channels, fuses them, and applies two weak preferences:
+`search` runs up to three channels, fuses them, applies two weak preferences, and looks beside the hits:
 
 1. **Lexical**: BM25 over the FTS index with column weights. The author of a turn is searched too, but the name alone is
-   no evidence for the turn. The best passages of conversations are scored again in what surrounds them:
-   - A long turn is one text in several pieces. It gets the score of the whole turn, with the words of all pieces and
-     their length, and the pieces with the words are returned.
-   - A turn gets a fifth of the score of the better one of its two neighbours, because an answer often leaves out the
-     words of its question.
+   no evidence for the turn. A long turn is one text in several pieces: it gets the score of the whole turn, with the
+   words of all pieces and their length, and the pieces with the words are returned.
 2. **Dense** (if the store has vectors and the caller passes a query vector): cosine similarity. The nearest passages
    are candidates of their own, whether or not they share a word with the query.
 3. **Graph**: entities named in the query are linked through aliases without a model. Their current facts count when the
@@ -145,8 +146,12 @@ prefix, where `/` separates the levels.
 4. **Recency**: the most recently updated sources, as a weak prior and, on request, as separate rows.
 5. **Dates**: when the query names a time, as in `on 8 June 2026`, `in March` or `two weeks ago`, passages from these
    days are preferred, and those of the following weeks a little, because things are told later than they happen. Names
-   of months are known in the languages of the store, times counted from now only in English. Nothing is left out for
-   its date; that is what the filter is for.
+   of months and times counted from now are known in the languages of the store. Nothing is left out for its date; that
+   is what the filter is for.
+6. **Neighbours**: the turns before and after a hit get a share of its score, half of it for a turn of 0 characters, a
+   quarter for one of 200, and less for a longer one. A short answer such as "With a shrug." says little without
+   its question and shares no word with it. In `Mode::Ask` such a turn becomes a hit even if no channel found it, unless
+   the query sets a threshold of its own.
 
 The length of a passage counts less in a store of short messages than in one of long texts: 20 words are added to every
 length before lengths are compared.
@@ -222,21 +227,37 @@ the fixtures stay below them too.
 
 Each passage has a `confidence` between 0.005 and 0.5, a function of its evidence and, where the store has a threshold,
 of its similarity. It was fitted on the development halves of the two benchmarks, and each fit also describes the other
-benchmark: of the hits with a confidence between 0.1 and 0.2, 14 to 19% held what was asked for, of those between 0.2
-and 0.4, 26 to 45%. Above one half it promised more than it kept, so it ends there.
+benchmark: of the hits with a confidence between 0.1 and 0.2, 15 to 20% held what was asked for, of those between 0.2
+and 0.4, 26 to 46%. Above one half it promised more than it kept, so it ends there.
 
 The highest confidence of a result says how well the store knows the subject. The table has the share of questions whose
 result stays below a value, with vectors, on the development halves:
 
 | highest confidence below | LongMemEval: answerable / unanswerable / unrelated | LoCoMo: answerable / adversarial / unrelated |
 |---:|---|---|
-| 0.05 | 0.06 / 0.20 / 0.62 | 0.14 / 0.15 / 0.94 |
-| 0.10 | 0.18 / 0.47 / 0.86 | 0.31 / 0.35 / 0.99 |
-| 0.20 | 0.38 / 0.80 / 0.95 | 0.53 / 0.63 / 1.00 |
+| 0.05 | 0.05 / 0.20 / 0.62 | 0.09 / 0.10 / 0.94 |
+| 0.10 | 0.18 / 0.47 / 0.86 | 0.27 / 0.32 / 0.99 |
+| 0.20 | 0.38 / 0.80 / 0.95 | 0.52 / 0.61 / 1.00 |
 
 It tells questions about something else apart. It hardly helps with questions that are nearly about something in the
 store, such as the adversarial ones of LoCoMo, which attribute what was said to the wrong person: these find the right
 passage, and only a reader can notice. So nothing is dropped for a low confidence. The caller decides what to do then.
+
+### What a model gets to read
+
+`Store::context` searches and returns one text for a prompt, and `Store::render` makes one of any hits. It is the same
+text the MCP server returns:
+
+```text
+## Coffee, Wednesday, 2026-05-20
+Olin: Is that a new boat?
+Mira: Repainted the hull last week [2026-05-11 to 2026-05-19].
+```
+
+The hits stand below the conversation and the day, or the document, they come from, the oldest first. Each turn has its
+speaker, turns that do not follow each other are separated by a line with `…`, and the days that words like `last week`
+mean stand behind them in brackets. The budget holds for all of it. Hits are chosen in the order of the search, so the
+best are in the text however old they are.
 
 `open_item(reference)` returns the item with its neighbours (the turn before and after, the surrounding passages).
 
@@ -278,6 +299,7 @@ store.set_min_similarity(Some(0.72))?;                                   // what
 let hits = store.search("what did we decide about retries")?;            // or a Query
 let hits = store.search(Query::new(question).vector(vector).budget(1200).mode(Mode::Ask))?;
 let hits = store.search_reranked(question, &reranker, 50)?;
+let prompt = store.context(question)?.text;                              // or store.render(hits, &Rendering::default())?
 let item = store.open_item(&hits[0].reference)?;
 let whole = store.document(id)?;           // or store.turns(id)
 
@@ -289,7 +311,7 @@ store.backup(path)?;                       // a complete copy while the store is
 store.export(writer)?;                     // JSON Lines, complete and re-importable
 Store::import(path, reader, options)?;
 store.stats()?;
-store.close()?;                            // like dropping it, but reports errors
+store.close()?;                            // like dropping it, but reports errors; later calls fail
 ```
 
 Rules for the API:
@@ -302,8 +324,9 @@ Rules for the API:
   setting is noticed. Types that carry data ignore them.
 - Errors are one enum with stable, documented variants. `InvalidInput` names its argument with a path such as
   `document.id`, which is part of the API. A storage error has a `kind()`. No panics on bad input.
-- `Store` is `Send + Sync`; reads do not block each other. A dense search waits only when it needs vectors that another
-  one is reading from the file at that moment.
+- `Store` is `Send + Sync`; reads do not block each other. `close` takes a shared reference, waits for the calls that
+  are running, and lets later ones fail with `Error::Closed`. A dense search waits only when it needs vectors that
+  another one is reading from the file at that moment.
 - The export has record types of its own and a format version, so that the API can change without the file format.
 - Sizes are in Unicode scalar values, times are UTC with millisecond precision (`i64` ms since the epoch in
   storage, RFC 3339 at the edges).

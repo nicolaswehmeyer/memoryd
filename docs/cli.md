@@ -166,6 +166,7 @@ Options:
       --after <TIME>              Only items from this time on: a date or an RFC 3339 time
       --before <TIME>             Only items from before this time
       --recent <N>                Add up to N of the most recently updated sources, whatever they are about
+      --context                   Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
       --store <FILE>              The store file [env: MEMORYD_STORE] [default: ./memory.db]
       --json                      Print JSON: one document, or one per line for lists
   -h, --help                      Print help (see more with '--help')
@@ -195,6 +196,20 @@ turn:leak#0  Kitchen leak  user  2026-04-14 19:02
 
 turn:leak#1  Kitchen leak  assistant  2026-04-14 19:03
   Then the drain hose of the dishwasher is the likely cause. Check the clamp where it meets the siphon.
+
+turn:leak#2  Kitchen leak  user  2026-04-14 19:04
+  The clamp was loose. Dry since an hour ago.
+```
+
+`--context` prints one text for a prompt instead of a list: the hits by conversation and day or by document, the oldest
+first, with speakers, and with the dates behind words such as `last week`. The budget then includes all of that.
+
+```console
+$ memoryd search "What is wrong with the dishwasher?" --kind turn --context
+## Kitchen leak, Tuesday, 2026-04-14
+user: There is water under the kitchen sink. It drips only when the dishwasher pumps.
+assistant: Then the drain hose of the dishwasher is the likely cause. Check the clamp where it meets the siphon.
+user: The clamp was loose. Dry since an hour ago.
 ```
 
 `--recent <N>` adds the most recently updated sources after the hits, whatever they are about.
@@ -277,7 +292,7 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         2
+schema         3
 size           196 KiB
 ```
 
@@ -381,7 +396,7 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         2
+schema         3
 size           196 KiB
 ```
 
@@ -401,7 +416,7 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         2
+schema         3
 size           196 KiB
 ```
 
@@ -421,7 +436,7 @@ facts          3
 edges          3
 vectors        0
 languages      english
-schema         2
+schema         3
 size           196 KiB
 ```
 
@@ -516,6 +531,7 @@ The shapes are the types of the library, whose documentation describes every fie
 | `add` | one line per file | `Stored` |
 | `import-chat` | one line per conversation | `Stored` |
 | `search` | one line per hit | `Hit` |
+| `search --context` | one document | `Context` |
 | `open` | one document | `Item` |
 | `show` | one document, or one line per turn | `Document` or `StoredTurn` |
 | `observe` | one document | `Observed` |
@@ -556,7 +572,7 @@ $ memoryd --json show work/pricing.md
 
 ```console
 $ memoryd --json open entity:Mira
-{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999937797865,"valid_from":"2026-12-24T14:38:35.284Z","last_seen":"2026-12-24T14:38:35.284Z","valid_to":null}]}
+{"kind":"entity","entity":{"id":"Mira","kind":null,"name":"Mira","aliases":[],"attrs":null,"merged":[]},"edges":[{"subject":"Mira","subject_name":"Mira","relation":"lives_in","object":{"value":"Port Ellery"},"object_name":null,"count":1,"weight":1.0,"valid_from":"2024-05-01T00:00:00.000Z","last_seen":"2024-05-01T00:00:00.000Z","valid_to":null},{"subject":"Mira","subject_name":"Mira","relation":"works_on","object":{"entity":"Heron"},"object_name":"Heron","count":1,"weight":0.9999999948567846,"valid_from":"2026-12-24T15:52:45.529Z","last_seen":"2026-12-24T15:52:45.529Z","valid_to":null}]}
 ```
 
 ```console
@@ -582,7 +598,7 @@ $ memoryd --json entity neighbors Mira --relation met --at 2026-03-02
 
 ```console
 $ memoryd --json entity history Mira met
-{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10105556874266769,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
+{"edge":{"subject":"Mira","subject_name":"Mira","relation":"met","object":{"entity":"Tess"},"object_name":"Tess","count":1,"weight":0.10101548930828663,"valid_from":"2026-03-02T00:00:00.000Z","last_seen":"2026-03-02T00:00:00.000Z","valid_to":null},"observations":[{"subject":"Mira","relation":"met","object":{"entity":"Tess"},"at":"2026-03-02T00:00:00.000Z","weight":1.0,"source":null}]}
 ```
 
 ```console
@@ -597,7 +613,7 @@ $ memoryd --json sources --limit 1
 
 ```console
 $ memoryd --json stats
-{"documents":41,"conversations":0,"turns":0,"passages":43,"entities":4,"observations":3,"edges":3,"vectors":0,"vector_model":null,"vector_dimension":null,"vector_min_similarity":null,"languages":["en"],"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"schema_version":2,"file_bytes":204800}
+{"documents":41,"conversations":0,"turns":0,"passages":43,"entities":4,"observations":3,"edges":3,"vectors":0,"vector_model":null,"vector_dimension":null,"vector_min_similarity":null,"languages":["en"],"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"schema_version":3,"file_bytes":204800}
 ```
 
 ```console

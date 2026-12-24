@@ -217,7 +217,7 @@ fn a_memory_is_added_found_opened_and_forgotten() {
     assert_eq!(found["notice"], NOTICE);
     // The answer comes with its question, below their conversation.
     assert_eq!(found["hits"].as_array().unwrap().len(), 3);
-    assert!(text.ends_with(
+    assert!(text.contains(
         "## Conversation, Monday, 2026-03-02\n\
          user (turn:chat#0): How often are payments retried?\n\
          assistant (turn:chat#1): Three times.\n"
