@@ -15,9 +15,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 scripts/check-tree.sh
 ```
 
-The bindings are packages of their own. Their READMEs have the commands:
-[bindings/node](../bindings/node/README.md), [bindings/python](../bindings/python/README.md). `npm run build` also writes
-`binding.js` and `index.d.ts`; commit both. `npm run typecheck` and `uv run --no-sync mypy` check the types.
+The bindings are packages of their own. Their READMEs have the commands: [bindings/node](../bindings/node/README.md),
+[bindings/python](../bindings/python/README.md). `npm run build` also writes `binding.js` and `index.d.ts`; commit both.
+`npm run typecheck` and `uv run --no-sync mypy` check the types.
 
 A change of dependencies is checked with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), and a change of a
 workflow with [actionlint](https://github.com/rhysd/actionlint):
@@ -27,11 +27,14 @@ cargo deny --all-features check
 actionlint
 ```
 
-`THIRD-PARTY-NOTICES` has the licences of everything that is compiled into the program. When `Cargo.lock` changes, write
-it again with `scripts/notices.sh`, which needs [cargo-about](https://github.com/EmbarkStudios/cargo-about), and commit
-it. CI fails if it is not current, also for the pull requests of Dependabot.
+`THIRD-PARTY-NOTICES` has the licences of everything that is compiled into the program, and each binding has such a file
+of its own. When a `Cargo.lock` changes, write them again with `scripts/notices.sh`, which needs
+[cargo-about](https://github.com/EmbarkStudios/cargo-about), and commit them. CI fails if one is not current, also for
+the pull requests of Dependabot.
 
-CI runs all of this on Linux, macOS and Windows.
+CI runs the tests of the library and the command line tool on Linux, macOS and Windows, and those of the bindings too.
+Everything else runs on Linux only: formatting, clippy, rustdoc, the checks of the tree, the versions and the notices,
+the minimum Rust version, the benchmark harness and cargo-deny. actionlint does not run in CI.
 
 ## Private data
 
@@ -46,11 +49,13 @@ Fixtures are invented. Never use text from a real store, not even a changed one.
 
 ## Benchmarks
 
-[docs/benchmarks.md](../docs/benchmarks.md) says what is measured and how to run it. The datasets are downloaded and never
-committed.
+[docs/benchmarks.md](../docs/benchmarks.md) says what is measured and how to run it. The datasets are downloaded and
+never committed.
 
-- Every number about quality or speed in the README and in `docs/` is written by the harness in `bench/`, together with
-  the commit, the settings and the machine. No number is typed or rounded by hand, and none is copied from elsewhere.
+- Every number about search quality or speed against the baseline in the README, on the project page and in
+  `docs/benchmarks.md` comes from a results file in `bench/results/`, which also has the commit, the settings and the
+  machine. The tables in `docs/benchmarks.md` are generated; the others are taken from them. None is copied from
+  elsewhere.
 - A change to search comes with the numbers before and after it, also when they get worse.
 - `crates/memoryd/tests/quality.rs` has floors for the fixtures. Do not lower one without saying why.
 
