@@ -98,8 +98,12 @@ pub(crate) fn index_ends<'a>(
     }
     for token in texts.into_iter().flat_map(tokens) {
         if token.kind == TokenKind::Plain && compound::is_long(&token.text) {
+            push(&mut out, &compound::reversed(&token.text));
+            // A stemmer can take the end of a compound for an ending, as in `Hafenfest`, so both forms are there.
             stems(&token.text, &languages, |stem| {
-                push(&mut out, &compound::reversed(stem));
+                if stem != token.text {
+                    push(&mut out, &compound::reversed(stem));
+                }
             });
         }
     }

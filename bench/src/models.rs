@@ -62,8 +62,7 @@ pub fn load(name: &str, folder: Option<PathBuf>) -> Result<LocalEmbedder> {
         };
         return Ok(LocalEmbedder::new(&folder, model, threads)?);
     }
-    let mut recipe = Recipe::new("own", Pooling::Mean);
-    recipe.id = name.to_owned().into();
+    let recipe = Recipe::new(name.to_owned(), Pooling::Mean);
     anyhow::ensure!(
         Path::new(name).join("model.onnx").exists(),
         "{name} is no model and no folder with one"

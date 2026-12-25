@@ -14,6 +14,8 @@ use crate::{Embedder, Error, Result, Store};
 const STEP: usize = 16;
 /// The longest pause after a failure.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// The shortest interval, so that no setting makes the worker run without a pause.
+const SHORTEST_INTERVAL: Duration = Duration::from_millis(10);
 
 /// When an [`EmbeddingWorker`] works.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +24,7 @@ pub struct WorkerOptions {
     /// milliseconds by default.
     pub delay: Duration,
     /// How often it looks for text that another process has stored, and the first pause after a failure, which then
-    /// doubles up to a minute. 5 seconds by default.
+    /// doubles up to a minute. 5 seconds by default. Less than 10 milliseconds counts as that much.
     pub interval: Duration,
 }
 
@@ -97,7 +99,7 @@ pub struct WorkerStatus {
 pub struct EmbeddingWorker {
     shared: Arc<Shared>,
     store: Arc<Store>,
-    thread: Option<JoinHandle<()>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl fmt::Debug for EmbeddingWorker {
@@ -153,7 +155,7 @@ impl EmbeddingWorker {
         Self {
             shared,
             store,
-            thread,
+            thread: Mutex::new(thread),
         }
     }
 
@@ -167,18 +169,18 @@ impl EmbeddingWorker {
         }
     }
 
-    /// Waits until everything that is stored now has a vector. Returns false after `patience`, or when the worker has
-    /// ended.
+    /// Waits until everything that is stored now has a vector. Returns false after `patience`, or as soon as the worker is
+    /// stopped or has ended.
     pub fn wait_until_idle(&self, patience: Duration) -> bool {
-        let deadline = Instant::now() + patience;
+        let begun = Instant::now();
         let writes = self.store.writes().now().writes;
         let mut progress = lock(&self.shared.status);
         loop {
             if progress.status.is_idle && progress.seen >= writes {
                 return true;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() || progress.has_ended {
+            let left = patience.saturating_sub(begun.elapsed());
+            if left.is_zero() || progress.has_ended || progress.is_stopped {
                 return false;
             }
             progress = self
@@ -190,21 +192,29 @@ impl EmbeddingWorker {
         }
     }
 
-    /// Ends the thread after the step it is in. Dropping the worker does the same.
-    pub fn stop(self) {}
-}
-
-impl Drop for EmbeddingWorker {
-    fn drop(&mut self) {
+    /// Ends the thread after the step it is in, and returns what it has done. Whoever waits for the worker stops waiting.
+    /// Dropping the worker does the same.
+    ///
+    /// Called by the model itself it only asks for the end, because the step cannot wait for itself.
+    pub fn stop(&self) -> WorkerStatus {
         lock(&self.shared.status).is_stopped = true;
+        self.shared.changed.notify_all();
         self.store.writes().interrupt();
-        if let Some(thread) = self.thread.take()
+        let thread = lock(&self.thread).take();
+        if let Some(thread) = thread
             // The model may hold the last handle to the worker. A thread cannot wait for itself.
             && thread.thread().id() != thread::current().id()
         {
             // A model that panicked has said so already.
             let _ = thread.join();
         }
+        self.status()
+    }
+}
+
+impl Drop for EmbeddingWorker {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -220,7 +230,8 @@ impl Drop for Ending<'_> {
 
 fn run(shared: &Shared, store: &Store, embedder: &dyn Embedder, options: &WorkerOptions) {
     let _ending = Ending(shared);
-    let mut pause = options.interval;
+    let interval = options.interval.max(SHORTEST_INTERVAL);
+    let mut pause = interval;
     loop {
         // Taken before the look at `is_stopped`, so that a stop right after it ends the wait below.
         let now = store.writes().now();
@@ -234,14 +245,14 @@ fn run(shared: &Shared, store: &Store, embedder: &dyn Embedder, options: &Worker
                     writes: now.writes + steps,
                     ..now
                 };
-                pause = options.interval;
+                pause = interval;
                 let mut progress = lock(&shared.status);
                 progress.status.last_error = None;
                 progress.status.is_idle = true;
                 progress.seen = now.writes;
                 drop(progress);
                 shared.changed.notify_all();
-                if store.writes().wait_for_next(now, options.interval) {
+                if store.writes().wait_for_next(now, interval) {
                     store.writes().sleep(now, options.delay);
                 }
             }
@@ -252,7 +263,7 @@ fn run(shared: &Shared, store: &Store, embedder: &dyn Embedder, options: &Worker
                 progress.status.is_idle = false;
                 drop(progress);
                 store.writes().sleep(now, pause);
-                pause = (pause * 2).min(LONGEST_PAUSE);
+                pause = pause.saturating_mul(2).min(LONGEST_PAUSE);
             }
         }
     }

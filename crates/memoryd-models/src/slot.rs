@@ -1,7 +1,7 @@
 //! Something large that is loaded when it is needed and let go when nobody has needed it for a while.
 
 use std::ops::Deref;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -99,8 +99,14 @@ impl<T: Send + Sync + 'static> Slot<T> {
         })
     }
 
+    /// False while it is still being loaded.
     pub(crate) fn is_loaded(&self) -> bool {
-        self.shared.lock().value.is_some()
+        match self.shared.state.try_lock() {
+            Ok(state) => state.value.is_some(),
+            Err(TryLockError::Poisoned(state)) => state.into_inner().value.is_some(),
+            // Only a load holds the lock for longer than a moment.
+            Err(TryLockError::WouldBlock) => false,
+        }
     }
 
     /// Lets go of the value now. Whoever is using it keeps it until they are done.

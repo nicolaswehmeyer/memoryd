@@ -48,9 +48,9 @@ pub struct Recipe {
 
 impl Recipe {
     /// A model that wants nothing in front of a text.
-    pub fn new(id: &'static str, pooling: Pooling) -> Self {
+    pub fn new(id: impl Into<Cow<'static, str>>, pooling: Pooling) -> Self {
         Self {
-            id: Cow::Borrowed(id),
+            id: id.into(),
             pooling,
             before_question: Cow::Borrowed(""),
             before_passage: Cow::Borrowed(""),
@@ -59,9 +59,13 @@ impl Recipe {
     }
 
     /// Sets [`before_question`](Self::before_question) and [`before_passage`](Self::before_passage).
-    pub fn prefixes(mut self, question: &'static str, passage: &'static str) -> Self {
-        self.before_question = Cow::Borrowed(question);
-        self.before_passage = Cow::Borrowed(passage);
+    pub fn prefixes(
+        mut self,
+        question: impl Into<Cow<'static, str>>,
+        passage: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        self.before_question = question.into();
+        self.before_passage = passage.into();
         self
     }
 

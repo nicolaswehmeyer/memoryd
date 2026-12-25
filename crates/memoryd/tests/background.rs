@@ -145,8 +145,9 @@ fn it_ends_with_the_store_and_at_once_when_it_is_stopped() {
     let (store, toy, worker, _directory) = started(Toy::default(), slowly.clone());
     assert!(worker.wait_until_idle(PATIENCE));
     let start = Instant::now();
-    worker.stop();
+    assert_eq!(worker.stop().embedded, 0);
     assert!(start.elapsed() < PATIENCE);
+    assert_eq!(worker.stop(), worker.status());
     store
         .put_turns("a", &[turn("user", day(1), "The boat is red.")])
         .unwrap();
@@ -185,4 +186,29 @@ fn a_change_during_the_model_is_not_lost() {
         .search(Query::new("x").vector(vec![1.0, 1.0]))
         .unwrap();
     assert!(hits[0].scores.similarity.unwrap() > 0.99);
+}
+
+#[test]
+fn a_stop_ends_the_wait_of_another_thread() {
+    let toy = Toy {
+        is_broken: true.into(),
+        ..Toy::default()
+    };
+    let forever = WorkerOptions::default().interval(Duration::MAX);
+    let (store, toy, worker, _directory) = started(toy, forever);
+    store
+        .put_turns("a", &[turn("user", day(1), "The boat is red.")])
+        .unwrap();
+    while toy.calls.load(Ordering::Relaxed) == 0 {
+        store
+            .put_turns("b", &[turn("user", day(1), "Again.")])
+            .unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| worker.wait_until_idle(Duration::MAX));
+        thread::sleep(Duration::from_millis(20));
+        worker.stop();
+        assert!(!waiting.join().unwrap());
+    });
 }

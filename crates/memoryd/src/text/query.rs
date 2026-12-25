@@ -212,7 +212,9 @@ fn add_compounds(term: &mut Term, word: &str, min: usize, languages: &[Language]
         reach: Reach::Part,
     };
     let start = compound::first_part(word);
-    let mut parts = vec![start.to_owned()];
+    let is_long = start.chars().count() >= min;
+    let start = if is_long { start } else { word };
+    let mut parts = vec![start.to_owned(), compound::reversed(word)];
     for language in languages.iter().filter(|language| language.joins_words()) {
         parts.push(compound::reversed(&language.stem(word)));
     }

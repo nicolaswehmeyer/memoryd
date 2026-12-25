@@ -18,9 +18,10 @@ fn notes(languages: &[Language], notes: &[(&str, &str)]) -> Fixture {
     fixture
 }
 
-const CELLAR: [(&str, &str); 3] = [
+const CELLAR: [(&str, &str); 4] = [
     ("contract", "Der Mietvertrag läuft bis September."),
     ("key", "Der Kellerschlüssel hängt am Haken."),
+    ("fair", "Das Hafenfest beginnt um zehn."),
     ("crown", "Die Krone am Zahn oben links ist neu."),
 ];
 
@@ -33,6 +34,8 @@ fn a_word_is_found_in_the_compounds_it_is_part_of() {
         ("Miete", "contract"),
         ("Schlüssel", "key"),
         ("Keller", "key"),
+        ("Fest", "fair"),
+        ("Hafen", "fair"),
     ] {
         assert_eq!(fixture.references(word), [format!("doc:{id}#0")], "{word}");
         // A part of a word is not the word: alone it brings nothing up that nobody asked for.
