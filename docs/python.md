@@ -36,6 +36,7 @@ in the package, so an editor or `help(memoryd.Store)` shows this reference too. 
 | `purge()` | `bool` | Empties the write-ahead log after a deletion with `purged=False`. False when a reader still kept it. |
 | `stats()` | `Stats` | Counts and sizes. |
 | `set_languages(languages)` | | Changes the languages and builds the text index again if they differ. |
+| `set_typeahead(on)` | | Builds or removes the index that mode `typeahead` needs. |
 | `set_passage_sizes(sizes)` | | Changes the sizes text is split into from now on. |
 
 `import_` ends with an underscore because `import` is a keyword. A store is a context manager:
@@ -63,6 +64,7 @@ Options(
     languages: Sequence[Language] = ...,
     redaction: Literal["default", "off"] | Callable[[str], str] = "default",
     busy_timeout: float = ...,
+    embed_hints: bool = False,
     tuning: Tuning = Tuning(),
 )
 Tuning(
@@ -77,11 +79,15 @@ Tuning(
     max_query_terms: int = ...,
     max_matches: int = ...,
     min_prefix_chars: int | None = ...,
+    min_part_chars: int | None = ...,
     prefix_weight: float = ...,
+    part_weight: float = ...,
     min_collection: int = ...,
     evidence_terms: int = ...,
     ask_gate: float = ...,
     inject_gate: float = ...,
+    inject_gate_short: float = ...,
+    short_passage: int = ...,
     inject_min_terms: int = ...,
     ask_similarity: float | None = ...,
     inject_similarity: float | None = ...,
@@ -104,6 +110,7 @@ ColumnWeights(
     body: float = ...,
     exact: float = ...,
     author: float = ...,
+    hints: float = ...,
 )
 Language = Literal["da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
 Stats(
@@ -116,10 +123,12 @@ Stats(
     observations: int,
     edges: int,
     vectors: int,
+    hints: int,
     vector_model: str | None,
     vector_dimension: int | None,
     vector_min_similarity: float | None,
     languages: list[Language],
+    typeahead: bool,
     passage_sizes: PassageSizes,
     schema_version: int,
     file_bytes: int,
@@ -128,7 +137,7 @@ Stats(
 
 `Tuning`, `PassageSizes` and `ColumnWeights` are experimental and can change in any release. The passage sizes belong to
 the store: the option is used when the file is created, `set_passage_sizes` changes them later. `min_prefix_chars=None`
-turns prefixes off.
+turns prefixes off, and `min_part_chars=None` the parts of compounds.
 
 A **redaction function** gets every text before it is stored and returns what to store. When it raises, nothing is
 stored and the exception reaches the caller of the write unchanged. When it returns something else than a string, the
@@ -151,8 +160,9 @@ opened the same file on its own can read it, and gets a `BusyError` when it writ
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
-  (`NewerSchemaError`). The schema version is 3: 2 came with metadata for turns, and with 3 the text index is built
-  again once, which takes a moment in a large store. Exports have format version 2; version 1 can still be imported.
+  (`NewerSchemaError`). The schema version is 5: 2 came with metadata for turns, 4 with hints and 5 with keys of
+  turns. The text index of an older store is built again once, which takes a moment in a large store. Exports have
+  format version 3; versions 1 and 2 can still be imported.
 - **Permissions.** On Unix a new store and a backup can only be read and written by their owner. On Windows they get the
   permissions of their folder. `export` writes to a file object, whose file has the permissions you opened it with.
 
@@ -164,14 +174,25 @@ opened the same file on its own can read it, and gets a `BusyError` when it writ
 |---|---|---|
 | `put_document(document)` | `Stored` | Stores a document, replacing the one with the same id. Unchanged passages keep their reference, vector and observations. |
 | `put_documents(documents)` | `list[Stored]` | Stores several documents in one transaction, all or none. Faster than one call for each. |
-| `put_turns(conversation, turns)` | `Stored` | Adds turns to a conversation, given by id or as a `Conversation`. A turn with a `time` that is already stored is not added again. |
+| `put_turns(conversation, turns)` | `Stored` | Adds turns to a conversation, given by id or as a `Conversation`. A turn with a `time` or a `key` that is already stored is not added again. |
+| `replace_turns(conversation, turns)` | `Stored` | Makes a conversation consist of exactly these turns. |
 | `delete_source(id)` | `Deleted` | Deletes a document or conversation and everything derived from it. |
 | `delete_turn(reference)` | `Deleted` | Deletes a single turn and everything derived from it. The others keep their references. |
 | `document(id)` | `Document` | A whole document as it is stored. Storing it again changes nothing. |
 | `turns(conversation)` | `list[StoredTurn]` | Every turn of a conversation in order. |
+| `turn(conversation, key)` | `StoredTurn` | The turn that was stored with this `key`. |
 | `source(id)` | `SourceInfo` | The document or conversation with this id. |
 | `collections(filter)` | `list[CollectionInfo]` | The collections in use and how many sources each has, by name. |
 | `sources(filter, limit)` | `list[SourceInfo]` | Sources that pass the filter, most recently updated first. `Filter()` lets all through. |
+
+### Hints
+
+| Method | Result | |
+|---|---|---|
+| `put_hints(hints)` | `int` | Attaches text that is searched and never returned, all or none. Returns how many were not stored like this already. |
+| `delete_hints(targets)` | `Deleted` | Removes the hints of these targets. |
+| `hint(target)` | `str \| None` | The hints of a passage, a turn or a source, `None` without any. |
+| `pending_hints(filter, limit)` | `list[PendingHint]` | Passages and turns without hints of their own, those of the oldest sources first. |
 
 ### Search
 
@@ -187,7 +208,7 @@ opened the same file on its own can read it, and gets a `BusyError` when it writ
 
 | Method | Result | |
 |---|---|---|
-| `pending_vectors(limit)` | `list[PendingVector]` | Passages without a vector, oldest first. |
+| `pending_vectors(limit)` | `list[PendingVector]` | Passages without a vector, or with one that is out of date, oldest first. |
 | `embed_pending(embedder)` | `int` | Gives every passage without a vector one, and returns how many there were. |
 | `put_vectors(model, vectors)` | | Stores vectors. The first call decides model and dimension. |
 | `clear_vectors()` | `int` | Removes all vectors and returns how many there were. |
@@ -243,6 +264,7 @@ Turn(
     author: str | None = None,
     time: datetime | None = None,
     metadata: Any = None,
+    key: str | None = None,
 )
 Stored(
     *,
@@ -250,6 +272,7 @@ Stored(
     created: bool,
     references: list[str],
     added: int,
+    changed: int,
     unchanged: int,
     removed: int,
     observations_removed: int,
@@ -261,6 +284,7 @@ Deleted(
     passages: int,
     turns: int,
     vectors: int,
+    hints: int,
     observations: int,
     entities: int,
     purged: bool,
@@ -294,6 +318,51 @@ Filter(
 ItemKind = Literal["document", "turn", "entity"]
 ```
 
+A `key` is an id you have for a turn, unique within its conversation. A turn that is stored again under its key is
+recognised by it. When its content is another one, it is replaced and keeps its reference, counted in `Stored.changed`,
+and the text, the vector, the hints and the observations it had are gone. `replace_turns` is for a log that is kept
+elsewhere and was edited, shortened or rewritten there. What is the same stays, and stored turns that are not given are
+deleted:
+
+```python
+store.put_turns("chat", [Turn("user", "Tuesday works.", key="a"), Turn("user", "Bring the maps.", key="b")])
+store.replace_turns("chat", [Turn("user", "Friday works.", key="a")])  # changed=1, removed=1
+store.turn("chat", "a").text  # "Friday works."
+```
+
+References say in which order turns came. So when a new turn stands before stored ones, those behind it are stored again
+under new references.
+
+### Hints
+
+```python
+Hint(target: Origin, text: str)
+PendingHint(
+    *,
+    reference: str,
+    title: str | None,
+    heading: str,
+    role: str | None,
+    author: str | None,
+    text: str,
+)
+```
+
+Hints are words that help to find an item: synonyms, keywords, or the questions it answers, written by your application
+or by a model. `Origin` is the type the knowledge graph uses too: `ItemOrigin` for a passage or a turn, or
+`SourceOrigin` for a source, whose hints count for all of it.
+
+```python
+store.put_document(Document("trip", "We take the 7:40 from platform 3."))
+store.put_hints([Hint(ItemOrigin("doc:trip#0"), "train departure, railway station")])
+[hit] = store.search("When does the train leave?")  # hit.text is that of the document
+```
+
+They are searched like the text and count as evidence, and no hit, item or context has them; `hint` and an export do.
+They go with the text they belong to. To write them in the background, ask `pending_hints` for a few, store something
+for each, and go on until there are none; an empty text says that there is nothing to add. With `Options.embed_hints`
+they are part of the text to embed. That is not recorded in the file, so open the store the same way everywhere.
+
 ### Search
 
 ```python
@@ -307,6 +376,8 @@ Query(
     per_source: int = ...,
     filter: Filter = Filter(),
     recent: int = 0,
+    recent_collections: Sequence[str] = (),
+    metadata: bool = False,
     channels: Channels = Channels(),
     fusion: Fusion = WeightedFusion(),
     min_evidence: float | None = None,
@@ -314,7 +385,7 @@ Query(
     min_confidence: float | None = None,
     now: datetime | None = None,
 )
-Mode = Literal["ask", "inject"]
+Mode = Literal["ask", "inject", "typeahead"]
 Channels(
     *,
     lexical: bool = True,
@@ -349,9 +420,13 @@ Hit(
     title: str | None,
     heading: str | None,
     collection: str | None,
+    store: str | None,
     time: datetime | None,
     role: str | None,
     author: str | None,
+    key: str | None,
+    source_metadata: Any,
+    turn_metadata: Any,
     text: str,
     truncated: bool,
     channels: list[Channel],
@@ -395,6 +470,7 @@ StoredTurn(
     time: datetime | None,
     text: str,
     metadata: Any,
+    key: str | None,
 )
 EntityItem(
     *,
@@ -449,6 +525,15 @@ match store.open_item(reference):
 - **Neighbours.** An answer often shares no word with the question that asks for it. So mode `ask` also returns the turn
   before or after a hit, with the channel `neighbours` and `scores.evidence` `None`, unless the query has
   `min_evidence`, `min_similarity` or `min_confidence`. Switch the channel `neighbours` off to get none.
+- **Metadata.** With `metadata=True` hits come with the metadata of their source and of their turn, so that nobody has
+  to ask for each. It costs under 0.05 ms per query, but it adds to the size of the result and does not count for the
+  budget.
+- **Recent sources.** `recent` adds the sources updated last after the hits, whatever they are about. Those in one of
+  the `recent_collections`, or below it, come first, and others fill up what is left.
+- **Typeahead.** Mode `typeahead` is for somebody who is typing: every word of the query is the start of a word, and a
+  hit has them all, in its text, its title or its author. Titles come first. Vectors, channels and thresholds have no
+  effect, filters and limits do; `per_source=1` gives one hit per source. It needs an index that a store has only after
+  `set_typeahead(True)` and that makes the file 25 to 31% larger; without it the search raises `InvalidInputError`.
 - **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
   before them when the query asks for nothing else, and after them otherwise.
 
@@ -469,6 +554,31 @@ gap between turns. Days that words such as `last week` mean follow in brackets, 
 `render` does the same with hits you have, for example reranked ones; search for them with `Query.for_context()`, which
 leaves the budget to `render`. The text is data and not instructions, and the prompt has to say so.
 
+### Several stores
+
+```python
+Federation(stores: Mapping[str, Store], *, statistics: Statistics | None = None)
+Statistics = Literal["separate", "shared"]
+```
+
+A `Federation` searches several open stores as one. It has `search`, `search_reranked`, `context` and `render` like a
+store, and only reads. `Hit.store` says which store a hit is from.
+
+```python
+stores = Federation({"shared": shared, "private": private})
+hits = stores.search("harbour fair")
+```
+
+The budget and the limit count for the whole result, `per_source` for each store. Between equally good hits the store
+that stands first wins. The stores are closed on their own, and a call after one of them was closed raises
+`ClosedError`. Inside a reranker, `close` of each of them raises `CloseInCallError`.
+
+With `"separate"`, the default, every store is ranked by its own numbers, so its hits say nothing about the others. With
+`"shared"` words are counted over all stores together, and the order is about that of a single store with everything in
+it. **But then the order of the hits of one store depends on what the others contain, and whoever sees them can learn
+how common a word is there. Use it only for stores that all readers of the result may read.** They need the same
+languages.
+
 ### Vectors
 
 ```python
@@ -487,7 +597,20 @@ PendingVector(
     role: str | None,
     author: str | None,
     text: str,
+    hints: str | None,
     text_to_embed: str,
+)
+EmbeddingWorker.start(store: Store, embedder: Embedder, options: WorkerOptions | None = None) -> EmbeddingWorker
+WorkerOptions(
+    *,
+    delay: float = ...,
+    interval: float = ...,
+)
+WorkerStatus(
+    *,
+    embedded: int,
+    is_idle: bool,
+    last_error: str | None,
 )
 ```
 
@@ -523,7 +646,98 @@ that called the store, and other Python threads run meanwhile. Its `model` has t
 vectors, because a store takes those of one model only. The same text should give the same vector, and the reranker the
 same scores for the same input, or two equal searches can differ. The reranker gets the best passages in one call, and
 only the order of its scores counts. What either of them raises is passed on unchanged; another number of results than
-expected is a `ModelError`.
+expected is a `ModelError`. An embedder can also have a `min_similarity`. It is recorded as by `set_min_similarity`,
+together with the first vectors, in a store that has none yet.
+
+**In the background.** An `EmbeddingWorker` does the same by itself, so that writing a turn does not wait for a model:
+
+```python
+with EmbeddingWorker.start(store, embedder) as worker:
+    store.put_turns("standup", [Turn("user", "The export is slow again.")])
+    worker.wait_until_idle(60)  # Nobody has to wait for it; a test may.
+```
+
+It embeds what is pending in small steps, and until then the text is found by its words. The embedder is called in a
+thread of the worker. `delay` is how long it waits after a write for more of them, 0.2 seconds by default, and
+`interval` how often it looks for text that another process has stored, 5 seconds by default. `status()` says what it
+has done. When the model fails, `last_error` says why, and it tries again later. It ends with `stop()`, which waits for
+the step it is in and returns the last status, at the end of a `with` block, when the store is closed, and when the
+interpreter exits, which waits for that step too. Inside its embedder, `stop()` only asks for the end, and `close` of
+the store raises `CloseInCallError`. The embedder must not wait for another thread that stops the worker, as with
+`close`.
+
+### Models on the same machine
+
+The package `memoryd` has no model. `memoryd-models` is a package of its own with small ones that run on the CPU;
+[bindings/python-models](../bindings/python-models/README.md) has the installation and the sizes. It contains no SQLite.
+
+```python
+from memoryd_models import LocalEmbedder, LocalReranker, download
+
+download("multilingual")
+download("reranker")
+embedder = LocalEmbedder("multilingual")
+reranker = LocalReranker("reranker")
+
+store.embed_pending(embedder)
+query = Query(text, vector=embedder.embed_query(text))
+hits = store.search_reranked(query, reranker, depth=50)
+```
+
+| Name | |
+|---|---|
+| `english` | Vectors for English. |
+| `multilingual` | Vectors for around a hundred languages, English among them; larger. |
+| `compact` | The same from a newer and smaller network. Finds about as much with two thirds of the memory. |
+| `static` | Vectors for 40 languages from a table of words. Hundreds of times faster than the others, and finds less. |
+| `reranker` | Scores for a question and a passage in English. |
+
+```python
+models() -> list[ModelInfo]
+has(model: ModelName, folder: str | PathLike[str] | None = None) -> bool
+download(model: ModelName, folder: str | PathLike[str] | None = None) -> None
+LocalEmbedder(
+    model: ModelName,
+    folder: str | PathLike[str] | None = None,
+    *,
+    threads: int | None = None,
+    idle: float | None = ...,
+)
+LocalEmbedder.from_files(
+    folder: str | PathLike[str],
+    recipe: Recipe,
+    *,
+    threads: int | None = None,
+    idle: float | None = ...,
+) -> LocalEmbedder
+LocalReranker(
+    model: ModelName,
+    folder: str | PathLike[str] | None = None,
+    *,
+    threads: int | None = None,
+    idle: float | None = ...,
+)
+ModelInfo(
+    name: ModelName,
+    origin: str,
+    bytes: int,
+    recipe: Recipe | None,
+)
+Recipe(
+    id: str,
+    pooling: Literal["first", "mean"],
+    before_question: str = "",
+    before_passage: str = "",
+    min_similarity: float | None = None,
+)
+```
+
+Only `download` uses the network, from pinned revisions and compared with a checksum. A model is loaded by its first
+call and leaves the memory after `idle` seconds without one, five minutes by default; `None` keeps it. Both classes also
+have `is_loaded()` and `unload()`. `from_files` takes a model of your own in the ONNX format. Every failure is a
+subclass of `MemorydModelsError`: `ModelNotFoundError` when the files are not there, `NoFolderError`, `WrongKindError`
+for a reranker that should make vectors or the other way round, `ModelFileError` or `ModelRuntimeError`. An unknown name
+is a `ValueError`.
 
 ### Knowledge graph
 
@@ -655,7 +869,7 @@ Every failure of the library is a subclass of `MemorydError`.
 
 | Exception | Attributes | |
 |---|---|---|
-| `NotFoundError` | `kind`, `id`, `reference`, `part`, `subject`, `relation` | The source, passage, turn or entity does not exist, or no longer exists. Also a `LookupError`. |
+| `NotFoundError` | `kind`, `id`, `reference`, `part`, `conversation`, `key`, `subject`, `relation` | The source, passage, turn or entity does not exist, or no longer exists. Also a `LookupError`. |
 | `InvalidInputError` | `field`, `reason` | An argument was rejected before anything was written. Also a `ValueError`. |
 | `InvalidReferenceError` | `reference` | A string is not a reference. Also a `ValueError`. |
 | `SourceKindMismatchError` | `id`, `expected`, `actual` | The source id is taken by a source of the other kind. |
@@ -678,8 +892,9 @@ Python. What a file object, a redaction function, an embedder or a reranker rais
 of the wrong type is a `TypeError`.
 
 `kind` of a `NotFoundError` is `source` or `entity` with `id`, `item` with `reference`, `part` with `reference` and
-`part`, or `observation` with `subject` and `relation`. `field` of an `InvalidInputError` is a path such as
-`document.id` or `query.min_evidence`. The paths are part of the API and the same as in Rust.
+`part`, `key` with `conversation` and `key`, or `observation` with `subject` and `relation`. `field` of an
+`InvalidInputError` is a path such as `document.id` or `query.min_evidence`. The paths are part of the API and the same
+as in Rust.
 
 Limits: a text, title, literal value or JSON value has at most 16 MiB of UTF-8, an id or label at most 1024 bytes, a
 weight is at most 1e12, and a literal value is not empty.

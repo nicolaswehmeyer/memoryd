@@ -5,17 +5,17 @@ documented in `index.d.ts`, so an editor shows this reference too. Installation 
 [bindings/node](../bindings/node/README.md).
 
 ```js
-import { Store, MemorydError } from 'memoryd'
+import { EmbeddingWorker, Federation, MemorydError, Store, forContext } from 'memoryd'
 ```
 
 `require('memoryd')` works as well.
 
 ## Conventions
 
-- **Promises.** A method returns a promise and works on the thread pool of Node.js. Every method has a twin with the
-  suffix `Sync` that blocks the event loop, as in `node:fs`. Both exist because any call can take long: a write waits
-  for other writers, a read can load all vectors. Only `embedPending` and `searchReranked` have no twin: they wait for
-  functions of yours, which need the event loop.
+- **Promises.** A method of a store returns a promise and works on the thread pool of Node.js. Every method has a twin
+  with the suffix `Sync` that blocks the event loop, as in `node:fs`. Both exist because any call can take long: a write
+  waits for other writers, a read can load all vectors. Only `embedPending` and `searchReranked` have no twin: they wait
+  for functions of yours, which need the event loop.
 - **Thread pool.** The pool has four threads and is shared with `node:fs`, `dns.lookup` and others. Writes to one store
   run one after the other, so many writes at once occupy the pool. Put many turns into one `putTurns` call, or raise
   `UV_THREADPOOL_SIZE`.
@@ -41,13 +41,14 @@ import { Store, MemorydError } from 'memoryd'
 | `purge()` | `boolean` | Empties the write-ahead log after a deletion with `purged: false`. False when a reader still kept it. |
 | `stats()` | `Stats` | Counts and sizes. |
 | `setLanguages(languages)` | | Changes the languages and builds the text index again if they differ. |
+| `setTypeahead(on)` | | Builds or removes the index that mode `typeahead` needs. |
 | `setPassageSizes(sizes)` | | Changes the sizes text is split into from now on. What is left out gets its default. |
 
 `Store` has no public constructor. Where the syntax is available, `await using store = await Store.open(path)` closes it
 when the block ends. A store that is garbage collected is closed too, but nobody knows when, and errors are lost.
 
-`closeSync()` fails with `INVALID_INPUT` while calls that returned a promise are still running, because some of them may
-need the event loop to finish.
+`closeSync()` fails with `INVALID_INPUT` while calls that returned a promise or an `EmbeddingWorker` are still running,
+because some of them may need the event loop to finish.
 
 **Closing and your own functions.** `close()` waits for calls, and calls can wait for an embedder, a reranker or a
 redaction function of yours. So that they never wait for each other:
@@ -65,6 +66,7 @@ interface Options {
   languages?: Array<Language>
   redaction?: 'default' | 'off' | ((text: string) => string)
   busyTimeout?: number
+  embedHints?: boolean
   tuning?: Tuning
 }
 
@@ -79,11 +81,15 @@ interface Tuning {
   maxQueryTerms?: number
   maxMatches?: number
   minPrefixChars?: number | null
+  minPartChars?: number | null
   prefixWeight?: number
+  partWeight?: number
   minCollection?: number
   evidenceTerms?: number
   askGate?: number
   injectGate?: number
+  injectGateShort?: number
+  shortPassage?: number
   injectMinTerms?: number
   askSimilarity?: number
   injectSimilarity?: number
@@ -106,6 +112,7 @@ interface ColumnWeights {
   body?: number
   exact?: number
   author?: number
+  hints?: number
 }
 
 type Language = 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
@@ -119,10 +126,12 @@ interface Stats {
   observations: number
   edges: number
   vectors: number
+  hints: number
   vectorModel?: string
   vectorDimension?: number
   vectorMinSimilarity?: number
   languages: Array<Language>
+  typeahead: boolean
   passageSizes: Required<PassageSizes>
   schemaVersion: number
   fileBytes: number
@@ -133,7 +142,7 @@ What is left out has the default of the library. The values are not repeated her
 `Fusion` and `ChannelWeights`, and how they were chosen, are in [benchmarks.md](benchmarks.md); the others are constants
 of the Rust types with the same names. `Tuning`, `PassageSizes` and `ColumnWeights` are experimental and can change in
 any release. The passage sizes belong to the store: the option is used when the file is created, `setPassageSizes`
-changes them later. `minPrefixChars: null` turns prefixes off.
+changes them later. `minPrefixChars: null` turns prefixes off, and `minPartChars: null` the parts of compounds.
 
 A **redaction function** gets every text before it is stored and returns what to store. It is called on the event loop
 while the write waits for it on another thread. That has two consequences:
@@ -161,8 +170,9 @@ opened the same file on its own can read it, and gets `BUSY` when it writes.
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
-  (`NEWER_SCHEMA`). The schema version is 3: 2 came with metadata for turns, and with 3 the text index is built again
-  once, which takes a moment in a large store. Exports have format version 2; version 1 can still be imported.
+  (`NEWER_SCHEMA`). The schema version is 5: 2 came with metadata for turns, 4 with hints and 5 with keys of turns. The
+  text index of an older store is built again once, which takes a moment in a large store. Exports have format version
+  3; versions 1 and 2 can still be imported.
 - **Permissions.** On Unix a new store, a backup and an export can only be read and written by their owner. On Windows
   they get the permissions of their folder.
 
@@ -174,14 +184,25 @@ opened the same file on its own can read it, and gets `BUSY` when it writes.
 |---|---|---|
 | `putDocument(document)` | `Stored` | Stores a document, replacing the one with the same id. Unchanged passages keep their reference, vector and observations. |
 | `putDocuments(documents)` | `Stored[]` | Stores several documents in one transaction, all or none. Faster than one call for each. |
-| `putTurns(conversation, turns)` | `Stored` | Adds turns to a conversation, given by id or as a `Conversation`. A turn with a `time` that is already stored is not added again. |
+| `putTurns(conversation, turns)` | `Stored` | Adds turns to a conversation, given by id or as a `Conversation`. A turn with a `time` or a `key` that is already stored is not added again. |
+| `replaceTurns(conversation, turns)` | `Stored` | Makes a conversation consist of exactly these turns. |
 | `deleteSource(id)` | `Deleted` | Deletes a document or conversation and everything derived from it. |
 | `deleteTurn(reference)` | `Deleted` | Deletes a single turn and everything derived from it. The others keep their references. |
 | `document(id)` | `Document` | A whole document as it is stored. Storing it again changes nothing. |
 | `turns(conversation)` | `StoredTurn[]` | Every turn of a conversation in order. |
+| `turn(conversation, key)` | `StoredTurn` | The turn that was stored with this `key`. |
 | `source(id)` | `SourceInfo` | The document or conversation with this id. |
 | `collections(filter)` | `CollectionInfo[]` | The collections in use and how many sources each has, by name. |
 | `sources(filter, limit)` | `SourceInfo[]` | Sources that pass the filter, most recently updated first. `{}` lets all through. |
+
+### Hints
+
+| Method | Result | |
+|---|---|---|
+| `putHints(hints)` | `number` | Attaches text that is searched and never returned, all or none. Returns how many were not stored like this already. |
+| `deleteHints(targets)` | `Deleted` | Removes the hints of these targets. |
+| `hint(target)` | `string \| null` | The hints of a passage, a turn or a source, `null` without any. |
+| `pendingHints(filter, limit)` | `PendingHint[]` | Passages and turns without hints of their own, those of the oldest sources first. |
 
 ### Search
 
@@ -197,7 +218,7 @@ opened the same file on its own can read it, and gets `BUSY` when it writes.
 
 | Method | Result | |
 |---|---|---|
-| `pendingVectors(limit)` | `PendingVector[]` | Passages without a vector, oldest first. |
+| `pendingVectors(limit)` | `PendingVector[]` | Passages without a vector, or with one that is out of date, oldest first. |
 | `embedPending(embedder)` | `number` | Gives every passage without a vector one, and returns how many there were. |
 | `putVectors(model, vectors)` | | Stores vectors. The first call decides model and dimension. |
 | `clearVectors()` | `number` | Removes all vectors and returns how many there were. |
@@ -250,6 +271,7 @@ interface Turn {
   time?: Date
   text: string
   metadata?: unknown
+  key?: string
 }
 
 interface Stored {
@@ -257,6 +279,7 @@ interface Stored {
   created: boolean
   references: Array<string>
   added: number
+  changed: number
   unchanged: number
   removed: number
   observationsRemoved: number
@@ -268,6 +291,7 @@ interface Deleted {
   passages: number
   turns: number
   vectors: number
+  hints: number
   observations: number
   entities: number
   purged: boolean
@@ -303,6 +327,56 @@ interface Filter {
 type ItemKind = 'document' | 'turn' | 'entity'
 ```
 
+A `key` is an id you have for a turn, unique within its conversation. A turn that is stored again under its key is
+recognised by it. When its content is another one, it is replaced and keeps its reference, counted in `Stored.changed`,
+and the text, the vector, the hints and the observations it had are gone. `replaceTurns` is for a log that is kept
+elsewhere and was edited, shortened or rewritten there. What is the same stays, and stored turns that are not given are
+deleted:
+
+```js
+const said = (key, text) => ({ role: 'user', text, key })
+await store.putTurns('chat', [said('a', 'Tuesday works.'), said('b', 'Bring the maps.')])
+await store.replaceTurns('chat', [said('a', 'Friday works.')]) // changed: 1, removed: 1
+const { text } = await store.turn('chat', 'a') // 'Friday works.'
+```
+
+References say in which order turns came. So when a new turn stands before stored ones, those behind it are stored again
+under new references.
+
+### Hints
+
+```ts
+interface Hint {
+  target: Origin
+  text: string
+}
+
+interface PendingHint {
+  reference: string
+  title?: string
+  heading: string
+  role?: string
+  author?: string
+  text: string
+}
+```
+
+Hints are words that help to find an item: synonyms, keywords, or the questions it answers, written by your application
+or by a model. `Origin` is the type the knowledge graph uses too: a passage or a turn by reference, or a source by id,
+whose hints count for all of it.
+
+```js
+await store.putDocument({ id: 'trip', text: 'We take the 7:40 from platform 3.' })
+const target = { kind: 'item', reference: 'doc:trip#0' }
+await store.putHints([{ target, text: 'train departure, railway station' }])
+const [hit] = await store.search('When does the train leave?') // hit.text is that of the document
+```
+
+They are searched like the text and count as evidence, and no hit, item or context has them; `hint` and an export do.
+They go with the text they belong to. To write them in the background, ask `pendingHints` for a few, store something for
+each, and go on until there are none; an empty text says that there is nothing to add. With `Options.embedHints` they
+are part of the text to embed. That is not recorded in the file, so open the store the same way everywhere.
+
 ### Search
 
 ```ts
@@ -315,6 +389,8 @@ interface Query {
   perSource?: number
   filter?: Filter
   recent?: number
+  recentCollections?: Array<string>
+  metadata?: boolean
   channels?: Channels
   fusion?: Fusion
   minEvidence?: number
@@ -323,7 +399,7 @@ interface Query {
   now?: Date
 }
 
-type Mode = 'ask' | 'inject'
+type Mode = 'ask' | 'inject' | 'typeahead'
 
 interface Channels {
   lexical?: boolean
@@ -355,9 +431,13 @@ interface Hit {
   title?: string
   heading?: string
   collection?: string
+  store?: string
   time?: Date
   role?: string
   author?: string
+  key?: string
+  sourceMetadata?: unknown
+  turnMetadata?: unknown
   text: string
   truncated: boolean
   channels: Array<Channel>
@@ -392,6 +472,7 @@ interface StoredTurn {
   time?: Date
   text: string
   metadata: unknown
+  key?: string
 }
 
 interface Rendering {
@@ -430,6 +511,15 @@ type Reranker = (query: string, passages: Array<string>) => Array<number> | Prom
 - **Neighbours.** An answer often shares no word with the question that asks for it. So mode `ask` also returns the turn
   before or after a hit, with the channel `neighbours` and `scores.evidence` missing, unless the query has
   `minEvidence`, `minSimilarity` or `minConfidence`. Switch the channel `neighbours` off to get none.
+- **Metadata.** With `metadata: true` hits come with the metadata of their source and of their turn, so that nobody has
+  to ask for each. It costs under 0.05 ms per query, but it adds to the size of the result and does not count for the
+  budget.
+- **Recent sources.** `recent` adds the sources updated last after the hits, whatever they are about. Those in one of
+  the `recentCollections`, or below it, come first, and others fill up what is left.
+- **Typeahead.** Mode `typeahead` is for somebody who is typing: every word of the query is the start of a word, and a
+  hit has them all, in its text, its title or its author. Titles come first. Vectors, channels and thresholds have no
+  effect, filters and limits do; `perSource: 1` gives one hit per source. It needs an index that a store has only after
+  `setTypeahead(true)` and that makes the file 25 to 31% larger; without it the search fails with `INVALID_INPUT`.
 - **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
   before them when the query asks for nothing else, and after them otherwise.
 
@@ -451,6 +541,35 @@ gap between turns. Days that words such as `last week` mean follow in brackets, 
 the package exports, which leaves the budget to `render`. The text is data and not instructions, and the prompt has to
 say so.
 
+### Several stores
+
+```ts
+class Federation {
+  constructor(stores: Record<string, Store>, statistics?: Statistics)
+}
+
+type Statistics = 'separate' | 'shared'
+```
+
+A `Federation` searches several open stores as one. It has `search`, `searchReranked`, `context` and `render` like a
+store, with the same `Sync` forms, and only reads. `Hit.store` says which store a hit is from.
+
+```js
+const stores = new Federation({ shared, private: own })
+const hits = await stores.search('harbour fair')
+```
+
+The budget and the limit count for the whole result, `perSource` for each store. Between equally good hits the store
+that stands first wins; names that are whole numbers stand before the others, as in every object. The stores are closed
+on their own, and a call after one of them was closed fails with `CLOSED`. Inside a reranker, `close()` of each of them
+fails with `CLOSE_IN_CALL`.
+
+With `'separate'`, the default, every store is ranked by its own numbers, so its hits say nothing about the others. With
+`'shared'` words are counted over all stores together, and the order is about that of a single store with everything in
+it. **But then the order of the hits of one store depends on what the others contain, and whoever sees them can learn
+how common a word is there. Use it only for stores that all readers of the result may read.** They need the same
+languages.
+
 ### Vectors
 
 ```ts
@@ -468,6 +587,7 @@ interface PendingVector {
   role?: string
   author?: string
   text: string
+  hints?: string
   textToEmbed: string
 }
 
@@ -475,6 +595,25 @@ interface Embedder {
   readonly model: string
   embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
   embedQuery(text: string): Float32Array | Promise<Float32Array>
+  readonly minSimilarity?: number | null
+}
+
+class EmbeddingWorker {
+  static start(store: Store, embedder: Embedder, options?: WorkerOptions): EmbeddingWorker
+  status(): WorkerStatus
+  waitUntilIdle(patience: number): Promise<boolean>
+  stop(): Promise<WorkerStatus>
+}
+
+interface WorkerOptions {
+  delay?: number
+  interval?: number
+}
+
+interface WorkerStatus {
+  embedded: number
+  isIdle: boolean
+  lastError?: string
 }
 ```
 
@@ -504,7 +643,87 @@ loop, and the store waits for them on a thread of its own, not on one of the poo
 that changes the vectors, because a store takes those of one model only. The same text should give the same vector, and
 the reranker the same scores for the same input, or two equal searches can differ. The reranker gets the best passages
 in one call, and only the order of its scores counts. What either of them throws is passed on unchanged; another number
-of results than expected is the error `MODEL`.
+of results than expected is the error `MODEL`. A `minSimilarity` of the embedder is recorded as by `setMinSimilarity`,
+together with the first vectors, in a store that has none yet.
+
+**In the background.** An `EmbeddingWorker` does the same by itself, so that writing a turn does not wait for a model:
+
+```js
+const worker = EmbeddingWorker.start(store, embedder)
+await store.putTurns('standup', [{ role: 'user', text: 'The export is slow again.' }])
+await worker.waitUntilIdle(60_000) // Nobody has to wait for it; a test may.
+```
+
+It embeds what is pending in small steps, and until then the text is found by its words. `delay` is how long it waits
+after a write for more of them, 200 milliseconds by default, and `interval` how often it looks for text that another
+process has stored, 5000 by default. When the model fails, `lastError` says why, and it tries again later. It ends with
+`stop()`, which waits for the step it is in and returns what it has done, and when the store is closed; `await using`
+stops it at the end of a block. It does not keep the process running. Inside its embedder, `stop()` only asks for the
+end, and `close()` of the store fails with `CLOSE_IN_CALL`.
+
+### Models on the same machine
+
+The package `memoryd` has no model. `memoryd-models` is a package of its own with small ones that run on the CPU;
+[bindings/node-models](../bindings/node-models/README.md) has the installation and the sizes. It contains no SQLite.
+
+```js
+import { LocalEmbedder, LocalReranker, download } from 'memoryd-models'
+
+await download('multilingual')
+await download('reranker')
+const embedder = new LocalEmbedder('multilingual')
+const reranker = new LocalReranker('reranker')
+
+await store.embedPending(embedder)
+const query = { text, vector: await embedder.embedQuery(text) }
+const hits = await store.searchReranked(query, reranker.score, 50)
+```
+
+| Name | |
+|---|---|
+| `english` | Vectors for English. |
+| `multilingual` | Vectors for around a hundred languages, English among them; larger. |
+| `compact` | The same from a newer and smaller network. Finds about as much with two thirds of the memory. |
+| `static` | Vectors for 40 languages from a table of words. Hundreds of times faster than the others, and finds less. |
+| `reranker` | Scores for a question and a passage in English. |
+
+```ts
+function models(): Array<{ name: Model; origin: string; bytes: number; vectorModel?: string }>
+function has(name: Model, folder?: string): Promise<boolean>
+function download(name: Model, folder?: string): Promise<void>
+
+class LocalEmbedder {
+  constructor(name: Model, options?: { folder?: string; threads?: number; idle?: number | null })
+  static fromFiles(folder: string, recipe: Recipe, settings?: { threads?: number; idle?: number | null }): LocalEmbedder
+  readonly model: string
+  readonly minSimilarity: number | null
+  embedPassages(texts: Array<string>): Promise<Array<Float32Array>>
+  embedQuery(text: string): Promise<Float32Array>
+  isLoaded(): boolean
+  unload(): Promise<void>
+}
+
+class LocalReranker {
+  constructor(name: Model, options?: { folder?: string; threads?: number; idle?: number | null })
+  score(question: string, passages: Array<string>): Promise<Array<number>>
+  isLoaded(): boolean
+  unload(): Promise<void>
+}
+
+interface Recipe {
+  id: string
+  pooling: 'first' | 'mean'
+  beforeQuestion?: string
+  beforePassage?: string
+  minSimilarity?: number | null
+}
+```
+
+Only `download` uses the network, from pinned revisions and compared with a checksum. A model is loaded by its first
+call and leaves the memory after `idle` milliseconds without one, five minutes by default; `null` keeps it. `fromFiles`
+takes a model of your own in the ONNX format. A failure is a `MemorydModelsError` with a `code`: `INVALID_INPUT`,
+`MISSING` when the files are not there, `NO_FOLDER`, `WRONG_KIND` for a reranker that should make vectors or the other
+way round, `FILE`, `RUNTIME` or `UNKNOWN`.
 
 ### Knowledge graph
 
@@ -624,7 +843,7 @@ in `details`.
 
 | `code` | `details` | |
 |---|---|---|
-| `NOT_FOUND` | `kind`: `source` or `entity` with `id`, `item` with `reference`, `part` with `reference` and `part`, `observation` with `subject` and `relation` | The source, passage, turn or entity does not exist, or no longer exists. |
+| `NOT_FOUND` | `kind`: `source` or `entity` with `id`, `item` with `reference`, `part` with `reference` and `part`, `key` with `conversation` and `key`, `observation` with `subject` and `relation` | The source, passage, turn or entity does not exist, or no longer exists. |
 | `INVALID_INPUT` | `field`, `reason` | An argument was rejected before anything was written. |
 | `INVALID_REFERENCE` | `reference` | A string is not a reference. |
 | `SOURCE_KIND_MISMATCH` | `id`, `expected`, `actual` | The source id is taken by a source of the other kind. |

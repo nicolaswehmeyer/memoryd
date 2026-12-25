@@ -212,3 +212,27 @@ fn a_stop_ends_the_wait_of_another_thread() {
         assert!(!waiting.join().unwrap());
     });
 }
+
+#[test]
+fn a_worker_that_was_stopped_midway_is_not_done() {
+    let toy = Toy {
+        slow: Duration::from_millis(50),
+        ..Toy::default()
+    };
+    let (store, directory) = store().into_parts();
+    let store = Arc::new(store);
+    let turns: Vec<_> = (0..40)
+        .map(|n| turn("user", day(1), &format!("Boat {n}.")))
+        .collect();
+    store.put_turns("a", &turns).unwrap();
+    let toy = Arc::new(toy);
+    let worker = EmbeddingWorker::start(Arc::clone(&store), Arc::<Toy>::clone(&toy), quick());
+    while toy.calls.load(Ordering::Relaxed) == 0 {
+        thread::yield_now();
+    }
+    let status = worker.stop();
+    assert_eq!((status.embedded, status.is_idle), (16, false));
+    assert_eq!(store.stats().unwrap().vectors, 16);
+    assert!(!worker.wait_until_idle(PATIENCE));
+    drop(directory);
+}

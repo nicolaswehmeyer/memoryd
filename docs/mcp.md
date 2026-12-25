@@ -48,6 +48,7 @@ fact.
 |:--|:--|:--|:--|
 | `id` | string | required | Id of the document or conversation, chosen by you, for example "decisions/retry-policy". An existing document with this id is replaced, title and collection included; turns are added to the end of an existing conversation. |
 | `collection` | string |  | A label to filter by, for example the name of a project. |
+| `hints` | string |  | Words by which this should be found later and which the text itself does not have: synonyms, topics, questions it answers. They are searched and never shown. Replaces earlier hints of this id. |
 | `text` | string |  | The complete text of a document, Markdown or plain. Give either this or turns. |
 | `time` | string |  | When the document was last changed: a date or an RFC 3339 time. Now if left out. Turns have their own times. |
 | `title` | string |  | A title, shown with every hit and searched. |
@@ -125,6 +126,8 @@ surrounds a hit.
 | `metadata` | object | `{}` | Only sources and turns whose metadata has all of these keys with exactly these values. |
 | `mode` | `"ask"` or `"inject"` | `"ask"` | "ask" is lenient, for a question somebody asked: a hit needs a good part of what the query says. "inject" is strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words when it is long. |
 | `recent` | integer | `0` | Add up to this many of the most recently updated sources, whatever they are about. |
+| `recent_collections` | array of string | `[]` | Take the recent sources from these collections and those below them first. |
+| `with_metadata` | boolean | `false` | Return the metadata stored with each source and turn in the structured result. |
 
 `Fact` has these fields:
 

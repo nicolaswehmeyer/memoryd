@@ -70,8 +70,11 @@ and `updated` times, and free `metadata` (JSON).
   is decided by their content and not by their distance from the start, so an edit changes the passages around it and
   leaves the references, vectors and facts of the others alone.
 - A conversation source holds **turns**: `role` (`user`, `assistant`, `tool`, `system` or a caller string),
-  `author` (free string, optional), `time`, `text`, and free `metadata`. Turns are split into passages the same way when
+  `author` (free string, optional), `time`, `text`, free `metadata`, and optionally a `key`, the id the caller has for
+  it. Turns are split into passages the same way when
   long. A single turn can be deleted; a document is stored and deleted as a whole.
+- **Hints** are text of the caller for a passage, a turn or a source: synonyms, keywords, questions it answers. They are
+  searched and never returned.
 - **Entities** have a `kind` (free string), a display `name`, `aliases`, and `attrs` (JSON).
 - **Observations** are the only way facts enter the graph: `(subject, relation, object, at, weight, source?)`.
   The object is an entity or a literal value.
@@ -86,7 +89,8 @@ turn that is gone returns `NotFound`, never a different item. An entity has the 
 id leads to the entity that was kept, and after a deletion it can be given again.
 
 Isolation between tenants or privacy levels is by file: open a different store. This keeps term statistics from leaking
-between scopes and makes deletion of a scope the deletion of a file. Within a store `collection` filters, by name or by
+between scopes and makes deletion of a scope the deletion of a file. `Federation` searches several files as one and keeps
+their numbers apart unless the caller wants them shared. Within a store `collection` filters, by name or by
 prefix, where `/` separates the levels.
 
 ## Storage
@@ -102,10 +106,13 @@ prefix, where `/` separates the levels.
 - On Unix new files are created with mode 0600: stores, backups, and the exports of the command line tool and of the
   Node.js package. The library itself and the Python package write an export to a writer of the caller. On Windows they
   get the permissions of their folder.
-- Text index: FTS5 with columns `title`, `heading`, `body`, `exact`, `author`; tokenizer
+- Text index: FTS5 with columns `title`, `heading`, `body`, `exact`, `author`, `hints`, `ends`; tokenizer
   `unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'`. The additional token characters keep identifiers whole:
   `exact` holds them unsplit (paths, symbols, version numbers, error codes), so `parse_config` or `E0502` match as
   typed.
+- `ends` has long words with their letters reversed, for languages that write compounds as one word. It and `hints` do not
+  count for the length of a passage.
+- An index for typeahead, with words as they are written, exists only in a store that has asked for it.
 - Text is stored once. The FTS table is an external-content index over a view of the passages.
 - Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model name,
   dimension and the similarity that means something for this model recorded per store. Search is an exact scan with
@@ -127,6 +134,8 @@ prefix, where `/` separates the levels.
   words, so that "May 2026" finds "repainted the hull last week" said on the 20th. Only what has one meaning is
   resolved: `next Friday` said on a Monday, `the last week` and `in two weeks` are left alone. The stored text is not
   changed.
+- In languages that write compounds as one word, a word also finds those it starts or ends, and a compound of the query is
+  found as two words.
 - Stop words per language from a small built-in list; a query that consists only of stop words is searched by their
   stems.
 - Query terms that occur in more than a quarter of all passages are no evidence while a rarer term remains. They still
@@ -205,7 +214,8 @@ evidence(p) = sum of idf(t) over the query terms p contains
   everywhere.
 
 `Mode::Ask` (the agent asked) wants an evidence of 0.15. `Mode::Inject` (unasked context) wants 0.75, because text
-nobody asked for costs more when it is wrong than when it is missing. It can also ask for a number of different terms
+nobody asked for costs more when it is wrong than when it is missing. A passage of at most 60 words with two terms of the
+query needs 0.6: a long text has some of the words of any question by chance, a short one hardly. It can also ask for a number of different terms
 (`Tuning::inject_min_terms`), which is 1 by default.
 
 The other channels have gates of their own. In `Mode::Ask` the nearest vectors are always good enough: who asked can
@@ -224,9 +234,10 @@ supports it; for injection it also needs the evidence `Mode::Ask` wants.
 4. Search the same questions with `Mode::Inject`. At least 95% should return nothing, for every kind of content the
    store is meant for. If not, raise the value.
 
-The models of the command line tool come with theirs: 0.72 for `english`, 0.875 for `multilingual`. Of the values tried,
-each is the lowest that keeps 95% of the unrelated questions silent on both benchmarks. The unanswerable questions of
-the fixtures stay below them too.
+The models of the command line tool come with theirs: 0.72 for `english`, 0.875 for `multilingual`, 0.52 for `compact`
+and 0.53 for `static`. The first two are the lowest of the values tried that kept 95% of the unrelated questions silent on
+both benchmarks in version 0.1. `decisions.md` has what they do on short notes in other languages, where a lower one is
+better for `multilingual`.
 
 ### How sure a hit is
 
@@ -294,6 +305,20 @@ first and then by that of its conversation.
 values that no measurement supports or contradicts, because neither benchmark has any. `Tuning` stays experimental and
 is not covered by the promise of semantic versioning.
 
+### While somebody types
+
+`Mode::Typeahead` is another kind of search: every word of the query is the start of one, and a hit has them all. Titles
+come first, then passages with more of the words in full, then newer ones. It reads an index of its own, looks at the
+matches stored last, and uses neither stems nor hints, vectors, channels or thresholds.
+
+### Several stores
+
+`Federation` runs the same search over several open stores and returns one list, in which each hit names its store. Every
+store is ranked by its own numbers and keeps its own order. The lists are merged by how well the best passage of each
+matches, in a number that means the same in every store. Limit and budget count for the whole result. With
+`Statistics::Shared` the stores are ranked as if they were one; the order then tells how common a word is in each of them,
+so this is only for stores that every reader of the result may read.
+
 ## Graph queries
 
 - `link(text)`: entity mentions in a text, without a model.
@@ -315,16 +340,20 @@ store.put_documents(&documents)?;                                        // all 
 store.put_turns(id, &[Turn::new(role, text).author(author).time(time)])?;                             // -> Stored
 store.observe(&[Observation::new(subject, relation, object).at(time).weight(1.0).source(origin)])?;
 store.declare_relation(&RelationSpec::event("met", half_life_days))?;    // or RelationSpec::state(name)
+store.replace_turns(id, &turns)?;                                       // for a log that was edited elsewhere
+store.put_hints(&[Hint::new(Origin::Item(reference), "synonyms, questions it answers")])?;
 store.put_vectors(model, &[PassageVector::new(reference, vector)])?;
 store.embed_pending(&embedder)?;                                         // or let a model of yours do it
 store.set_min_similarity(Some(0.72))?;                                   // what similar means for this model
+let worker = EmbeddingWorker::start(store, embedder, WorkerOptions::default());  // or in the background, from an Arc
 
 let hits = store.search("what did we decide about retries")?;            // or a Query
 let hits = store.search(Query::new(question).vector(vector).budget(1200).mode(Mode::Ask))?;
 let hits = store.search_reranked(question, &reranker, 50)?;
+let hits = Federation::new().store("mine", &a).store("ours", &b).search(question)?;
 let prompt = store.context(question)?.text;                              // or store.render(hits, &Rendering::default())?
 let item = store.open_item(&hits[0].reference)?;
-let whole = store.document(id)?;           // or store.turns(id)
+let whole = store.document(id)?;           // or store.turns(id), or store.turn(id, key) for one of them
 
 store.delete_source(id)?;                  // and everything derived from it
 store.delete_turn(&reference)?;            // likewise for a single turn
@@ -370,8 +399,8 @@ Rules for the API:
 `./memory.db`. Commands that write new data create the store; the others fail if it does not exist. The options of a
 store, such as its languages, are available in the library and the bindings only. `cli.md` describes every command.
 
-A build with the feature `models` adds `models download`, `embed` and `search --rerank`. It has two embedding models,
-for English and for about a hundred languages, and a reranker, all with eight-bit weights and run on the CPU by a
+A build with the feature `models` adds `models download`, `embed` and `search --rerank`. The crate `memoryd-models` has
+the models: one for English, three for many languages, and a reranker, all with eight-bit weights and run on the CPU by a
 runtime written in Rust. The first `embed` is the decision for a store: from then on its vectors are kept up to date and
 used.
 
@@ -424,17 +453,20 @@ model and the same judge, with the same amount of context.
 ```
 crates/memoryd        the library (the API above)
 crates/memoryd-cli    the `memoryd` binary, including the MCP server
+crates/memoryd-models local embedding models and a reranker, optional
 bindings/node         napi-rs package
+bindings/node-models  the models for Node.js, optional
 bindings/python       PyO3 package
+bindings/python-models the models for Python, optional
 bench/                the evaluation harness, which also downloads the datasets, and its results
-tests/fixtures/       synthetic corpus (English, invented)
+tests/fixtures/       synthetic corpora (invented; English, and notes in German, Spanish and French)
 docs/                 this file, the references, the benchmark report
 assets/               the logo and the diagram of the README
 scripts/              checks of the tree, the versions and the third-party notices
 site/                 the project page
 ```
 
-## Non-goals for 0.1
+## Non-goals for now
 
 - An approximate vector index.
 - A sync protocol between devices.

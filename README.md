@@ -217,7 +217,9 @@ m.close()
 
 Until the packages are published, build them from source: [Python](bindings/python/README.md#install-from-source) 3.11
 or later, [Node.js](bindings/node/README.md#install-from-source) 22 or later. To search by meaning from the library,
-pass an [embedding model of your own](docs/python.md#vectors-1); a reranker works the same way.
+pass an [embedding model of your own](docs/python.md#vectors-1), or one of the local models of
+[memoryd-models](crates/memoryd-models/README.md), which is optional and has packages for both languages. A worker gives
+new text its vectors in the background; a reranker works like an embedder.
 
 ## MCP memory server
 
@@ -244,6 +246,8 @@ follows the documentation of these clients and has not been tried in them.
 - **Hybrid search.** Words (BM25 with stemming for ten languages), vectors if there are any, and the graph each find
   passages. A weighted sum of their scores merges them. Passages from a time or a speaker named in the question, and
   recent sources, are ranked higher.
+- **Hints.** Words of your own, or of a model you ask, by which an item is found and which are never shown.
+- **Typeahead.** A second kind of search for a field somebody types into, with an index a store has on request.
 - **Neighbours.** An answer such as "Loud." shares no word with a question about it. The turns beside a hit are returned
   with it.
 - **Evidence and confidence.** Evidence is the share of the question's words a passage has, where rare words weigh more.
@@ -263,11 +267,13 @@ The details are in [docs/design.md](docs/design.md), the reasons in [docs/decisi
 - **Network:** memoryd sends nothing. The library, the packages and the default command line tool have no network code
   and no telemetry. A build with the feature `models` uses the network in one command, `models download`, which fetches
   the files of a model from huggingface.co and the hosts it redirects to. What a search returns goes to the model your
-  agent uses, and texts go to an embedding service if you connect one; both are your choice.
+  agent uses, and texts go to an embedding service if you connect one; both are your choice. The optional packages with
+  the local models can download them too, when their `download` is called.
 - **Where data lives:** in one file, which on Unix only its owner can read. On Windows it has the permissions of its
   folder. memoryd does not encrypt it; use the encryption of the disk.
 - **Separation:** one file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a
-  file.
+  file. Several files can be searched together: by default the ranking of each stays its own; with shared statistics the
+  order of the hits of one store tells how common a word is in the others.
 - **Deletion:** `delete` removes a document, a conversation or a single turn with everything derived from it. If another
   process is reading at that moment, it reports that the log still has the text, and `purge` empties the log. Earlier
   copies made with `backup` or `export` are not touched.
@@ -336,7 +342,7 @@ sizes, the metrics and the tuning.
   on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.
 - **Turns that do not say what they are about.** memoryd does not rewrite what it stores, so "she" stays "she".
 - **Scope of the measurements.** Two benchmarks, both English conversations. Search in documents and other languages has
-  only been checked on small invented texts. Version 0.1 is new and has not been used in production.
+  only been checked on small invented texts: 110 questions in [German, Spanish and French](docs/benchmarks.md#version-02). Version 0.1 is new and has not been used in production.
 
 ## Status
 
@@ -358,6 +364,7 @@ Graphiti, Letta and the MCP reference server.
 
 - [Use cases](docs/use-cases.md), [command line](docs/cli.md), [MCP server](docs/mcp.md), [Python](docs/python.md),
   [Node.js](docs/node.md), Rust: `cargo doc -p memoryd --no-deps --open`
+- [Local models](crates/memoryd-models/README.md) as a crate and as packages
 - [Migration](docs/migrating.md), [comparison](docs/comparison.md), [benchmarks](docs/benchmarks.md)
 - [Design](docs/design.md), [decisions](docs/decisions.md), [changelog](CHANGELOG.md), [project
   page](https://nicolaswehmeyer.github.io/memoryd/)

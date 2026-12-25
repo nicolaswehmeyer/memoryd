@@ -4,12 +4,14 @@ Start with the [README](../README.md) for what memoryd is, a quickstart and its 
 
 ## Use
 
-- [use-cases.md](use-cases.md): seven things it can be used for, each with an example that runs
+- [use-cases.md](use-cases.md): eight things it can be used for, each with an example that runs
 - [cli.md](cli.md): the command line, every command with its output, search by meaning, and the JSON shapes
 - [mcp.md](mcp.md): the MCP server, its tools, and the configuration of clients
 - [python.md](python.md): the Python API; [bindings/python](../bindings/python/README.md) has the build
 - [node.md](node.md): the Node.js API; [bindings/node](../bindings/node/README.md) has the build
 - [migrating.md](migrating.md): coming from mem0, LangGraph, LangChain, LlamaIndex and others
+- [memoryd-models](../crates/memoryd-models/README.md): the local models as a Rust crate, with packages for
+  [Python](../bindings/python-models/README.md) and [Node.js](../bindings/node-models/README.md)
 - The Rust API is documented in the source: `cargo doc -p memoryd --no-deps --open`
 
 ## Understand

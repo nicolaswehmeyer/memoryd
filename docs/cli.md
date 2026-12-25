@@ -65,7 +65,9 @@ Stores conversations from JSON Lines, one turn per line, from a file or from std
 
 `conversation`, `role` and `text` are required. Other fields than these are an error, and a malformed line stores
 nothing. `metadata` can hold any JSON to keep with the turn. A turn with a `time` that is already stored is skipped, so
-a growing log can be imported again; a turn without a time is added every time.
+a growing log can be imported again; a turn without a time is added every time. `key` is an id of your own for the turn,
+unique within its conversation: a turn with a known key is recognised by it, and replaced if it says something else now.
+`--replace` makes each conversation consist of exactly the turns in the file, for a log that was edited or shortened.
 
 The corpus has one file per conversation without the field `conversation`, so it is added here:
 
@@ -154,7 +156,7 @@ Arguments:
   <QUERY>  A question or keywords
 
 Options:
-      --mode <MODE>                  ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for [default: ask]
+      --mode <MODE>                  ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for; typeahead: every word is the start of one, see `memoryd typeahead` [default: ask]
       --budget <CHARS>               Most characters of text to return, all hits together [default: 4000]
       --no-budget                    Cut no hit, however long they are together; without --limit the first ten
       --limit <N>                    Most hits to return; without it as many as fit into the budget
@@ -168,6 +170,10 @@ Options:
       --after <TIME>                 Only items from this time on: a date or an RFC 3339 time
       --before <TIME>                Only items from before this time
       --recent <N>                   Add up to N of the most recently updated sources, whatever they are about
+      --recent-collection <NAME>     Take these from this collection and those below it first; can be repeated
+      --with-metadata                Add the metadata of source and turn to every hit; shown with --json
+      --also <NAME=FILE>             Search this store as well, under a name for its hits; can be repeated. The hits of --store are called main
+      --shared-statistics            Count how rare a word is over all stores together. The order of the hits of one store then tells how common a word is in the others
       --context                      Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
       --store <FILE>                 The store file [env: MEMORYD_STORE] [default: ./memory.db]
       --json                         Print JSON: one document, or one per line for lists
@@ -215,7 +221,65 @@ assistant: Then the drain hose of the dishwasher is the likely cause. Check the 
 user: The clamp was loose. Dry since an hour ago.
 ```
 
-`--recent <N>` adds the most recently updated sources after the hits, whatever they are about.
+`--recent <N>` adds the most recently updated sources after the hits, whatever they are about. `--recent-collection work`
+takes those of the collection `work` first and fills up with others. `--with-metadata` adds to every hit in JSON what was
+stored with its source and its turn; it does not count for the budget.
+
+`--also` searches further stores together with that of `--store`, for example a private one and a shared one. The limits
+count for the whole result, and every hit names its store.
+
+```console
+$ memoryd search "kitchen sink" --also private=private.db --kind turn --context
+## Conversation, Tuesday, 2026-04-14 (private)
+user: The landlord must not hear about the sink.
+
+## Kitchen leak, Tuesday, 2026-04-14 (main)
+user: There is water under the kitchen sink. It drips only when the dishwasher pumps.
+assistant: Then the drain hose of the dishwasher is the likely cause. Check the clamp where it meets the siphon.
+user: The clamp was loose. Dry since an hour ago.
+```
+
+Each store is ranked by its own numbers, so the hits of one say nothing about what is in another. With
+`--shared-statistics` they are ranked as if they were one store, and the order then tells how common a word is in each.
+
+### typeahead
+
+`typeahead on` builds the index for `search --mode typeahead`, a search while somebody types: every word is the start of
+one, and all of them have to be there. The index makes the file about a quarter larger and is kept up to date by every
+write; `typeahead off` removes it.
+
+```console
+$ memoryd search "pay ret" --mode typeahead --limit 1 --budget 80
+doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00  (cut)
+  # Payment retry policy
+```
+
+Titles come first, then passages with more of the words in full, then newer ones. `--per-source 1` gives one hit for each
+source.
+
+### hints
+
+Attaches words to a passage, a turn or a source by which a search finds it and which are never shown: synonyms, topics,
+questions it answers. Somebody has to write them, for example a program that asks a model.
+
+```console
+$ memoryd search "plumber"
+```
+
+```console
+$ echo '{"target": {"item": "turn:leak#0"}, "text": "plumber, water damage"}' | memoryd hints put -
+1 hint new or changed
+```
+
+```console
+$ memoryd search "plumber" --limit 1
+turn:leak#0  Kitchen leak  user  2026-04-14 19:02
+  There is water under the kitchen sink. It drips only when the dishwasher pumps.
+```
+
+The target is `{"item": "<reference>"}` or `{"source": "<id>"}`. An empty text says that there is nothing to add.
+`hints pending` lists what has none yet, with `--json` one line for each with its text. `hints delete <REF>…` removes them;
+otherwise they go with the text they are about.
 
 ### open
 
@@ -294,8 +358,9 @@ entities       2
 facts          3
 edges          3
 vectors        0
+hints          0
 languages      english
-schema         3
+schema         5
 size           196 KiB
 ```
 
@@ -399,8 +464,9 @@ entities       3
 facts          3
 edges          3
 vectors        0
+hints          0
 languages      english
-schema         3
+schema         5
 size           196 KiB
 ```
 
@@ -419,8 +485,9 @@ entities       3
 facts          3
 edges          3
 vectors        0
+hints          0
 languages      english
-schema         3
+schema         5
 size           196 KiB
 ```
 
@@ -439,8 +506,9 @@ entities       3
 facts          3
 edges          3
 vectors        0
+hints          0
 languages      english
-schema         3
+schema         5
 size           196 KiB
 ```
 
@@ -482,10 +550,15 @@ Everything else works offline, and a command that needs a missing model says so 
 $ memoryd models list
 english       35 MB   BAAI/bge-small-en-v1.5, MIT                      not downloaded
 multilingual  136 MB  intfloat/multilingual-e5-small, MIT              not downloaded
+compact       165 MB  hotchpotch/bekko-embedding-v1-a8m, MIT           not downloaded
+static        58 MB   hotchpotch/bekko-static-embedding-v1, MIT        not downloaded
 reranker      24 MB   cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0  not downloaded
 ```
 
-`multilingual` is for text in other languages than English and is about four times as large. The models are kept in the
+For other languages than English there are three. `compact` is the one to choose for a new store: it finds as much as
+`multilingual` with a third less memory. `static` needs less than a fifth of the memory of `multilingual`, is hundreds of
+times faster, and finds less. [decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server
+lets go of a model that nobody has needed for five minutes. The models are kept in the
 cache folder of the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
 
 ```console
@@ -545,11 +618,13 @@ The shapes are the types of the library, whose documentation describes every fie
 | `entity find`, `entity list` | one line per entity | `EntityInfo` |
 | `entity neighbors` | one line per fact | `Edge` |
 | `entity history` | one line per state | `HistoryEntry` |
-| `entity delete`, `delete` | one document | `Deleted` |
+| `entity delete`, `delete`, `hints delete` | one document | `Deleted` |
 | `link` | one line per mention | `Mention` |
+| `hints put` | one document | `{"changed"}` |
+| `hints pending` | one line per item | `PendingHint` |
 | `sources` | one line per source | `SourceInfo` |
 | `purge` | one document | `{"purged": true}` |
-| `stats`, `import`, `backup`, `export <FILE>` | one document | `Stats` |
+| `stats`, `import`, `backup`, `export <FILE>`, `typeahead` | one document | `Stats` |
 | `embed` | one document | `{"model", "embedded"}` |
 | `models list`, `models download` | one line per model | `{"name", "origin", "bytes", "downloaded", "folder"}` |
 
@@ -557,7 +632,7 @@ The shapes are the types of the library, whose documentation describes every fie
 
 ```console
 $ memoryd --json add notes/work/pricing.md
-{"source":"pricing.md","created":true,"references":["doc:pricing.md#3"],"added":1,"unchanged":0,"removed":0,"observations_removed":0,"metadata_changed":false,"redacted":0}
+{"source":"pricing.md","created":true,"references":["doc:pricing.md#3"],"added":1,"changed":0,"unchanged":0,"removed":0,"observations_removed":0,"metadata_changed":false,"redacted":0}
 ```
 
 ```console
@@ -618,12 +693,12 @@ $ memoryd --json sources --limit 1
 
 ```console
 $ memoryd --json stats
-{"documents":41,"conversations":0,"turns":0,"passages":43,"entities":4,"observations":3,"edges":3,"vectors":0,"vector_model":null,"vector_dimension":null,"vector_min_similarity":null,"languages":["en"],"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"schema_version":3,"file_bytes":204800}
+{"documents":41,"conversations":0,"turns":0,"passages":43,"entities":4,"observations":3,"edges":3,"vectors":0,"hints":0,"vector_model":null,"vector_dimension":null,"vector_min_similarity":null,"languages":["en"],"typeahead":false,"passage_sizes":{"tail":200,"target_min":400,"target_max":900,"max":1300},"schema_version":5,"file_bytes":204800}
 ```
 
 ```console
 $ memoryd --json delete pricing.md
-{"passages":1,"turns":0,"vectors":0,"observations":0,"entities":0,"purged":true}
+{"passages":1,"turns":0,"vectors":0,"hints":0,"observations":0,"entities":0,"purged":true}
 ```
 
 `open` returns `{"kind": "document", "source", "passage", "before", "after"}`,

@@ -673,6 +673,39 @@ fn speed(speed: &Speed) -> String {
             ),
         );
     }
+    text += &additions(speed);
+    text
+}
+
+/// What version 0.2 added, for results that have it.
+fn additions(speed: &Speed) -> String {
+    let mut text = String::new();
+    for size in &speed.sizes {
+        let (Some(common), Some(typeahead), Some(hints)) =
+            (&size.common, &size.typeahead, size.hints_add_mib)
+        else {
+            continue;
+        };
+        if text.is_empty() {
+            text.push_str(
+                "\n| passages | five common words | typeahead index: built in, s | adds, MiB | start of a word | \
+                 word and start of another | ten words of hints for each passage add, MiB |\n\
+                 |---:|---:|---:|---:|---:|---:|---:|\n",
+            );
+        }
+        push(
+            &mut text,
+            format_args!(
+                "| {} | {} | {:.1} | {:.0} | {} | {} | {hints:.0} |\n",
+                size.passages,
+                percentiles(common),
+                typeahead.build_seconds,
+                typeahead.adds_mib,
+                percentiles(&typeahead.starts),
+                percentiles(&typeahead.two_words),
+            ),
+        );
+    }
     text
 }
 

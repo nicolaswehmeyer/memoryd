@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::Result;
-use memoryd::{Channels, Document, Options, PassageVector, Query, Store, Timestamp, Turn};
+use memoryd::{
+    Channels, Document, Filter, Hint, Mode, Options, Origin, PassageVector, PendingHint, Query,
+    Store, Timestamp, Turn,
+};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
@@ -27,6 +30,10 @@ const BATCH: usize = 100;
 /// A reranker takes a hundred times as long as the search.
 const RERANKED_QUERIES: usize = 50;
 const DIMENSION: usize = 384;
+const COMMON_QUERY_WORDS: usize = 5;
+/// The most frequent words. The rarest of them is in about one passage of forty.
+const COMMON_WORDS: usize = 400;
+const HINT_WORDS: usize = 10;
 const VECTOR_BATCH: usize = 4096;
 
 #[derive(Serialize, Deserialize)]
@@ -56,6 +63,27 @@ pub struct Measured {
     pub turns_long: Latency,
     /// Seconds to store them, a transaction for each conversation.
     pub turns_ingest_seconds: f64,
+    /// Five words that are each among the most frequent ones. Results from before version 0.2 have neither this nor what
+    /// follows.
+    #[serde(default)]
+    pub common: Option<Latency>,
+    #[serde(default)]
+    pub typeahead: Option<Typeahead>,
+    /// What ten words of hints for each passage add to the file.
+    #[serde(default)]
+    pub hints_add_mib: Option<f64>,
+}
+
+/// The index for search while somebody types.
+#[derive(Serialize, Deserialize)]
+pub struct Typeahead {
+    pub build_seconds: f64,
+    /// What it adds to the file.
+    pub adds_mib: f64,
+    /// The first two, three and four letters of a word.
+    pub starts: Latency,
+    /// A whole word and the start of another one.
+    pub two_words: Latency,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -213,6 +241,8 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         long: latency(&long, log)?,
     };
 
+    let common = latency(&words.common_queries(), lexical)?;
+
     let start = Instant::now();
     loop {
         let pending = store.pending_vectors(VECTOR_BATCH)?;
@@ -274,13 +304,17 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         Ok(())
     };
     let (turns_short, turns_long) = (latency(&short, by_turn)?, latency(&long, by_turn)?);
+    let file_mib_with_vectors = mib(store.stats()?.file_bytes);
+    // Last, because they leave free pages behind.
+    let typeahead = typeahead(&store, &words)?;
+    let hints_add_mib = hints_add(&store, &words)?;
     Ok(Measured {
         passages: stored,
         text_mib: bytes as f64 / f64::from(1 << 20),
         memoryd: library,
         baseline,
         vector_store_seconds,
-        file_mib_with_vectors: mib(store.stats()?.file_bytes),
+        file_mib_with_vectors,
         first_dense_ms,
         hybrid_short,
         hybrid_long,
@@ -288,8 +322,65 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         turns_short,
         turns_long,
         turns_ingest_seconds: turns.2,
+        common: Some(common),
+        typeahead: Some(typeahead),
+        hints_add_mib: Some(hints_add_mib),
         dense: latency(&queries[1..], search)?,
     })
+}
+
+/// Builds the index, measures it and removes it again.
+fn typeahead(store: &Store, words: &Words) -> Result<Typeahead> {
+    let before = compact_mib(store)?;
+    let start = Instant::now();
+    store.set_typeahead(true)?;
+    let build_seconds = start.elapsed().as_secs_f64();
+    let adds_mib = compact_mib(store)? - before;
+    let search = |text: &String| -> Result<()> {
+        store.search(Query::new(text.as_str()).mode(Mode::Typeahead).limit(20))?;
+        Ok(())
+    };
+    let typed: Vec<String> = words.queries(1);
+    let cut = |(index, word): (usize, &String)| word.chars().take(2 + index % 3).collect();
+    let starts: Vec<String> = typed.iter().enumerate().map(cut).collect();
+    let next = starts.iter().cycle().skip(1);
+    let two: Vec<String> = typed
+        .iter()
+        .zip(next)
+        .map(|(word, start)| format!("{word} {start}"))
+        .collect();
+    let measured = Typeahead {
+        build_seconds,
+        adds_mib,
+        starts: latency(&starts, search)?,
+        two_words: latency(&two, search)?,
+    };
+    store.set_typeahead(false)?;
+    Ok(measured)
+}
+
+/// The size of a copy, which has no free pages.
+fn compact_mib(store: &Store) -> Result<f64> {
+    let directory = tempfile::tempdir()?;
+    let copy = directory.path().join("copy.db");
+    store.backup(&copy)?;
+    Ok(mib(fs::metadata(&copy)?.len()))
+}
+
+/// Gives every passage hints. Returns what that adds to the file.
+fn hints_add(store: &Store, words: &Words) -> Result<f64> {
+    let before = compact_mib(store)?;
+    let mut random = Random::new(9);
+    let pending = store.pending_hints(&Filter::default(), usize::MAX)?;
+    for batch in pending.chunks(VECTOR_BATCH) {
+        let hint = |item: &PendingHint| {
+            let target = Origin::Item(item.reference.clone());
+            Hint::new(target, words.text(&mut random, HINT_WORDS))
+        };
+        let hints: Vec<Hint> = batch.iter().map(hint).collect();
+        store.put_hints(&hints)?;
+    }
+    Ok(compact_mib(store)? - before)
 }
 
 fn latency<T>(queries: &[T], search: impl Fn(&T) -> Result<()>) -> Result<Latency> {
@@ -355,6 +446,19 @@ impl Words {
             })
             .collect();
         words.join(" ")
+    }
+
+    fn common_queries(&self) -> Vec<String> {
+        let mut random = Random::new(10);
+        let mut word = || self.words[(random.unit() * COMMON_WORDS as f64) as usize].as_str();
+        (0..QUERIES)
+            .map(|_| {
+                (0..COMMON_QUERY_WORDS)
+                    .map(|_| word())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
     }
 
     fn queries(&self, count: usize) -> Vec<String> {

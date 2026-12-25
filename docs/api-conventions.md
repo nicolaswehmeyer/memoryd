@@ -265,6 +265,9 @@ The library has since closed most of the gaps the layers had to work around, so 
 | A fact could only be deleted with its source or its entity. | `Store::delete_observation` |
 | A search returned at most 100 hits, whatever its limit. | The limit goes up to 10,000, and above it is an error. |
 | A budget could not be left out. | `Query::no_budget`, `budget=None` in Python and `budget: null` in Node.js. |
+| The metadata of a hit took a second call for each source. | `Query::metadata`. The mem0 layers use it. |
+| A message could not be found by the id of the application. | `Turn::key` and `Store::turn`. |
+| Several stores had to be searched one by one. | `Federation`. |
 
 ### Still open
 
@@ -272,7 +275,8 @@ The library has since closed most of the gaps the layers had to work around, so 
   take the settings as named arguments next to the text. Here a query with settings is an object of its own, as in Rust.
 - **Conditions other than equality** in `Filter.metadata`. The layers check them for each hit.
 - **Frequencies by filter.** With many users in one store, a word that all of them use is common for each of them. Until
-  frequencies can be counted within a filter, a store for each tenant is the way to keep them apart.
+  frequencies can be counted within a filter, a store for each tenant is the way to keep them apart. `Federation` searches
+  a few of them together.
 
 ### Names to keep
 

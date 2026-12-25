@@ -1,7 +1,7 @@
 # Use cases
 
-Seven things memoryd can be used for today, each with a small example. The commands and programs run as shown, against
-version 0.1. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The
+Eight things memoryd can be used for today, each with a small example. The commands and programs run as shown. Those
+under [A private and a shared memory](#a-private-and-a-shared-memory-in-german) need what comes after version 0.1. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The
 time of a document is that of its file, so yours will differ from the ones shown.
 
 The packages for Python and Node.js are built [from source](../bindings/python/README.md#install-from-source) until they
@@ -51,6 +51,51 @@ user: My flight to Lisbon is on Friday.
 assistant: Noted. Do you need a hotel?
 user: No, I stay with my sister.
 ```
+
+## A private and a shared memory, in German
+
+An assistant that knows a person has things nobody else may read. Two files keep them apart, and a search over both says
+which one a hit is from. The ranking of the shared store does not depend on what is in the private one. The languages are
+chosen when a store is created; German is one of those that find a word in its compounds.
+
+```python
+from memoryd import Federation, Hint, ItemOrigin, Options, Query, Store, Turn
+
+german = Options(languages=["de"])
+with Store.open("family.db", german) as family, Store.open("mira.db", german) as mira:
+    family.put_turns("chat", [Turn("user", "Der Mietvertrag läuft bis September.", author="Olin", key="m-1")])
+    mira.put_turns("chat", [Turn("user", "Ich will im Herbst ausziehen.", author="Mira", key="m-2")])
+    # Words a program or a model found for this turn. They are searched and never shown.
+    turn = mira.turn("chat", "m-2").reference
+    mira.put_hints([Hint(ItemOrigin(turn), "Umzug, Kündigung, Wohnung, Vertrag")])
+
+    both = Federation({"family": family, "mira": mira})
+    for hit in both.search(Query("Wann endet der Vertrag für die Wohnung?")):
+        print(hit.store, hit.key, hit.text)
+
+    # While somebody types.
+    family.set_typeahead(True)
+    print([hit.key for hit in family.search(Query("miet sep", mode="typeahead"))])
+```
+
+```text
+mira m-2 Ich will im Herbst ausziehen.
+family m-1 Der Mietvertrag läuft bis September.
+['m-1']
+```
+
+Settings that make a difference for text that is not English:
+
+| Setting | For German notes and chats |
+|---|---|
+| `languages` | `["de"]`, or `["de", "en"]` when both occur. Without it words are stemmed as English and compounds are not found. |
+| Hints | The largest gain there was for questions in other words, see [decisions.md](decisions.md#hints-are-a-column-of-the-index-and-never-part-of-a-result). |
+| Vectors | The model `compact`, or `static` where memory is scarce, in the background. Not `english`. |
+| `set_min_similarity` | Leave it to the model at first. With `multilingual` and short notes 0.85 instead of 0.875. |
+| `inject_gate_short` | 0.6 by default. Raise it to 0.67 if context nobody asked for comes up too often. |
+
+The same holds for the other languages with a stemmer; compounds are found in Danish, Dutch, German, Norwegian and Swedish.
+Measure on your own questions before you change a threshold: the values come from small invented notes.
 
 ## A support or sales assistant with a store for each customer
 

@@ -247,6 +247,10 @@ fn run(shared: &Shared, store: &Store, embedder: &dyn Embedder, options: &Worker
                 };
                 pause = interval;
                 let mut progress = lock(&shared.status);
+                if progress.is_stopped {
+                    // There may be more to do.
+                    return;
+                }
                 progress.status.last_error = None;
                 progress.status.is_idle = true;
                 progress.seen = now.writes;
