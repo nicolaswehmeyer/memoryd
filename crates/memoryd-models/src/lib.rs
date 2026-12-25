@@ -4,7 +4,7 @@
 //! their model on first use, use a bounded number of threads, and let go of it when nobody has asked for a while, see
 //! [`Settings`]. With the feature `memoryd` they are an `Embedder` and a `Reranker` of the library.
 //!
-//! The files of a model belong into a [`ModelFolder`]. [`ModelFolder::download`] fetches them, from pinned revisions and
+//! The files of a model belong into a [`ModelFolder`]. `ModelFolder::download` fetches them, from pinned revisions and
 //! compared with a checksum; nothing else in this crate uses the network, and nothing downloads by itself.
 //!
 //! ```no_run

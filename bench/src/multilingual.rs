@@ -163,7 +163,7 @@ impl Corpus {
         self.measure_with(settings, part, shown, None)
     }
 
-    /// The same with the vectors of a model, which [`embed`](Self::embed) has stored.
+    /// The same with the vectors of a model, which `embed` has stored.
     pub fn measure_with(
         &self,
         settings: &Settings,
