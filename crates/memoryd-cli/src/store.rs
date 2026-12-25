@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::failure::Failure;
 use crate::input;
+use crate::languages::{NewStore, compare};
 use crate::models::Models;
 use crate::output::Output;
 use crate::render;
@@ -62,8 +63,19 @@ impl Location {
         Ok(Store::open(&self.path, self.options().upgrade(false))?)
     }
 
-    pub fn open_or_create(&self) -> Result<Store, Failure> {
-        Ok(Store::open(&self.path, self.options())?)
+    pub fn open_or_create(&self, new: &NewStore) -> Result<Store, Failure> {
+        let asked = new.asked()?;
+        let mut options = self.options();
+        if let Some((languages, _)) = &asked {
+            options.languages.clone_from(languages);
+        }
+        let store = Store::open(&self.path, options)?;
+        if let Some((languages, is_explicit)) = asked
+            && let Err(failure) = compare(&store, &languages, is_explicit)
+        {
+            return close(store, Err(failure));
+        }
+        Ok(store)
     }
 
     pub fn import(&self, reader: impl std::io::BufRead) -> Result<Store, Failure> {
@@ -80,9 +92,10 @@ impl Location {
     /// Runs `work`, which stores something, on a store that is created if there is none.
     pub fn create_with<T>(
         &self,
+        new: &NewStore,
         work: impl FnOnce(&Store) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        self.change(self.open_or_create()?, work)
+        self.change(self.open_or_create(new)?, work)
     }
 
     /// Runs `work`, which changes something, on an existing store.

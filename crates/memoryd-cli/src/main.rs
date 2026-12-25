@@ -8,6 +8,7 @@ mod entity;
 mod failure;
 mod hints;
 mod input;
+mod languages;
 mod mcp;
 #[cfg(feature = "models")]
 mod models;
@@ -65,6 +66,9 @@ enum Command {
     /// Attach words to items that a search finds them by and never shows
     #[command(subcommand)]
     Hints(hints::Hints),
+    /// Show, change and list the languages whose words a search recognises in all their forms
+    #[command(subcommand)]
+    Languages(languages::Command),
     Typeahead(store::Typeahead),
     Link(search::Link),
     Export(transfer::Export),
@@ -119,6 +123,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Relation(relation) => relation.run(&location, output),
         Command::Entity(entity) => entity.run(&location, output),
         Command::Hints(hints) => hints.run(&location, output),
+        Command::Languages(languages) => languages.run(&location, output),
         Command::Typeahead(typeahead) => typeahead.run(&location, output),
         Command::Link(link) => link.run(&location, output),
         Command::Export(export) => export.run(&location, output),

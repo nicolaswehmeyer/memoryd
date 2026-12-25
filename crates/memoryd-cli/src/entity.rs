@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use crate::failure::Failure;
 use crate::input;
+use crate::languages::NewStore;
 use crate::output::Output;
 use crate::render;
 use crate::store::Location;
@@ -52,6 +53,8 @@ pub struct Put {
     /// Anything to keep with it, as JSON; not searched
     #[arg(long, value_name = "JSON", value_parser = json)]
     attrs: Option<Value>,
+    #[command(flatten)]
+    new: NewStore,
 }
 
 fn json(text: &str) -> Result<Value, serde_json::Error> {
@@ -108,28 +111,29 @@ pub struct Merge {
     duplicate: String,
 }
 
+impl Put {
+    fn run_on(&self, store: &Store, output: Output) -> Result<(), Failure> {
+        store.put_entity(&memoryd::Entity {
+            kind: self.kind.clone(),
+            aliases: self.aliases.clone(),
+            attrs: self.attrs.clone().unwrap_or_default(),
+            ..memoryd::Entity::new(&self.id, &self.name)
+        })?;
+        output.one(&store.entity(&self.id)?, render::entity)
+    }
+}
+
 impl Entity {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
-        let creates = matches!(self, Self::Put(_));
-        let work = |store: &Store| self.run_on(store, output);
-        if creates {
-            location.create_with(work)
-        } else {
-            location.with(work)
+        match self {
+            Self::Put(put) => location.create_with(&put.new, |store| put.run_on(store, output)),
+            other => location.with(|store| other.run_on(store, output)),
         }
     }
 
     fn run_on(self, store: &Store, output: Output) -> Result<(), Failure> {
         match self {
-            Self::Put(put) => {
-                store.put_entity(&memoryd::Entity {
-                    kind: put.kind,
-                    aliases: put.aliases,
-                    attrs: put.attrs.unwrap_or_default(),
-                    ..memoryd::Entity::new(&put.id, put.name)
-                })?;
-                output.one(&store.entity(&put.id)?, render::entity)
-            }
+            Self::Put(put) => put.run_on(store, output),
             Self::Get(Id { id }) => output.one(&store.entity(&id)?, render::entity),
             Self::Find(Find { query, limit }) => {
                 output.list(&store.find_entities(&query, limit)?, render::entities)

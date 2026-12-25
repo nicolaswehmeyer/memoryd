@@ -384,6 +384,18 @@ pub fn stats(stats: &Stats) -> String {
     )
 }
 
+pub fn languages(languages: &[crate::languages::Listed]) -> String {
+    if languages.is_empty() {
+        return "none\n".to_owned();
+    }
+    table(languages.iter().map(|language| {
+        [
+            (STRONG, language.code.to_owned()),
+            (Style::new(), language.name.to_owned()),
+        ]
+    }))
+}
+
 /// The words of a hint.
 pub fn hint(hint: &crate::hints::Shown) -> String {
     let text = if hint.text.is_empty() {

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::failure::{Failure, warn};
 use crate::input;
+use crate::languages::NewStore;
 use crate::output::Output;
 use crate::render;
 use crate::store::Location;
@@ -39,6 +40,8 @@ pub struct Add {
     /// Keep this with them, to filter by and to get back with hits; can be repeated
     #[arg(long = "metadata", value_name = "KEY=VALUE", value_parser = input::metadata)]
     metadata: Vec<(String, Value)>,
+    #[command(flatten)]
+    new: NewStore,
 }
 
 impl Add {
@@ -49,7 +52,7 @@ impl Add {
         } else {
             Value::Object(self.metadata.iter().cloned().collect())
         };
-        let failed = location.create_with(|store| {
+        let failed = location.create_with(&self.new, |store| {
             let mut failed = 0;
             let mut batch = Vec::new();
             let mut bytes = 0;

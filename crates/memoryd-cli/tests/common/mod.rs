@@ -69,6 +69,7 @@ impl Sandbox {
             .args(arguments)
             .current_dir(self.directory.path())
             .env_remove("MEMORYD_STORE")
+            .env_remove("MEMORYD_LANGUAGES")
             .env_remove("MEMORYD_EMBED_HINTS")
             .env_remove("CLICOLOR_FORCE");
         command

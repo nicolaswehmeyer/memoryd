@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::failure::Failure;
 use crate::input::Input;
+use crate::languages::NewStore;
 use crate::output::Output;
 use crate::render;
 use crate::store::Location;
@@ -25,6 +26,8 @@ pub struct ImportChat {
     /// Make every conversation in the file consist of exactly the turns given here, for a log that was edited or shortened
     #[arg(long)]
     replace: bool,
+    #[command(flatten)]
+    new: NewStore,
 }
 
 #[derive(Deserialize)]
@@ -46,7 +49,7 @@ struct Line {
 impl ImportChat {
     pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
         let conversations = group(Input::open(&self.file)?.json_lines()?);
-        location.create_with(|store| {
+        location.create_with(&self.new, |store| {
             for (conversation, turns) in conversations {
                 let stored = if self.replace {
                     store.replace_turns(conversation, &turns)?

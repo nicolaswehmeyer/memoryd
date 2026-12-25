@@ -3,6 +3,7 @@ use memoryd::{RelationKind, RelationSpec};
 
 use crate::failure::Failure;
 use crate::input;
+use crate::languages::NewStore;
 use crate::output::Output;
 use crate::render;
 use crate::store::Location;
@@ -27,6 +28,8 @@ pub struct Declare {
         RelationSpec::DEFAULT_HALF_LIFE_DAYS
     ))]
     half_life: Option<f64>,
+    #[command(flatten)]
+    new: NewStore,
 }
 
 impl Relation {
@@ -47,7 +50,7 @@ impl Declare {
             half_life_days: self.half_life,
             ..RelationSpec::state(&self.name)
         };
-        location.create_with(|store| {
+        location.create_with(&self.new, |store| {
             store.declare_relation(&spec)?;
             let mut declared = store.relations()?;
             declared.retain(|declared| declared.name == spec.name);

@@ -5,6 +5,7 @@ use memoryd::{Object, Observation, Timestamp};
 
 use crate::failure::Failure;
 use crate::input::{self, Input};
+use crate::languages::NewStore;
 use crate::output::Output;
 use crate::render;
 use crate::store::Location;
@@ -39,14 +40,16 @@ pub struct Observe {
     #[arg(long, value_name = "REF|ID", requires = "subject")]
     source: Option<String>,
     /// Delete the fact with exactly these values instead of storing it
-    #[arg(long, requires_all = ["subject", "at"])]
+    #[arg(long, requires_all = ["subject", "at"], conflicts_with = "languages")]
     remove: bool,
+    #[command(flatten)]
+    new: NewStore,
 }
 
 impl Observe {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
         let remove = self.remove;
-        let observations = match self.into_observation() {
+        let observations = match self.observation() {
             Some(observation) if remove => {
                 return location.with(|store| {
                     output.one(&store.delete_observation(&observation)?, render::deleted)
@@ -61,16 +64,17 @@ impl Observe {
             }
             None => Input::stdin().json_lines()?,
         };
-        location.create_with(|store| output.one(&store.observe(&observations)?, render::observed))
+        location.create_with(&self.new, |store| {
+            output.one(&store.observe(&observations)?, render::observed)
+        })
     }
 
     /// The fact given by flags. The rules on the arguments make sure that it is complete or not there at all.
-    fn into_observation(self) -> Option<Observation> {
-        let object = self
-            .value
-            .map(Object::Value)
-            .or(self.entity.map(Object::Entity))?;
-        let mut observation = Observation::new(self.subject?, self.relation?, object);
+    fn observation(&self) -> Option<Observation> {
+        let value = self.value.clone().map(Object::Value);
+        let object = value.or_else(|| self.entity.clone().map(Object::Entity))?;
+        let (subject, relation) = (self.subject.as_ref()?, self.relation.as_ref()?);
+        let mut observation = Observation::new(subject, relation, object);
         observation.at = self.at;
         observation.weight = self.weight.unwrap_or(observation.weight);
         observation.source = self.source.as_deref().map(input::origin);

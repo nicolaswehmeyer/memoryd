@@ -12,6 +12,7 @@ use rmcp::ServiceExt;
 use rmcp::service::ServerInitializeError;
 
 use crate::failure::{Failure, warn};
+use crate::languages::NewStore;
 use crate::models::{Models, ServerSettings};
 use crate::store::{Location, close};
 use server::Server;
@@ -26,6 +27,8 @@ pub struct Mcp {
     #[arg(long)]
     read_only: bool,
     #[command(flatten)]
+    new: NewStore,
+    #[command(flatten)]
     models: ServerSettings,
 }
 
@@ -34,7 +37,7 @@ impl Mcp {
         let store = if self.read_only {
             location.open_read_only()?
         } else {
-            location.open_or_create()?
+            location.open_or_create(&self.new)?
         };
         warn(&format!("serving {}", location.absolute().display()));
         let store = Arc::new(store);
