@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::conversations::insert_turn;
 use crate::db::index::{self, NewPassage};
-use crate::db::meta;
+use crate::db::{meta, typeahead};
 use crate::graph::{CheckedEntity, CheckedObservations};
 use crate::model::check_key;
 use crate::redact::{Redaction, RedactionPass};
@@ -47,6 +47,8 @@ enum Record {
         vector_model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         vector_min_similarity: Option<f64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        typeahead: bool,
     },
     Source {
         id: String,
@@ -212,6 +214,7 @@ pub(crate) fn export(connection: &Connection, writer: &mut dyn Write) -> Result<
         first_n: meta::get(connection, meta::FIRST_N)?.unwrap_or(0),
         vector_model: meta::get(connection, meta::VECTOR_MODEL)?,
         vector_min_similarity: vectors::min_similarity(connection)?,
+        typeahead: typeahead::is_on(connection)?,
     })?;
     export_sources(connection, &mut output)?;
     for spec in graph::declared_specs(connection)? {
@@ -445,6 +448,7 @@ pub(crate) fn import(
                 first_n,
                 vector_model,
                 vector_min_similarity,
+                typeahead,
             } if records == 0 => {
                 if !(1..=FORMAT_VERSION).contains(&version) {
                     let reason = format!("format version {version} is not supported");
@@ -457,6 +461,7 @@ pub(crate) fn import(
                 meta::set(connection, meta::FIRST_N, first_n)?;
                 import.vector_model = vector_model;
                 vector_threshold = vector_min_similarity;
+                typeahead::set(connection, typeahead)?;
             }
             _ if records == 0 => {
                 return Err(at_line(malformed("the file does not start with a header")));

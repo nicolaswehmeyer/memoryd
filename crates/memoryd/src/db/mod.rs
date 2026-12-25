@@ -5,6 +5,7 @@ mod functions;
 pub(crate) mod index;
 pub(crate) mod meta;
 mod migrations;
+pub(crate) mod typeahead;
 pub(crate) mod vocabulary;
 
 use std::path::{Path, PathBuf};
@@ -210,6 +211,7 @@ fn write_with<T>(
     // file open as well.
     if !is_analysed_like_here(&transaction)? {
         index::rebuild(&transaction)?;
+        typeahead::rebuild(&transaction)?;
         meta::set(&transaction, meta::ANALYSIS, text::fingerprint())?;
     }
     let result = work(&transaction)?;

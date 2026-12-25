@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use memoryd::{
-    Conversation, Document, Hint, Hit, Language, Mode, Options, Query, Store, Timestamp, Turn,
+    Conversation, Document, Filter, Hint, Hit, Language, Mode, Options, Origin, Query, SourceKind,
+    Store, Timestamp, Turn,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -16,6 +17,18 @@ use crate::memory::Settings;
 use crate::metrics::{Metrics, flag, means};
 
 pub const LANGUAGES: [Language; 3] = [Language::German, Language::Spanish, Language::French];
+/// The hints there are, and what a row with them is called. The first were written from the notes alone, by a rule, without
+/// sight of the questions. The second were written with the questions in mind and only show that the mechanism works.
+pub const HINTS: [(&str, &str); 2] = [
+    (
+        "hints-from-passages.jsonl",
+        "words and hints, questions unseen",
+    ),
+    (
+        "hints-for-questions.jsonl",
+        "words and hints, questions known",
+    ),
+];
 /// The kind of the questions the notes do not answer.
 const UNANSWERABLE: &str = "unanswerable";
 /// Row over all others.
@@ -57,7 +70,7 @@ impl Part {
 
 pub struct Corpus {
     questions: Vec<Question>,
-    hints: Vec<Hint>,
+    folder: PathBuf,
     store: Store,
     _directory: tempfile::TempDir,
 }
@@ -94,16 +107,28 @@ impl Corpus {
         }
         Ok(Self {
             questions: lines(&folder.join("questions.jsonl"))?,
-            hints: lines(&folder.join("hints.jsonl"))?,
+            folder,
             store,
             _directory: directory,
         })
     }
 
-    /// Returns false when nobody wrote any for this language.
-    pub fn add_hints(&self) -> Result<bool> {
-        self.store.put_hints(&self.hints)?;
-        Ok(!self.hints.is_empty())
+    /// Replaces the hints by those of a file. Returns false when there is none for this language.
+    pub fn use_hints(&self, file: &str) -> Result<bool> {
+        let hints: Vec<Hint> = lines(&self.folder.join(file))?;
+        let mut old = Vec::new();
+        for source in self.store.sources(&Filter::default(), usize::MAX)? {
+            let turns = self.store.turns(&source.id).unwrap_or_default();
+            old.extend(turns.into_iter().map(|turn| Origin::Item(turn.reference)));
+            if source.kind == SourceKind::Document {
+                let document = self.store.document(&source.id)?;
+                let stored = self.store.put_document(&document)?;
+                old.extend(stored.references.into_iter().map(Origin::Item));
+            }
+        }
+        self.store.delete_hints(&old)?;
+        self.store.put_hints(&hints)?;
+        Ok(!hints.is_empty())
     }
 
     /// The means by the kind of question, and over all that have an answer.

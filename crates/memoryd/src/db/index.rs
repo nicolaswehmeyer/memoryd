@@ -220,6 +220,12 @@ mod tests {
                     "INSERT INTO passages_fts (passages_fts, rank) VALUES ('integrity-check', 1)",
                     [],
                 )?;
+                if super::super::typeahead::is_on(transaction)? {
+                    transaction.execute(
+                        "INSERT INTO typeahead_fts (typeahead_fts, rank) VALUES ('integrity-check', 1)",
+                        [],
+                    )?;
+                }
                 let totals = super::totals(transaction)?;
                 let mut statement = transaction.prepare("SELECT sz FROM passages_fts_docsize")?;
                 let sizes: Vec<Vec<u8>> = statement
@@ -291,6 +297,7 @@ mod tests {
         ) {
             let directory = tempfile::tempdir().unwrap();
             let store = Store::open(directory.path().join("memory.db"), Options::default()).unwrap();
+            store.set_typeahead(versions.len() % 2 == 0).unwrap();
             for (n, (title, text)) in versions.iter().enumerate() {
                 let document = Document {
                     title: Some(title.clone()),

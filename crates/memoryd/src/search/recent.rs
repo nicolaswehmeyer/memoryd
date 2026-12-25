@@ -2,6 +2,8 @@
 
 use std::cmp::Reverse;
 
+use rusqlite::{Connection, OptionalExtension};
+
 use super::{Channel, Found, Item, Query, Reading};
 use crate::{Result, SourceKind, sources};
 
@@ -56,22 +58,12 @@ fn of_store(
     let sources = sources::list(connection, &query.filter, collections, most)?;
     let sources = sources.into_iter().filter(|source| !is_shown(&source.id));
     for source in sources.take(wanted) {
-        // The start of a document, the last turn of a conversation.
-        let passage: Option<i64> = connection
-            .prepare_cached(match source.kind {
-                SourceKind::Document => {
-                    "SELECT id FROM passages WHERE source_id = (SELECT id FROM sources WHERE name = ?1) \
-                     ORDER BY position LIMIT 1"
-                }
-                SourceKind::Conversation => {
-                    "SELECT id FROM passages WHERE source_id = (SELECT id FROM sources WHERE name = ?1) \
-                     ORDER BY n DESC, part LIMIT 1"
-                }
-            })?
-            .query_map([source.id.as_str()], |row| row.get(0))?
-            .next()
-            .transpose()?;
-        let Some(passage) = passage else { continue };
+        let id = connection
+            .prepare_cached("SELECT id FROM sources WHERE name = ?1")?
+            .query_row([source.id.as_str()], |row| row.get(0))?;
+        let Some(passage) = representative(connection, id, source.kind)? else {
+            continue;
+        };
         if let Some(candidate) = reading.candidates.get(passage)? {
             let mut last = Found::new(reading.index, Item::Passage(candidate));
             last.channels.push(Channel::Recency);
@@ -79,4 +71,24 @@ fn of_store(
         }
     }
     Ok(())
+}
+
+/// The passage that stands for a source: the start of a document, the last turn of a conversation.
+pub(super) fn representative(
+    connection: &Connection,
+    source: i64,
+    kind: SourceKind,
+) -> Result<Option<i64>> {
+    let passage = connection
+        .prepare_cached(match kind {
+            SourceKind::Document => {
+                "SELECT id FROM passages WHERE source_id = ?1 ORDER BY position LIMIT 1"
+            }
+            SourceKind::Conversation => {
+                "SELECT id FROM passages WHERE source_id = ?1 ORDER BY n DESC, part LIMIT 1"
+            }
+        })?
+        .query_row([source], |row| row.get(0))
+        .optional()?;
+    Ok(passage)
 }

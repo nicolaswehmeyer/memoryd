@@ -347,9 +347,11 @@ fn languages(settings: &Settings, part: multilingual::Part, show: Option<&str>) 
         let corpus = multilingual::Corpus::load(Path::new(FIXTURES), language, settings)?;
         let measured = corpus.measure(settings, part, show)?;
         println!("{}", multilingual::line("words", &measured));
-        if corpus.add_hints()? {
-            let measured = corpus.measure(settings, part, show)?;
-            println!("{}", multilingual::line("words and hints", &measured));
+        for (file, name) in multilingual::HINTS {
+            if corpus.use_hints(file)? {
+                let measured = corpus.measure(settings, part, show)?;
+                println!("{}", multilingual::line(name, &measured));
+            }
         }
     }
     Ok(())

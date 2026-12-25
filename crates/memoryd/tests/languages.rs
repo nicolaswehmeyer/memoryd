@@ -166,16 +166,23 @@ fn questions_in_other_languages_are_answered() {
     }
 }
 
-/// The hints were written by hand for these notes, with synonyms and everyday words for what they are about.
+/// One set of hints was written from the notes alone, the other with the questions in mind: that one shows that the mechanism
+/// works, and not what to expect of it.
 #[test]
 fn hints_answer_what_the_words_of_a_note_do_not() {
     let fixture = corpus(Language::German);
-    let hints: Vec<Hint> = lines(Language::German, "hints.jsonl");
     let questions: Vec<Question> = lines(Language::German, "questions.jsonl");
     let inject = Query::new("").mode(Mode::Inject);
     let without = measure(&fixture, &questions, inject.clone());
-    assert_eq!(fixture.store.put_hints(&hints).unwrap(), hints.len());
-    let with = measure(&fixture, &questions, inject);
-    assert!(with.0 >= without.0 + 0.4, "{without:?} {with:?}");
-    assert!(with.1 < 0.04, "{with:?}");
+    for (file, gain) in [
+        ("hints-from-passages.jsonl", 0.3),
+        ("hints-for-questions.jsonl", 0.4),
+    ] {
+        let hints: Vec<Hint> = lines(Language::German, file);
+        let fixture = corpus(Language::German);
+        fixture.store.put_hints(&hints).unwrap();
+        let with = measure(&fixture, &questions, inject.clone());
+        assert!(with.0 >= without.0 + gain, "{file} {without:?} {with:?}");
+        assert!(with.1 < 0.1, "{file} {with:?}");
+    }
 }

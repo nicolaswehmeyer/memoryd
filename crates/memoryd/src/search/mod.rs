@@ -15,6 +15,7 @@ mod rank;
 mod recent;
 mod rerank;
 mod speaker;
+mod typeahead;
 mod types;
 
 pub use types::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Query, Scores};
@@ -137,10 +138,20 @@ pub(crate) fn search(
             candidates: Candidates::new(volume.connection, scope),
         });
     }
-    if query.vector.is_some() && query.channels.dense {
+    let is_typed = query.mode == Mode::Typeahead;
+    if query.vector.is_some() && query.channels.dense && !is_typed {
         check_models(volumes)?;
     }
     let mut found = match statistics {
+        _ if is_typed => {
+            let mut found = Vec::new();
+            for reading in &mut readings {
+                found.append(&mut typeahead::find(reading, query)?);
+            }
+            // Stable, like the order by score that follows.
+            found.sort_by_key(|found| std::cmp::Reverse(found.item.time()));
+            found
+        }
         Statistics::Shared => {
             check_languages(&readings)?;
             rank::rank(&mut readings, query)?.found

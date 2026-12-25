@@ -463,6 +463,8 @@ pub struct Stats {
     pub vector_min_similarity: Option<f64>,
     /// Languages of the text index.
     pub languages: Vec<Language>,
+    /// Whether there is an index for [`Mode::Typeahead`](crate::Mode::Typeahead).
+    pub typeahead: bool,
     /// Sizes text is split into.
     pub passage_sizes: PassageSizes,
     /// Schema version of the file.

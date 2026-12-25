@@ -27,7 +27,7 @@ impl<'a> Gate<'a> {
                 let similarity = tuning.ask_similarity.unwrap_or(f64::NEG_INFINITY);
                 (tuning.ask_gate, 1, Some(similarity))
             }
-            Mode::Inject => (
+            Mode::Inject | Mode::Typeahead => (
                 tuning.inject_gate,
                 tuning.inject_min_terms,
                 match tuning.inject_similarity {

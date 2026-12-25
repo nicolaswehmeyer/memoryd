@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use crate::calls::Calls;
 use crate::conversations::{self, CheckedTurns, Others};
 use crate::db::file::{Partial, with_suffix};
-use crate::db::{self, Database, index, meta};
+use crate::db::{self, Database, index, meta, typeahead};
 use crate::graph::{CheckedEntity, CheckedObservations};
 use crate::redact::RedactionPass;
 use crate::search::Volume;
@@ -185,6 +185,7 @@ impl Store {
                 vector_dimension: vectors::dimension(connection)?,
                 vector_min_similarity: vectors::min_similarity(connection)?,
                 languages: meta::languages(connection)?,
+                typeahead: typeahead::is_on(connection)?,
                 passage_sizes: meta::passage_sizes(connection)?,
                 schema_version: db::SCHEMA_VERSION,
                 file_bytes,
@@ -203,6 +204,14 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    /// Builds or removes the index that [`Mode::Typeahead`](crate::Mode::Typeahead) needs. It stays part of the file and up
+    /// to date with every write. `docs/decisions.md` has what it adds to the size of a store and to the time to store.
+    pub fn set_typeahead(&self, on: bool) -> Result<()> {
+        let _call = self.calls.enter()?;
+        self.database
+            .write(|transaction| typeahead::set(transaction, on))
     }
 
     /// Changes the sizes text is split into from now on. Stored passages stay as they are; storing a document again
