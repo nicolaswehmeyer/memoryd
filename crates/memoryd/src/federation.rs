@@ -13,9 +13,14 @@ use crate::{Context, Error, Hit, Query, Rendering, Reranker, Result, Store, cont
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Statistics {
-    /// Every store is ranked by its own numbers, as if it were searched alone, and the lists are merged by how well the best
-    /// passage of each matches. Which hits a store has, their order among each other, and their evidence and confidence do
-    /// not depend on the other stores. So a public store does not tell how common a word is in a private one.
+    /// Every store is ranked by its own numbers, as if it were searched alone, and the lists are merged by how well the
+    /// best passage of each matches.
+    ///
+    /// The order of a store's hits among each other, and their evidence, confidence and similarity, do not depend on
+    /// the other stores. How many of them are in the result does, and how much of the text of the last one, because the
+    /// limit, the budget and [`Query::recent`] count for all stores together. So does
+    /// [`Scores::fused`](crate::Scores::fused), which places the hits among those of the others. Whoever must not learn
+    /// anything about a store must not get the result of a search that includes it.
     #[default]
     Separate,
     /// How rare a word is and how long a passage is on average are counted over all stores together, as if they were one.

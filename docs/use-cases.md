@@ -55,7 +55,7 @@ user: No, I stay with my sister.
 ## A private and a shared memory, in German
 
 An assistant that knows a person has things nobody else may read. Two files keep them apart, and a search over both says
-which one a hit is from. The ranking of the shared store does not depend on what is in the private one. The languages are
+which one a hit is from. The order of the hits of the shared store does not depend on what is in the private one, only how many of them fit. The languages are
 chosen when a store is created; German is one of those that find a word in its compounds.
 
 ```python

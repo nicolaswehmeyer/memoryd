@@ -272,8 +272,9 @@ The details are in [docs/design.md](docs/design.md), the reasons in [docs/decisi
 - **Where data lives:** in one file, which on Unix only its owner can read. On Windows it has the permissions of its
   folder. memoryd does not encrypt it; use the encryption of the disk.
 - **Separation:** one file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a
-  file. Several files can be searched together: by default the ranking of each stays its own; with shared statistics the
-  order of the hits of one store tells how common a word is in the others.
+  file. Several files can be searched together. By default the order of a store's hits among each other, and their evidence
+  and confidence, do not depend on the other files; how many of them fit within limit, budget and `recent` does. With
+  shared statistics their order tells how common a word is in the others.
 - **Deletion:** `delete` removes a document, a conversation or a single turn with everything derived from it. If another
   process is reading at that moment, it reports that the log still has the text, and `purge` empties the log. Earlier
   copies made with `backup` or `export` are not touched.

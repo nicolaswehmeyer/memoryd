@@ -573,8 +573,12 @@ The budget and the limit count for the whole result, `per_source` for each store
 that stands first wins. The stores are closed on their own, and a call after one of them was closed raises
 `ClosedError`. Inside a reranker, `close` of each of them raises `CloseInCallError`.
 
-With `"separate"`, the default, every store is ranked by its own numbers, so its hits say nothing about the others. With
-`"shared"` words are counted over all stores together, and the order is about that of a single store with everything in
+With `"separate"`, the default, every store is ranked by its own numbers. The order of a store's hits among each other,
+and their evidence, confidence and similarity, do not depend on the other stores. How many of them are in the result
+does, and how much of the text of the last one, because the limit, the budget and `recent` count for all stores
+together. So does the score `fused`, which places the hits among those of the others.
+
+With `"shared"` words are counted over all stores together, and the order is about that of a single store with everything in
 it. **But then the order of the hits of one store depends on what the others contain, and whoever sees them can learn
 how common a word is there. Use it only for stores that all readers of the result may read.** They need the same
 languages.

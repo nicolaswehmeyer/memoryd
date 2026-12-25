@@ -48,7 +48,11 @@ fn a_word_is_found_in_the_compounds_it_is_part_of() {
     ] {
         // The word itself comes first.
         let compound = format!("doc:{id}#0");
-        assert_eq!(fixture.references(word)[1..], [compound.clone()], "{word}");
+        assert_eq!(
+            fixture.references(word)[1..],
+            std::slice::from_ref(&compound)[..],
+            "{word}"
+        );
         // A part of a word is not the word: alone it brings nothing up that nobody asked for.
         let unasked = Query::new(word).mode(Mode::Inject);
         let unasked = common::references(&fixture.store.search(unasked).unwrap());

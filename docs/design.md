@@ -90,7 +90,7 @@ id leads to the entity that was kept, and after a deletion it can be given again
 
 Isolation between tenants or privacy levels is by file: open a different store. This keeps term statistics from leaking
 between scopes and makes deletion of a scope the deletion of a file. `Federation` searches several files as one and keeps
-their numbers apart unless the caller wants them shared. Within a store `collection` filters, by name or by
+their numbers apart unless the caller wants them shared; what a result still tells is at `Statistics::Separate`. Within a store `collection` filters, by name or by
 prefix, where `/` separates the levels.
 
 ## Storage

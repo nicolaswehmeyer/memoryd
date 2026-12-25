@@ -63,8 +63,12 @@ Statistics: TypeAlias = Literal["separate", "shared"]
 """What a search over several stores may learn from one for the ranking of another.
 
 ``"separate"``: every store is ranked by its own numbers, as if it were searched alone, and the lists are merged by how
-well the best passage of each matches. Which hits a store has, their order among each other, and their evidence and
-confidence do not depend on the other stores. So a public store does not tell how common a word is in a private one.
+well the best passage of each matches.
+
+The order of a store's hits among each other, and their evidence, confidence and similarity, do not depend on the other
+stores. How many of them are in the result does, and how much of the text of the last one, because the limit, the budget
+and ``recent`` count for all stores together. So does the ``fused`` score, which places the hits among those of the
+others. Whoever must not learn anything about a store must not get the result of a search that includes it.
 
 ``"shared"``: how rare a word is and how long a passage is on average are counted over all stores together, as if they
 were one. The order is about that of a single store with everything in it. But the order of the hits of one store then

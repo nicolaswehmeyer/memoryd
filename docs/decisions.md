@@ -573,9 +573,11 @@ Numbers that explain a choice compare it with the search as it was then, so they
 - **Decision:** `Federation` searches open stores one after the other and returns one list. With `Statistics::Separate`,
   the default, each store is ranked by its own numbers, exactly as if it were searched alone. Then each list as a whole is
   moved by how well its best passage matches: its BM25 score as a share of what the query asks for, which means the same
-  in every store, and how far its nearest vector is above the average.
-- **Privacy:** which hits a store has, their order among each other, and their evidence and confidence do not depend on
-  the others, and a property test holds this. With `Statistics::Shared` the frequencies of words are counted over all
+  in every store, and how far its nearest vector is above the average of all stores. A store that only has facts about
+  what was asked has neither, and stays where the fusion puts it.
+- **Privacy:** the order of a store's hits among each other, and their evidence, confidence and similarity, do not depend
+  on the others, which a property test holds for words, vectors and facts. How many of them fit within limit, budget and
+  `recent` does, and so does their fused score. With `Statistics::Shared` the frequencies of words are counted over all
   stores. The order of the hits of a public store then tells how common a word is in a private one.
 - **What counts for the whole result:** limit, budget, `recent`, and the reranker. **What counts for each store:** the
   filter, the thresholds, the similarity each has for its model, `per_source`, because the same id can be two parts of one

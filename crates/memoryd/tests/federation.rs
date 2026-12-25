@@ -9,7 +9,8 @@ use std::thread;
 use common::{Fixture, day, document, references, store, store_with, turn};
 use memoryd::{
     Channel, Entity, Error, Federation, Filter, Hit, Language, Mode, ModelError, Object,
-    Observation, Options, PassageVector, Query, Reranker, Statistics, Store, Turn,
+    Observation, Options, Origin, PassageVector, Query, Reference, Reranker, Statistics, Store,
+    Turn,
 };
 use proptest::prelude::*;
 
@@ -128,7 +129,7 @@ fn a_context_keeps_the_stores_apart() {
     assert!(context.confidence.is_some());
 }
 
-/// What a store has is ranked the same whatever the others contain, so its hits say nothing about them.
+/// What a store has is ranked the same whatever the others contain.
 #[test]
 fn separate_numbers_tell_nothing_about_another_store() {
     let (public, private) = scopes();
@@ -265,6 +266,48 @@ fn vectors_and_facts_work_across_stores() {
     assert!(matches!(error, Error::ModelMismatch { .. }));
 }
 
+/// A store that only has facts about what was asked, or a single vector, still has an order.
+#[test]
+fn a_store_without_the_words_keeps_its_order() {
+    let facts = store();
+    let turns = [
+        "The lease starts in May.",
+        "Rent is due.",
+        "The landlord called.",
+    ];
+    let turns = turns.map(|text| said(1, "Olin", text));
+    facts.store.put_turns("log", &turns).unwrap();
+    let entity = Entity::new("person:mira", "Mira");
+    facts.store.put_entity(&entity).unwrap();
+    for (n, weight) in [1.0, 5.0, 3.0].into_iter().enumerate() {
+        let fact = Observation::new("person:mira", "knows", Object::value(n.to_string()))
+            .weight(weight)
+            .at(day(1))
+            .source(Origin::Item(format!("turn:log#{n}").parse().unwrap()));
+        facts.store.observe(&[fact]).unwrap();
+    }
+    let words = store();
+    let query = Query::new("Mira").now(day(9)).limit(50).no_budget();
+    let alone = facts.store.search(&query).unwrap();
+    for text in [
+        None,
+        Some("Somebody said Mira once, among many other words."),
+    ] {
+        if let Some(text) = text {
+            words
+                .store
+                .put_document(&document("weak", "", text))
+                .unwrap();
+        }
+        let hits = both(&words, &facts).search(&query).unwrap();
+        assert_eq!(
+            promised(&of(&hits, "private")),
+            promised(&alone.iter().collect::<Vec<_>>())
+        );
+        assert!(hits.iter().all(|hit| hit.scores.fused > 0.0));
+    }
+}
+
 struct Longest;
 
 impl Reranker for Longest {
@@ -369,38 +412,104 @@ fn stores_can_be_written_and_closed_meanwhile() {
     });
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+/// What a passage has besides its words: a vector, and a fact about somebody that names it as its source.
+type Extra = (Option<(i8, i8)>, bool);
 
-    /// A federation of one store is that store, and the hits of each store keep the order they have alone.
+const WORDS: [&str; 9] = [
+    "heron", "barge", "tent", "bell", "water", "knee", "ferry", "plank", "rope",
+];
+
+fn written(words: &[usize]) -> String {
+    let words: Vec<_> = words.iter().map(|word| WORDS[*word]).collect();
+    words.join(" ")
+}
+
+fn direction((x, y): (i8, i8)) -> Vec<f32> {
+    // Never zero, which has no direction.
+    vec![f32::from(x) + 0.5, f32::from(y) + 0.5]
+}
+
+fn filled(notes: &[(Vec<usize>, Extra)]) -> Fixture {
+    let fixture = store();
+    let entity = Entity::new("person:mira", "Mira");
+    fixture.store.put_entity(&entity).unwrap();
+    for (n, (words, (vector, has_fact))) in notes.iter().enumerate() {
+        let id = format!("d{n}");
+        let note = document(&id, "", &written(words));
+        fixture.store.put_document(&note).unwrap();
+        let item: Reference = format!("doc:{id}#0").parse().unwrap();
+        if let Some(vector) = vector {
+            let vector = PassageVector::new(item.clone(), direction(*vector));
+            fixture.store.put_vectors("toy", &[vector]).unwrap();
+        }
+        if *has_fact {
+            let fact = Observation::new("person:mira", "saw", Object::value(id))
+                .weight(n as f64 + 1.0)
+                .at(day(1))
+                .source(Origin::Item(item));
+            fixture.store.observe(&[fact]).unwrap();
+        }
+    }
+    fixture
+}
+
+fn notes() -> impl Strategy<Value = Vec<(Vec<usize>, Extra)>> {
+    let vector = prop::option::of((-4..4_i8, -4..4_i8));
+    let words = prop::collection::vec(0..9_usize, 1..12);
+    prop::collection::vec((words, (vector, any::<bool>())), 0..14)
+}
+
+/// What the documentation promises to be independent of the other stores.
+fn promised(hits: &[&Hit]) -> Vec<(String, [Option<f64>; 3])> {
+    let scores = |hit: &Hit| {
+        [
+            hit.scores.evidence,
+            hit.scores.confidence,
+            hit.scores.similarity,
+        ]
+    };
+    hits.iter()
+        .map(|hit| (hit.reference.to_string(), scores(hit)))
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// The hits of a store have the order, the evidence, the confidence and the similarity they have alone, whatever is in
+    /// the other store and whichever channel finds them. With a limit there are fewer of them, from the end.
     #[test]
     fn every_store_keeps_its_own_order(
-        texts in prop::collection::vec(prop::collection::vec(0..9_usize, 1..12), 2..24),
-        asked in prop::collection::vec(0..9_usize, 1..5),
+        first in notes(),
+        second in notes(),
+        asked in prop::collection::vec(0..9_usize, 0..5),
+        names_mira in any::<bool>(),
+        vector in prop::option::of((-4..4_i8, -4..4_i8)),
+        by_words in any::<bool>(),
         inject in any::<bool>(),
+        limit in 1..12_usize,
     ) {
-        const WORDS: [&str; 9] =
-            ["heron", "barge", "tent", "bell", "water", "knee", "ferry", "plank", "rope"];
-        let text = |words: &[usize]| -> String {
-            words.iter().map(|word| WORDS[*word]).collect::<Vec<_>>().join(" ")
-        };
-        let parts = [store(), store()];
-        for (n, words) in texts.iter().enumerate() {
-            let note = document(&format!("d{n}"), "", &text(words));
-            parts[n % 2].store.put_document(&note).unwrap();
-        }
+        let parts = [filled(&first), filled(&second)];
         let mode = if inject { Mode::Inject } else { Mode::Ask };
-        let query = Query::new(text(&asked)).mode(mode).limit(100).no_budget();
+        let name = if names_mira { "Mira " } else { "" };
+        let mut query = Query::new(format!("{name}{}", written(&asked)))
+            .mode(mode)
+            .now(day(9))
+            .limit(100)
+            .no_budget();
+        query.vector = vector.map(direction);
+        query.channels.lexical = by_words;
         let hits = both(&parts[0], &parts[1]).search(&query).unwrap();
+        let some = both(&parts[0], &parts[1]).search(query.clone().limit(limit)).unwrap();
+        prop_assert!(some.len() <= limit);
         for (name, part) in [("public", &parts[0]), ("private", &parts[1])] {
             let alone = part.store.search(&query).unwrap();
+            let alone = promised(&alone.iter().collect::<Vec<_>>());
             let one = Federation::new().store(name, &part.store).search(&query).unwrap();
-            prop_assert_eq!(references(&one), references(&alone));
-            let together: Vec<_> = of(&hits, name)
-                .iter()
-                .map(|hit| hit.reference.to_string())
-                .collect();
-            prop_assert_eq!(together, references(&alone));
+            prop_assert_eq!(&promised(&one.iter().collect::<Vec<_>>()), &alone);
+            prop_assert_eq!(&promised(&of(&hits, name)), &alone);
+            let some = promised(&of(&some, name));
+            prop_assert!(alone.starts_with(&some), "{:?} {:?}", some, alone);
         }
     }
 }

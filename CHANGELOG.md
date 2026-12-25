@@ -11,7 +11,8 @@ refuses it afterwards. An export has format version 3; versions 1 and 2 are stil
 ### Added
 
 - **Hints**: text of the caller for a passage, a turn or a source that is searched and never returned.
-- **Several stores searched as one** with `Federation`. By default the ranking of one store tells nothing about another.
+- **Several stores searched as one** with `Federation`. By default the order of a store's hits among each other, and their
+  evidence and confidence, do not depend on the other stores; how many of them fit within limit, budget and `recent` does.
 - **Typeahead**: `Mode::Typeahead` with an index that a store has on request.
 - **An id of the caller for a turn**, `Turn::key`: `turn` finds it, and storing it again replaces it in its place.
   `replace_turns` brings a conversation in line with a log that was edited elsewhere.

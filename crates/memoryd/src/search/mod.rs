@@ -164,8 +164,7 @@ pub(crate) fn search(
             rank::merge(groups, &query.fusion)
         }
     };
-    // Stable: among equals the order of the channels decides.
-    found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
+    rank::in_order(&mut found);
     if let Some((reranker, depth)) = reranker {
         rerank::rerank(&readings, &mut found, &query.text, reranker, depth)?;
     }

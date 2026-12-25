@@ -18,11 +18,18 @@ use crate::{ChannelWeights, Fusion, ItemKind, Result, Timestamp, vectors};
 /// What a group of stores has, not yet in order.
 pub(super) struct Ranked {
     pub(super) found: Vec<Found>,
-    /// How well the best passage matches by its words, in a number that means the same in every store. `None` when nothing
-    /// was looked for.
+    /// How well the best passage matches by its words, in a number that means the same in every store. `None` when none
+    /// does.
     words: Option<f64>,
-    /// How far the nearest vector is above the average. `None` without vectors.
-    likeness: Option<f64>,
+    /// `None` without vectors.
+    nearest: Option<Nearest>,
+}
+
+/// The best vector of a group, and the average it stands out from.
+#[derive(Clone, Copy)]
+struct Nearest {
+    similarity: f64,
+    mean: vectors::Mean,
 }
 
 /// `readings` must not be empty. The languages and the tuning are those of the first.
@@ -122,9 +129,9 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
 
     let mut ranking = Ranking::new(&query.fusion);
     let best_score = lexical.first().map_or(1.0, |(_, (_, best))| best.score);
-    let best_words = lexical.first().map_or(0.0, |(store, (_, best))| {
-        matches[store - first].share(best.score)
-    });
+    let best_words = lexical
+        .first()
+        .map(|(store, (_, best))| matches[store - first].share(best.score));
     for (store, (candidate, scored)) in lexical {
         let score = Some(scored.score / best_score);
         ranking.add_passage(store, candidate, Channel::Lexical, score);
@@ -205,8 +212,8 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
     }
     Ok(Ranked {
         found,
-        words: query.channels.lexical.then_some(best_words),
-        likeness: best_similarity.map(|best| (best - average).max(0.0)),
+        words: best_words,
+        nearest: best_similarity.map(|similarity| Nearest { similarity, mean }),
     })
 }
 
@@ -220,24 +227,35 @@ fn in_one_order(found: &mut [(usize, (Rc<Candidate>, Scored))]) {
     });
 }
 
+/// What the scores of a group are multiplied by at least: a group with nothing good in it goes to the end, and still has an
+/// order.
+const LEAST_STRENGTH: f64 = 0.001;
+
 /// Puts groups that were ranked apart into one list. Within a group the order stays what it is: only the group as a whole
 /// is moved, by how well its best passages match compared with those of the others.
 pub(super) fn merge(groups: Vec<Ranked>, fusion: &Fusion) -> Vec<Found> {
     let ChannelWeights { lexical, dense, .. } = *fusion.channel_weights();
-    let most = |of: fn(&Ranked) -> Option<f64>| {
+    let mut mean = vectors::Mean::default();
+    for nearest in groups.iter().filter_map(|group| group.nearest) {
+        mean += nearest.mean;
+    }
+    // How far the nearest vector is above the average of all stores. That of a single one says nothing when it has few.
+    let likeness = |group: &Ranked| {
+        let nearest = group.nearest?;
+        Some((nearest.similarity - mean.value()).max(0.0))
+    };
+    let most = |of: &dyn Fn(&Ranked) -> Option<f64>| {
         let values = groups.iter().filter_map(of);
         values.fold(f64::MIN_POSITIVE, f64::max)
     };
-    let (most_words, most_likeness) = (most(|group| group.words), most(|group| group.likeness));
+    let (most_words, most_likeness) = (most(&|group| group.words), most(&likeness));
     let is_alone = groups.len() == 1;
     let mut all = Vec::new();
-    for group in groups {
-        // A store without vectors is judged by its words alone.
+    for mut group in groups {
+        // A store without vectors is judged by its words alone, and one with neither by nothing.
         let parts = [
             group.words.map(|words| (lexical, words / most_words)),
-            group
-                .likeness
-                .map(|likeness| (dense, likeness / most_likeness)),
+            likeness(&group).map(|likeness| (dense, likeness / most_likeness)),
         ];
         let parts = parts.into_iter().flatten();
         let (weight, sum) = parts.fold((0.0, 0.0), |(weight, sum), (of, value)| {
@@ -246,12 +264,19 @@ pub(super) fn merge(groups: Vec<Ranked>, fusion: &Fusion) -> Vec<Found> {
         let strength = if is_alone || weight == 0.0 {
             1.0
         } else {
-            sum / weight
+            (sum / weight).max(LEAST_STRENGTH)
         };
+        // In its order before it is scaled, which can make two scores equal that hardly differ.
+        in_order(&mut group.found);
         for mut found in group.found {
             found.scores.fused *= strength;
             all.push(found);
         }
     }
     all
+}
+
+/// Brings what was found into the order of its scores. Stable: among equals the order of the channels decides.
+pub(super) fn in_order(found: &mut [Found]) {
+    found.sort_by(|a, b| b.scores.fused.total_cmp(&a.scores.fused));
 }
