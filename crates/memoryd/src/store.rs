@@ -3,20 +3,23 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use rusqlite::Connection;
+
 use crate::calls::Calls;
 use crate::conversations::{self, CheckedTurns, Others};
 use crate::db::file::{Partial, with_suffix};
 use crate::db::{self, Database, index, meta};
 use crate::graph::{CheckedEntity, CheckedObservations};
 use crate::redact::RedactionPass;
+use crate::search::Volume;
 use crate::sources::CheckedDocument;
 use crate::vectors::{self, VectorCache};
 use crate::{
     CollectionInfo, Context, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error,
     Filter, Hint, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Object, Observation,
     Observed, Options, Origin, PassageSizes, PassageVector, PendingHint, PendingVector, Query,
-    Reference, RelationSpec, Rendering, Reranker, Result, SourceInfo, Stats, Stored, StoredTurn,
-    Turn, context, graph, hints, item, search, sources, transfer,
+    Reference, RelationSpec, Rendering, Reranker, Result, SourceInfo, Statistics, Stats, Stored,
+    StoredTurn, Turn, context, graph, hints, item, search, sources, transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -415,7 +418,7 @@ impl Store {
     pub fn sources(&self, filter: &Filter, limit: usize) -> Result<Vec<SourceInfo>> {
         let _call = self.calls.enter()?;
         self.database
-            .read(|connection| sources::list(connection, filter, limit))
+            .read(|connection| sources::list(connection, filter, &[], limit))
     }
 
     /// What was deleted is overwritten in the database file by the write itself; the log has to be emptied separately.
@@ -498,13 +501,8 @@ impl Store {
         let _call = self.calls.enter()?;
         let query = query.into();
         self.database.read(|connection| {
-            search::search(
-                connection,
-                &self.options.tuning,
-                &self.vectors,
-                &query,
-                None,
-            )
+            let volumes = [self.volume(None, connection)];
+            search::search(&volumes, Statistics::default(), &query, None)
         })
     }
 
@@ -528,14 +526,9 @@ impl Store {
         let _call = self.calls.enter()?;
         let query = query.into();
         self.database.read(|connection| {
+            let volumes = [self.volume(None, connection)];
             let reranker = Some((reranker, depth));
-            search::search(
-                connection,
-                &self.options.tuning,
-                &self.vectors,
-                &query,
-                reranker,
-            )
+            search::search(&volumes, Statistics::default(), &query, reranker)
         })
     }
 
@@ -581,8 +574,26 @@ impl Store {
     /// with [`Query::for_context`] before this, or call [`context`](Self::context), which does both.
     pub fn render(&self, hits: Vec<Hit>, rendering: &Rendering) -> Result<Context> {
         let _call = self.calls.enter()?;
-        let languages = self.database.read(meta::languages)?;
-        Ok(context::render(hits, &languages, rendering))
+        Ok(context::render(hits, &self.languages()?, rendering))
+    }
+
+    pub(crate) fn languages(&self) -> Result<Vec<Language>> {
+        let _call = self.calls.enter()?;
+        self.database.read(meta::languages)
+    }
+
+    /// The store as a search sees it, through a connection with a snapshot.
+    pub(crate) fn volume<'a>(
+        &'a self,
+        name: Option<&'a str>,
+        connection: &'a Connection,
+    ) -> Volume<'a> {
+        Volume {
+            name,
+            connection,
+            tuning: &self.options.tuning,
+            cache: &self.vectors,
+        }
     }
 
     /// The item with this reference and its neighbours.

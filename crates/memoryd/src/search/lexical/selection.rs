@@ -195,6 +195,11 @@ impl<'a> Scoring<'a> {
         times * (k1 + 1.0) / (times + k1 * (1.0 - b + b * length))
     }
 
+    /// How much of what a query asks for a score is, where `asked` is the weight of an evidence of 1.
+    pub(super) fn share(&self, score: f64, asked: f64) -> f64 {
+        score / (asked * self.saturated(1.0, 1.0)).max(f64::MIN_POSITIVE)
+    }
+
     /// The weight of a term as evidence.
     pub(super) fn idf(&self, matches: f64) -> f64 {
         idf(matches, self.collection)

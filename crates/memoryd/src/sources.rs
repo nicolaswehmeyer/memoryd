@@ -490,17 +490,26 @@ fn conditions(filter: &Filter) -> (Vec<String>, Vec<SqlValue>) {
         values.push(json_list(&filter.collections).into());
     }
     for prefix in &filter.collection_prefixes {
-        // Two ranges, so that the index finds them. `0` is the character after `/`.
-        labels.push("collection = ? OR (collection >= ? AND collection < ?)");
-        let prefix = prefix.trim_end_matches('/');
-        values.push(prefix.to_owned().into());
-        values.push(format!("{prefix}/").into());
-        values.push(format!("{prefix}0").into());
+        labels.push(BELOW);
+        values.extend(below(prefix));
     }
     if !labels.is_empty() {
         conditions.push(format!("({})", labels.join(" OR ")));
     }
     (conditions, values)
+}
+
+/// A collection and those below it: two ranges, so that the index finds them.
+const BELOW: &str = "collection = ? OR (collection >= ? AND collection < ?)";
+
+/// The parameters of [`BELOW`]. `0` is the character after `/`.
+fn below(prefix: &str) -> [SqlValue; 3] {
+    let prefix = prefix.trim_end_matches('/');
+    [
+        prefix.to_owned().into(),
+        format!("{prefix}/").into(),
+        format!("{prefix}0").into(),
+    ]
 }
 
 fn json_list(items: &[String]) -> String {
@@ -524,7 +533,7 @@ pub(crate) fn collections(connection: &Connection, filter: &Filter) -> Result<Ve
             found.insert(collection, sources as usize);
         }
     } else {
-        for collection in list(connection, filter, usize::MAX)?
+        for collection in list(connection, filter, &[], usize::MAX)?
             .into_iter()
             .filter_map(|source| source.collection)
         {
@@ -535,13 +544,23 @@ pub(crate) fn collections(connection: &Connection, filter: &Filter) -> Result<Ve
     Ok(found.into_iter().map(info).collect())
 }
 
-/// Sources that pass the filter, most recently updated first.
+/// Sources that pass the filter, most recently updated first. With `within` only those in one of these collections or
+/// below it.
 pub(crate) fn list(
     connection: &Connection,
     filter: &Filter,
+    within: &[String],
     limit: usize,
 ) -> Result<Vec<SourceInfo>> {
     let (mut conditions, mut values) = conditions(filter);
+    if !within.is_empty() {
+        let mut labels = Vec::new();
+        for prefix in within {
+            labels.push(BELOW);
+            values.extend(below(prefix));
+        }
+        conditions.push(format!("({})", labels.join(" OR ")));
+    }
     if let Some(after) = filter.after {
         conditions.push("updated >= ?".to_owned());
         values.push(after.as_millis().into());

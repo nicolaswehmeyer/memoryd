@@ -76,21 +76,33 @@ impl Database {
 
     /// Runs `work` on one consistent snapshot.
     pub(crate) fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        self.with_reader(|reader| work(&*reader.transaction()?))
+        let snapshot = self.snapshot()?;
+        work(&snapshot).map_err(|error| error.in_file(&self.path))
     }
 
-    fn with_reader<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    /// The content at the time of the first read, for as long as the snapshot lives.
+    pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>> {
+        let reader = self.reader()?;
+        let begun = reader.execute_batch("BEGIN").map_err(Error::from);
+        begun.map_err(|error| error.in_file(&self.path))?;
+        Ok(Snapshot {
+            database: self,
+            reader: Some(reader),
+        })
+    }
+
+    fn reader(&self) -> Result<Connection> {
         let idle = lock(&self.readers).pop();
         let open = || open_reader(&self.path, self.busy_timeout);
-        let mut reader = idle
-            .map_or_else(open, Ok)
-            .map_err(|error| error.in_file(&self.path))?;
-        let result = work(&mut reader).map_err(|error| error.in_file(&self.path));
+        idle.map_or_else(open, Ok)
+            .map_err(|error| error.in_file(&self.path))
+    }
+
+    fn put_back(&self, reader: Connection) {
         let mut readers = lock(&self.readers);
         if readers.len() < MAX_IDLE_READERS {
             readers.push(reader);
         }
-        result
     }
 
     /// Moves the write-ahead log into the database file and empties it, so that no deleted text is left in it. Returns
@@ -137,10 +149,11 @@ impl Database {
         };
         // `VACUUM INTO` reads one snapshot, so writers neither wait for it nor make it start over, as they would with
         // the online backup API. It must not run inside a transaction.
-        self.with_reader(|reader| {
-            reader.execute("VACUUM INTO ?1", [name])?;
-            Ok(())
-        })
+        let reader = self.reader()?;
+        let copied = reader.execute("VACUUM INTO ?1", [name]);
+        self.put_back(reader);
+        copied.map_err(|error| Error::from(error).in_file(&self.path))?;
+        Ok(())
     }
 
     /// Closes every connection; nothing may be running. When this was the last user of the file, everything is in the database
@@ -157,6 +170,33 @@ impl Database {
         purged
             .and(closed)
             .map_err(|error| error.in_file(&self.path))
+    }
+}
+
+/// A reading connection inside a transaction. Goes back to the others at the end.
+pub(crate) struct Snapshot<'a> {
+    database: &'a Database,
+    /// `None` only while it is dropped.
+    reader: Option<Connection>,
+}
+
+impl std::ops::Deref for Snapshot<'_> {
+    type Target = Connection;
+
+    #[expect(clippy::expect_used, reason = "only the drop takes it out")]
+    fn deref(&self) -> &Connection {
+        self.reader.as_ref().expect("a snapshot has a connection")
+    }
+}
+
+impl Drop for Snapshot<'_> {
+    fn drop(&mut self) {
+        if let Some(reader) = self.reader.take()
+            // One that is still inside of its transaction would keep the old content.
+            && reader.execute_batch("ROLLBACK").is_ok()
+        {
+            self.database.put_back(reader);
+        }
     }
 }
 

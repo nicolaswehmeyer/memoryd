@@ -49,7 +49,8 @@ pub struct Context {
 
 /// A hit as it is written.
 struct Entry {
-    /// What it stands under: a conversation on a day, a document or an entity.
+    /// What it stands under: a conversation on a day, a document or an entity, and the store it is from when there are
+    /// several.
     heading: String,
     /// Orders the headings and what is below them.
     day: Option<Date>,
@@ -136,6 +137,10 @@ fn entry(hit: &Hit, languages: &[Language], references: bool) -> Entry {
             join([title.unwrap_or("Document"), &above.join(" > "), &changed])
         }
         ItemKind::Entity => format!("Facts about {}", hit.title.as_deref().unwrap_or("it")),
+    };
+    let heading = match &hit.store {
+        Some(store) => format!("{heading} ({store})"),
+        None => heading,
     };
     let mut text = String::new();
     if is_turn {

@@ -72,6 +72,7 @@ mod context;
 mod conversations;
 mod db;
 mod error;
+mod federation;
 mod graph;
 mod hints;
 mod hooks;
@@ -91,6 +92,7 @@ mod vectors;
 
 pub use context::{Context, Rendering};
 pub use error::{Error, Missing, Result, StorageError, StorageErrorKind};
+pub use federation::{Federation, Statistics};
 pub use graph::{
     Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Object, Observation, Observed,
     Origin, RelationKind, RelationSpec,

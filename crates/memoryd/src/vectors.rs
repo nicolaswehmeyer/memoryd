@@ -405,6 +405,26 @@ pub(crate) fn from_blob(blob: &[u8]) -> impl Iterator<Item = f32> {
     values.iter().map(|bytes| f32::from_le_bytes(*bytes))
 }
 
+/// The mean of what was compared, which can be added up over several stores.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Mean {
+    sum: f64,
+    count: usize,
+}
+
+impl Mean {
+    pub(crate) fn value(self) -> f64 {
+        self.sum / self.count.max(1) as f64
+    }
+}
+
+impl std::ops::AddAssign for Mean {
+    fn add_assign(&mut self, other: Self) {
+        self.sum += other.sum;
+        self.count += other.count;
+    }
+}
+
 /// Finds the passages whose vectors point in the direction of a query. The exact scan is the only implementation; an
 /// approximate index can take its place here.
 pub(crate) trait VectorSearch {
@@ -416,7 +436,7 @@ pub(crate) trait VectorSearch {
         limit: usize,
         scope: &Scope,
         accept: &mut dyn FnMut(&Scored) -> Result<bool>,
-    ) -> Result<(Vec<Scored>, f64)>;
+    ) -> Result<(Vec<Scored>, Mean)>;
 }
 
 /// Every vector of the store in memory. Reading them from the file for each query would cost more than comparing them.
@@ -645,11 +665,13 @@ impl VectorSearch for Matrix {
         limit: usize,
         scope: &Scope,
         accept: &mut dyn FnMut(&Scored) -> Result<bool>,
-    ) -> Result<(Vec<Scored>, f64)> {
+    ) -> Result<(Vec<Scored>, Mean)> {
         check_dimension(self.dimension, query)?;
         let scores = self.scores(&normalize(query), scope);
-        let sum: f64 = scores.iter().map(|scored| scored.score).sum();
-        let mean = sum / scores.len().max(1) as f64;
+        let mean = Mean {
+            sum: scores.iter().map(|scored| scored.score).sum(),
+            count: scores.len(),
+        };
         Ok((take_best(scores, limit, accept)?, mean))
     }
 }

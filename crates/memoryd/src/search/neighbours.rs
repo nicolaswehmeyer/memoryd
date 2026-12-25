@@ -5,8 +5,7 @@ use std::collections::hash_map::Entry;
 
 use rusqlite::{Connection, params};
 
-use super::candidates::Candidates;
-use super::{Channel, Found, Item};
+use super::{Channel, Found, Item, Reading};
 use crate::{Result, SourceKind};
 
 /// The best hits whose neighbours are looked at.
@@ -14,6 +13,9 @@ const HITS: usize = 100;
 /// A turn of this many characters gets half of the share, and a longer one less. A short one cannot be understood alone, as
 /// in "What did they say?" and "Not much."
 const SHORT_CHARS: f64 = 200.0;
+
+/// The store, the source and the number of a turn.
+type TurnKey = (usize, i64, u32);
 
 /// A turn beside a hit.
 struct Beside {
@@ -25,8 +27,7 @@ struct Beside {
 /// Gives the turns before and after each of the best hits `share` of its score, once and from the better one. With `new`
 /// a turn that no channel found becomes a hit as well.
 pub(super) fn add(
-    connection: &Connection,
-    candidates: &mut Candidates<'_>,
+    readings: &mut [Reading<'_>],
     found: &mut Vec<Found>,
     share: f64,
     new: bool,
@@ -34,8 +35,11 @@ pub(super) fn add(
     if share <= 0.0 {
         return Ok(());
     }
+    let Some(first) = readings.first().map(|reading| reading.index) else {
+        return Ok(());
+    };
     // The best piece of each turn that was found.
-    let mut known: HashMap<(i64, u32), usize> = HashMap::new();
+    let mut known: HashMap<TurnKey, usize> = HashMap::new();
     for (index, item) in found.iter().enumerate() {
         if let Some(turn) = turn_of(item) {
             let best = known.entry(turn).or_insert(index);
@@ -44,18 +48,19 @@ pub(super) fn add(
             }
         }
     }
-    let mut hits: Vec<((i64, u32), usize)> = known.iter().map(|(turn, at)| (*turn, *at)).collect();
+    let mut hits: Vec<(TurnKey, usize)> = known.iter().map(|(turn, at)| (*turn, *at)).collect();
     hits.sort_by(|(a_turn, a), (b_turn, b)| {
         let score = |index: &usize| found[*index].scores.fused;
         score(b).total_cmp(&score(a)).then(a_turn.cmp(b_turn))
     });
 
-    let mut gains: HashMap<(i64, u32), (f64, i64)> = HashMap::new();
-    for ((source, n), index) in hits.into_iter().take(HITS) {
+    let mut gains: HashMap<TurnKey, (f64, i64)> = HashMap::new();
+    for ((store, source, n), index) in hits.into_iter().take(HITS) {
         let score = found[index].scores.fused;
+        let connection = readings[store - first].connection;
         for (n, beside) in turns_beside(connection, source, n)? {
             let gain = share * score * SHORT_CHARS / (SHORT_CHARS + beside.chars);
-            match gains.entry((source, n)) {
+            match gains.entry((store, source, n)) {
                 Entry::Occupied(mut best) if best.get().0 < gain => {
                     best.insert((gain, beside.passage));
                 }
@@ -72,8 +77,8 @@ pub(super) fn add(
     for (turn, (gain, passage)) in gains {
         if let Some(index) = known.get(&turn) {
             found[*index].scores.fused += gain;
-        } else if new && let Some(candidate) = candidates.get(passage)? {
-            let mut item = Found::new(Item::Passage(candidate));
+        } else if new && let Some(candidate) = readings[turn.0 - first].candidates.get(passage)? {
+            let mut item = Found::new(turn.0, Item::Passage(candidate));
             item.channels.push(Channel::Neighbours);
             item.scores.fused = gain;
             found.push(item);
@@ -82,10 +87,10 @@ pub(super) fn add(
     Ok(())
 }
 
-fn turn_of(found: &Found) -> Option<(i64, u32)> {
+fn turn_of(found: &Found) -> Option<TurnKey> {
     match &found.item {
         Item::Passage(candidate) if candidate.kind == SourceKind::Conversation => {
-            Some((candidate.source_id, candidate.n))
+            Some((found.store, candidate.source_id, candidate.n))
         }
         _ => None,
     }

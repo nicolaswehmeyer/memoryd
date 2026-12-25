@@ -268,6 +268,12 @@ impl<'a> Matches<'a> {
         Ok(best)
     }
 
+    /// A score as a share of what the query asks for, which means about the same in every store: the score of a text of
+    /// average length that has every term once.
+    pub(super) fn share(&self, score: f64) -> f64 {
+        self.scoring.share(score, self.asked)
+    }
+
     /// The score of a passage with this many words.
     fn score_with(&self, found: &Match, words: u64) -> f64 {
         let length = self.scoring.length(words);

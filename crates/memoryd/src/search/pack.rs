@@ -3,11 +3,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rusqlite::Connection;
 use serde_json::Value;
 
 use super::candidates::Candidate;
-use super::{Found, Hit, Item, reference};
+use super::{Found, Hit, Item, Volume};
 use crate::passage::{char_count, cut_at_sentence, cut_at_word};
 use crate::{ItemKind, Reference, Result, SourceKind};
 
@@ -27,17 +26,18 @@ struct Group {
 impl Group {
     /// Whether the passage continues this hit: another piece of the same turn, or the passage before or after in the
     /// same document. Neighbouring turns stay apart, because they have different authors.
-    fn belongs(&self, candidate: &Candidate) -> bool {
-        self.passages.iter().any(|(member, _)| {
-            member.source_id == candidate.source_id
-                && match candidate.kind {
-                    SourceKind::Conversation => member.n == candidate.n,
-                    SourceKind::Document => member.position.abs_diff(candidate.position) == 1,
-                }
-        })
+    fn belongs(&self, store: usize, candidate: &Candidate) -> bool {
+        store == self.best.store
+            && self.passages.iter().any(|(member, _)| {
+                member.source_id == candidate.source_id
+                    && match candidate.kind {
+                        SourceKind::Conversation => member.n == candidate.n,
+                        SourceKind::Document => member.position.abs_diff(candidate.position) == 1,
+                    }
+            })
     }
 
-    fn into_hit(self, connection: &Connection, metadata: bool) -> Result<Hit> {
+    fn into_hit(self, volume: &Volume<'_>, metadata: bool) -> Result<Hit> {
         let best = reference(&self.best.item);
         let references = self
             .passages
@@ -48,6 +48,7 @@ impl Group {
             item,
             channels,
             scores,
+            store: _,
         } = self.best;
         let hit = Hit {
             reference: best,
@@ -57,6 +58,7 @@ impl Group {
             title: None,
             heading: None,
             collection: None,
+            store: volume.name.map(str::to_owned),
             time: Some(item.time()),
             role: None,
             author: None,
@@ -75,7 +77,7 @@ impl Group {
             },
             Item::Passage(candidate) => {
                 let (source_metadata, turn_metadata) = if metadata {
-                    candidate.metadata(connection)?
+                    candidate.metadata(volume.connection)?
                 } else {
                     Default::default()
                 };
@@ -114,30 +116,27 @@ fn join(passages: &[(Rc<Candidate>, String)]) -> String {
 
 /// Turns finds into hits, best first, until the budget is used up.
 pub(super) struct Packer<'a> {
-    connection: &'a Connection,
+    volumes: &'a [Volume<'a>],
     remaining: usize,
     full: bool,
     groups: Vec<Group>,
 }
 
 impl<'a> Packer<'a> {
-    pub(super) fn new(connection: &'a Connection, budget: usize) -> Self {
+    pub(super) fn new(volumes: &'a [Volume<'a>], budget: usize) -> Self {
         Self {
-            connection,
+            volumes,
             remaining: budget,
             full: budget == 0,
             groups: Vec::new(),
         }
     }
 
-    /// The ids of the sources among the hits.
-    pub(super) fn sources(&self) -> Vec<String> {
-        let items = self.groups.iter().map(|group| &group.best.item);
-        items
-            .filter_map(|item| match item {
-                Item::Passage(candidate) => Some(candidate.source.clone()),
-                Item::Entity(_) => None,
-            })
+    /// The sources among the hits, each with its store.
+    pub(super) fn sources(&self) -> Vec<(usize, String)> {
+        let found = self.groups.iter().map(|group| &group.best);
+        found
+            .filter_map(|found| Some((found.store, found.source()?.to_owned())))
             .collect()
     }
 
@@ -145,7 +144,10 @@ impl<'a> Packer<'a> {
     pub(super) fn finish(self, metadata: bool) -> Result<Vec<Hit>> {
         let groups = self.groups.into_iter();
         groups
-            .map(|group| group.into_hit(self.connection, metadata))
+            .map(|group| {
+                let volume = &self.volumes[group.best.store];
+                group.into_hit(volume, metadata)
+            })
             .collect()
     }
 
@@ -157,13 +159,13 @@ impl<'a> Packer<'a> {
         limit: usize,
         per_source: usize,
     ) -> Result<()> {
-        let mut taken: HashMap<i64, usize> = HashMap::new();
+        let mut taken: HashMap<(usize, i64), usize> = HashMap::new();
         for found in found {
             if self.full {
                 break;
             }
             if let Item::Passage(candidate) = &found.item {
-                let taken = taken.entry(candidate.source_id).or_default();
+                let taken = taken.entry((found.store, candidate.source_id)).or_default();
                 if *taken == per_source {
                     continue;
                 }
@@ -171,7 +173,7 @@ impl<'a> Packer<'a> {
                 if let Some(group) = self
                     .groups
                     .iter()
-                    .position(|group| group.belongs(candidate))
+                    .position(|group| group.belongs(found.store, candidate))
                 {
                     self.extend(group, candidate)?;
                     continue;
@@ -187,8 +189,8 @@ impl<'a> Packer<'a> {
 
     /// Adds a passage to a hit, unless the hit then does not fit any more.
     fn extend(&mut self, group: usize, candidate: &Rc<Candidate>) -> Result<()> {
-        let text = candidate.text(self.connection)?;
         let group = &mut self.groups[group];
+        let text = candidate.text(self.volumes[group.best.store].connection)?;
         let place = group
             .passages
             .partition_point(|(member, _)| member.position < candidate.position);
@@ -212,7 +214,10 @@ impl<'a> Packer<'a> {
         }
         let passages = match &found.item {
             Item::Passage(candidate) => {
-                vec![(Rc::clone(candidate), candidate.text(self.connection)?)]
+                vec![(
+                    Rc::clone(candidate),
+                    candidate.text(self.volumes[found.store].connection)?,
+                )]
             }
             Item::Entity(_) => Vec::new(),
         };
@@ -243,5 +248,14 @@ impl<'a> Packer<'a> {
             truncated,
         });
         Ok(())
+    }
+}
+
+fn reference(item: &Item) -> Reference {
+    match item {
+        Item::Passage(candidate) => candidate.reference(),
+        Item::Entity(card) => Reference::Entity {
+            id: card.entity.id.clone(),
+        },
     }
 }

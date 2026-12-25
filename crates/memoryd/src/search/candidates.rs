@@ -107,18 +107,23 @@ impl Candidate {
 /// Loads candidates once.
 pub(super) struct Candidates<'a> {
     connection: &'a Connection,
-    scope: &'a Scope,
+    scope: Rc<Scope>,
     /// `None` for a passage that does not exist in this snapshot or does not pass the filter.
     loaded: HashMap<i64, Option<Rc<Candidate>>>,
 }
 
 impl<'a> Candidates<'a> {
-    pub(super) fn new(connection: &'a Connection, scope: &'a Scope) -> Self {
+    pub(super) fn new(connection: &'a Connection, scope: Scope) -> Self {
         Self {
             connection,
-            scope,
+            scope: Rc::new(scope),
             loaded: HashMap::new(),
         }
+    }
+
+    /// What the filter lets through.
+    pub(super) fn scope(&self) -> Rc<Scope> {
+        Rc::clone(&self.scope)
     }
 
     pub(super) fn get(&mut self, passage: i64) -> Result<Option<Rc<Candidate>>> {

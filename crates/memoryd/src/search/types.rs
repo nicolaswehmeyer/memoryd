@@ -202,6 +202,11 @@ impl Fusion {
         self
     }
 
+    pub(super) fn channel_weights(&self) -> &ChannelWeights {
+        let (Self::Rrf { weights, .. } | Self::Weighted { weights }) = self;
+        weights
+    }
+
     /// Sets the weight of each channel.
     pub fn weights(mut self, value: ChannelWeights) -> Self {
         let (Self::Rrf { weights, .. } | Self::Weighted { weights }) = &mut self;
@@ -250,6 +255,9 @@ pub struct Query {
     /// Adds up to this many of the most recently updated sources after the hits, whatever they are about. A document
     /// is shown with its start, a conversation with its last turn.
     pub recent: usize,
+    /// Collections whose sources come first among the [`recent`](Self::recent) ones, each with those below it as in
+    /// [`Filter::collection_prefixes`]. Others fill up what is left. Empty for no preference.
+    pub recent_collections: Vec<String>,
     /// Whether hits come with the metadata of their source and of their turn. Off by default, because it can be larger
     /// than the text and does not count for the budget.
     pub metadata: bool,
@@ -290,6 +298,7 @@ impl Default for Query {
             per_source: Self::DEFAULT_PER_SOURCE,
             filter: Filter::default(),
             recent: 0,
+            recent_collections: Vec::new(),
             metadata: false,
             channels: Channels::default(),
             fusion: Fusion::default(),
@@ -372,6 +381,15 @@ impl Query {
     /// Sets [`recent`](Self::recent).
     pub fn recent(mut self, recent: usize) -> Self {
         self.recent = recent;
+        self
+    }
+
+    /// Sets [`recent_collections`](Self::recent_collections).
+    pub fn recent_collections<T: Into<String>>(
+        mut self,
+        labels: impl IntoIterator<Item = T>,
+    ) -> Self {
+        self.recent_collections = labels.into_iter().map(Into::into).collect();
         self
     }
 
@@ -539,6 +557,9 @@ pub struct Hit {
     pub heading: Option<String>,
     /// Collection of the source.
     pub collection: Option<String>,
+    /// The name of the store it is from, in a search over [several](crate::Federation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
     /// Time of the turn, last change of the document, or the latest fact shown about the entity.
     pub time: Option<Timestamp>,
     /// Role, for a turn.

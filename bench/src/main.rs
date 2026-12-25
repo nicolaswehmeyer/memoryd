@@ -5,6 +5,7 @@ mod baseline;
 mod compare;
 mod data;
 mod embed;
+mod federation;
 mod fetch;
 mod fixture;
 mod locomo;
@@ -84,6 +85,14 @@ enum Command {
         /// Settings to look at instead of the defaults of the library.
         #[arg(long)]
         settings: Option<PathBuf>,
+    },
+    /// Compare two stores that are searched as one with a single store that has everything.
+    Federation {
+        #[command(flatten)]
+        selection: Selection,
+        /// Only the questions of one half.
+        #[arg(long)]
+        half: Option<Split>,
     },
     /// Measure the notes in German, Spanish and French: by words and with hints.
     Languages {
@@ -169,6 +178,16 @@ struct Selection {
     rerank: bool,
 }
 
+impl Selection {
+    fn datasets(&self, cache: &Path, half: Option<Split>) -> Result<Vec<Dataset>> {
+        [Benchmark::Longmemeval, Benchmark::Locomo]
+            .into_iter()
+            .filter(|benchmark| self.only.is_none_or(|only| only == *benchmark))
+            .map(|benchmark| load(cache, benchmark, half))
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Source {
     /// MIT, 265 MiB.
@@ -195,11 +214,7 @@ fn main() -> Result<()> {
             settings,
             half,
         } => {
-            let datasets = [Benchmark::Longmemeval, Benchmark::Locomo]
-                .into_iter()
-                .filter(|benchmark| selection.only.is_none_or(|only| only == *benchmark))
-                .map(|benchmark| load(&cli.cache, benchmark, half))
-                .collect::<Result<Vec<_>>>()?;
+            let datasets = selection.datasets(&cli.cache, half)?;
             let embedders = load_embedders(&cli.cache, selection.dense)?;
             let reranker = selection
                 .rerank
@@ -251,6 +266,14 @@ fn main() -> Result<()> {
             run::write_json(&folder.join("fixtures.json"), &comparison)?;
             println!("results in {}", folder.display());
             Ok(())
+        }
+        Command::Federation { selection, half } => {
+            let datasets = selection.datasets(&cli.cache, half)?;
+            let embedder = selection
+                .dense
+                .then(|| Embedder::load(&cli.cache, Model::Bge))
+                .transpose()?;
+            federation::run(&datasets, embedder.as_ref())
         }
         Command::Languages {
             settings,
