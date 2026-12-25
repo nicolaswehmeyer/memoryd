@@ -52,6 +52,22 @@ impl Language {
     #[expect(clippy::too_many_lines, reason = "a table")]
     fn phrases(self) -> Phrases {
         match self {
+            Self::Automatic => Phrases {
+                days: &[],
+                last: &[],
+                next: &[],
+                last_behind: &[],
+                next_behind: &[],
+                not_behind: &[],
+                week: &[],
+                weekend: &[],
+                month: &[],
+                year: &[],
+                weekdays: &[],
+                ago: &[],
+                counted: [&[]; 4],
+                numbers: [&[]; 12],
+            },
             Self::English => Phrases {
                 days: &[("yesterday", -1), ("last night", -1), ("tomorrow", 1)],
                 last: &["last"],

@@ -342,15 +342,15 @@ fn what_cannot_be_searched_together_is_an_error() {
         .store("a", &public.store)
         .store("a", &private.store);
     assert_eq!(field(named), "federation.store");
+    // Languages are no obstacle.
     let german = store_with(Options::default().languages([Language::German]));
     let mixed = Federation::new()
         .store("en", &public.store)
         .store("de", &german.store);
-    assert!(mixed.search("fair").is_ok());
-    assert_eq!(
-        field(mixed.statistics(Statistics::Shared)),
-        "federation.statistics"
-    );
+    for statistics in [Statistics::Separate, Statistics::Shared] {
+        let hits = mixed.clone().statistics(statistics).search("fair").unwrap();
+        assert!(!hits.is_empty());
+    }
     for statistics in [Statistics::Separate, Statistics::Shared] {
         let nothing = Federation::new().statistics(statistics);
         assert!(nothing.search("fair").unwrap().is_empty());

@@ -69,6 +69,11 @@ pub(crate) fn other_spelling(written: &str, folded: &str) -> Option<String> {
     (other != folded).then_some(other)
 }
 
+/// Whether it is a letter of a language that is written with the Latin alphabet.
+pub(super) fn is_latin(c: char) -> bool {
+    c.is_alphabetic() && matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}')
+}
+
 /// Scripts written without spaces between words, for which text is indexed as character pairs.
 pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c,

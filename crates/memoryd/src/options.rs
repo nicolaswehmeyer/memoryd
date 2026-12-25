@@ -12,8 +12,10 @@ use crate::{Error, Result};
 /// Has no `serde` support, because a redaction hook is code.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// Languages whose stemming and stop words apply. Used when the file is created; an existing store keeps its own,
-    /// see [`Store::set_languages`](crate::Store::set_languages).
+    /// Languages whose stemming and stop words apply. By default [`Language::Automatic`] alone: every passage is analysed in
+    /// the language it is written in. A list of others is a restriction to these; what does not tell its language is then in
+    /// the first one. With an empty list words are only found as they are written. Used when the file is created; an existing
+    /// store keeps its own, see [`Store::set_languages`](crate::Store::set_languages).
     pub languages: Vec<Language>,
     /// What happens to secrets in text before it is stored.
     pub redaction: Redaction,
@@ -34,7 +36,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            languages: vec![Language::English],
+            languages: vec![Language::Automatic],
             redaction: Redaction::Default,
             busy_timeout: Self::DEFAULT_BUSY_TIMEOUT,
             embed_hints: false,

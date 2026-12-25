@@ -5,6 +5,7 @@
 
 mod compound;
 mod dates;
+mod detect;
 mod fold;
 mod language;
 mod query;
@@ -14,6 +15,7 @@ mod typed;
 
 pub(crate) use compound::{Side, is_long};
 pub(crate) use dates::{date, day_of, days_meant};
+pub(crate) use detect::{Choice, Tongue, Tongues, Written, asked_in};
 pub use language::Language;
 pub(crate) use query::{Form, Matching, Term, Variant, WordRange, content_words, query_terms};
 pub(crate) use spoken::{Spoken, spoken};
@@ -21,13 +23,14 @@ pub(crate) use spoken::{Spoken, spoken};
 pub(crate) use token::JOINERS;
 pub(crate) use typed::{Start, Typed, index_spelled, index_title};
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use fold::fold;
 use token::{TokenKind, identifier_parts, identifiers, tokens};
 
 /// Raise this with every change to this module that changes what is written to the index.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// Words with the endings the stemmers treat, to notice when a stemmer changes its rules.
 const STEMMED: &str = "retrying payments nationality happily organisations houses \
@@ -40,7 +43,7 @@ pub(crate) fn fingerprint() -> &'static str {
     static FINGERPRINT: LazyLock<String> = LazyLock::new(|| {
         let stems: Vec<_> = Language::ALL
             .iter()
-            .map(|language| index_words(STEMMED, &[*language]))
+            .map(|language| stems_of(STEMMED, &[*language]))
             .collect();
         format!(
             "{VERSION} {:?} {:?} {:016x}",
@@ -53,88 +56,80 @@ pub(crate) fn fingerprint() -> &'static str {
 }
 
 /// The words of a text as the index stores them: folded, stemmed, separated by spaces.
-pub(crate) fn index_words(text: &str, languages: &[Language]) -> String {
+pub(crate) fn index_words(text: &str, written: Written) -> String {
     let mut out = String::with_capacity(text.len());
+    written.parts(text, |part, tongue| push_words(&mut out, part, tongue));
+    out
+}
+
+fn push_words(out: &mut String, text: &str, tongue: Tongue) {
     for token in tokens(text) {
         match token.kind {
-            TokenKind::Plain => stems(&token.text, languages, |stem| push(&mut out, stem)),
-            TokenKind::Code => push(&mut out, &token.text),
-            TokenKind::Cjk => {
-                for pair in pairs(&token.text) {
-                    push(&mut out, pair);
-                }
-                // The last character starts no pair, so it is added to be found on its own.
-                if let Some((last, _)) = token.text.char_indices().next_back() {
-                    push(&mut out, &token.text[last..]);
-                }
-            }
+            TokenKind::Plain => match tongue.language() {
+                Some(language) => push_tagged(out, tongue, &language.stem(&token.text)),
+                None => push_tagged(out, tongue, &token.text),
+            },
+            TokenKind::Code => push(out, &token.text),
+            TokenKind::Cjk => push_pairs(out, &token.text),
         }
     }
-    out
+}
+
+fn push_pairs(out: &mut String, run: &str) {
+    for pair in pairs(run) {
+        push(out, pair);
+    }
+    // The last character starts no pair, so it is added to be found on its own.
+    if let Some((last, _)) = run.char_indices().next_back() {
+        push(out, &run[last..]);
+    }
 }
 
 /// The words of a passage. Those of a turn, which has a time in milliseconds, are followed by the dates that it means by
 /// words such as `last week`.
-pub(crate) fn index_body(text: &str, time: Option<i64>, languages: &[Language]) -> String {
-    let mut words = index_words(text, languages);
+pub(crate) fn index_body(text: &str, time: Option<i64>, written: Written) -> String {
+    let mut words = index_words(text, written);
     if let Some(today) = time.and_then(date) {
-        for date in dates::written(&spoken(&name_words(text), languages, today), languages) {
-            push(&mut words, &index_words(&date, languages));
+        let mut dates = BTreeSet::new();
+        written.parts(text, |part, tongue| {
+            let languages: Vec<_> = tongue.language().into_iter().collect();
+            let spoken = spoken(&name_words(part), &languages, today);
+            let named = dates::written(&spoken, &languages).into_iter();
+            dates.extend(named.map(|date| (date, tongue)));
+        });
+        for (date, tongue) in dates {
+            push_words(&mut words, &date, tongue);
         }
     }
     words
 }
 
-/// The long words of some texts under their starts and their ends, when the texts are in a language that writes compounds
-/// as one word.
+/// The long words of some texts under their starts and their ends, where they are in a language that writes compounds as one
+/// word.
 pub(crate) fn index_compounds<'a>(
-    texts: impl IntoIterator<Item = &'a str> + Clone,
-    languages: &[Language],
+    texts: impl IntoIterator<Item = &'a str>,
+    written: Written,
 ) -> String {
     let mut out = String::new();
-    let joining = joining(languages);
-    if joining.is_empty() || !joins_its_words(texts.clone(), languages) {
+    if !written.all.iter().any(Tongue::joins_words) {
         return out;
     }
-    for token in texts.into_iter().flat_map(tokens) {
-        if token.kind == TokenKind::Plain {
-            compound::entries(&token.text, &joining, |entry| push(&mut out, entry));
-        }
+    for text in texts {
+        written.parts(text, |part, tongue| {
+            let Some(language) = tongue.language().filter(|language| language.joins_words()) else {
+                return;
+            };
+            if detect::is_rather_english(part, tongue) {
+                return;
+            }
+            for token in tokens(part) {
+                if token.kind == TokenKind::Plain {
+                    compound::entries(&token.text, language, |entry| push(&mut out, entry));
+                }
+            }
+        });
     }
     out
-}
-
-/// Those of the languages that write compounds as one word.
-pub(crate) fn joining(languages: &[Language]) -> Vec<Language> {
-    let languages = languages.iter().copied();
-    languages
-        .filter(|language| language.joins_words())
-        .collect()
-}
-
-/// Whether texts are in a language that writes compounds as one word, by the stop words that only such languages of the
-/// store have and those that only the others have. English counts as one of the others even if the store does not have
-/// it. Texts that do not tell are in such a language when the store has no other.
-fn joins_its_words<'a>(texts: impl IntoIterator<Item = &'a str>, languages: &[Language]) -> bool {
-    let (joining, mut others): (Vec<_>, Vec<_>) = languages
-        .iter()
-        .partition(|language| language.joins_words());
-    let has_others = !others.is_empty();
-    if !others.contains(&Language::English) {
-        others.push(Language::English);
-    }
-    let (mut for_it, mut against) = (0, 0);
-    for token in texts.into_iter().flat_map(tokens) {
-        match (
-            is_stop_word(&token.text, &joining),
-            is_stop_word(&token.text, &others),
-        ) {
-            (true, false) => for_it += 1,
-            (false, true) => against += 1,
-            _ => {}
-        }
-    }
-    for_it > against || (for_it == against && !has_others)
 }
 
 /// The identifiers of some texts as the index stores them.
@@ -152,11 +147,11 @@ pub(crate) fn index_identifiers<'a>(texts: impl IntoIterator<Item = &'a str>) ->
 /// The words and the identifiers of hints, which have one column for both.
 pub(crate) fn index_hints<'a>(
     hints: impl IntoIterator<Item = &'a str> + Clone,
-    languages: &[Language],
+    written: Written,
 ) -> String {
     let mut out = String::new();
     for hint in hints.clone() {
-        push(&mut out, &index_words(hint, languages));
+        push(&mut out, &index_words(hint, written));
     }
     push(&mut out, &index_identifiers(hints));
     out.trim().to_owned()
@@ -206,7 +201,21 @@ pub(crate) fn is_stop_word(word: &str, languages: &[Language]) -> bool {
     languages.iter().any(|language| language.is_stop_word(word))
 }
 
-/// Calls `each` with every distinct stem of a word, or with the word itself when the store has no languages.
+/// The words of a text in every form that they have in one of some languages, to compare it with another one. The index has
+/// [tags](Tongue::tag) besides.
+pub(crate) fn stems_of(text: &str, languages: &[Language]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for token in tokens(text) {
+        match token.kind {
+            TokenKind::Plain => stems(&token.text, languages, |stem| push(&mut out, stem)),
+            TokenKind::Code => push(&mut out, &token.text),
+            TokenKind::Cjk => push_pairs(&mut out, &token.text),
+        }
+    }
+    out
+}
+
+/// Calls `each` with every distinct stem of a word, or with the word itself without a language.
 fn stems(word: &str, languages: &[Language], mut each: impl FnMut(&str)) {
     if languages.is_empty() {
         return each(word);
@@ -239,25 +248,45 @@ fn push(out: &mut String, word: &str) {
     out.push_str(word);
 }
 
+fn push_tagged(out: &mut String, tongue: Tongue, word: &str) {
+    push(out, tongue.tag());
+    out.push_str(word);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const EN: &[Language] = &[Language::English];
+    fn written(text: &str, languages: &[Language]) -> Written {
+        let nothing_before = || Ok::<_, std::convert::Infallible>(None);
+        let choice = Choice::new(languages);
+        choice.written(&[text], nothing_before).unwrap()
+    }
+
+    fn words(text: &str) -> String {
+        index_words(text, written(text, &[Language::Automatic]))
+    }
 
     #[test]
     fn words_are_stemmed_but_names_and_codes_are_not() {
         assert_eq!(
-            index_words("Retrying payments with parseConfigs in v2s", EN),
+            words("Retrying payments with parseConfigs in v2s"),
             "retri payment with parseconfigs in v2s"
+        );
+        assert_eq!(
+            words("Der Vertrag mit parseConfigs in v2s"),
+            "de~der de~vertrag de~mit parseconfigs de~in v2s"
         );
     }
 
     #[test]
-    fn several_languages_give_every_distinct_stem() {
-        let stems = index_words("Häuser houses", &[Language::English, Language::German]);
-        assert_eq!(stems, "hauser haus hous");
-        assert_eq!(index_words("Retries", &[]), "retries");
+    fn every_sentence_has_the_stems_of_its_language() {
+        let text =
+            "The houses in the bay are for sale. Die Häuser in der Bucht sind nicht zu haben.";
+        let words = words(text);
+        assert!(words.starts_with("the hous in the bay"), "{words}");
+        assert!(words.contains(" de~haus de~in de~der "), "{words}");
+        assert_eq!(index_words("Retries", written("", &[])), "=retries");
     }
 
     /// When this fails, the analysis has changed: raise [`VERSION`] if the change is in this crate, then update the
@@ -265,34 +294,38 @@ mod tests {
     #[test]
     fn the_analysis_is_the_one_stores_were_written_with() {
         let (_, stems) = fingerprint().rsplit_once(' ').unwrap();
-        assert_eq!((VERSION, stems), (4, "d64c59481b6e4305"));
+        assert_eq!((VERSION, stems), (5, "d64c59481b6e4305"));
     }
 
     #[test]
     fn only_text_that_joins_its_words_has_their_parts() {
         const BOTH: &[Language] = &[Language::English, Language::German];
         const DE: &[Language] = &[Language::German];
+        const AUTO: &[Language] = &[Language::Automatic];
         let german = "Der Mietvertrag ist da";
         let english = "The cardboard box is in the attic";
-        let parts = "~~mietvertrag ~gartrevteim";
+        let parts = "de~~~mietvertrag de~~gartrevteim";
         for (text, languages, expected) in [
             (german, DE, parts),
             (german, BOTH, parts),
-            (german, EN, ""),
+            (german, AUTO, parts),
+            (german, &[Language::English][..], ""),
             (english, DE, ""),
             (english, BOTH, ""),
+            (english, AUTO, ""),
             // Nothing tells what this is, and it could be English.
             ("Mietvertrag", BOTH, ""),
             ("Mietvertrag", DE, parts),
         ] {
-            assert_eq!(index_compounds([text], languages), expected, "{text}");
+            let found = index_compounds([text], written(text, languages));
+            assert_eq!(found, expected, "{text} {languages:?}");
         }
     }
 
     #[test]
     fn cjk_is_indexed_as_pairs_and_a_last_character() {
-        assert_eq!(index_words("東京都", EN), "東京 京都 都");
-        assert_eq!(index_words("東", EN), "東");
+        assert_eq!(words("東京都"), "東京 京都 都");
+        assert_eq!(words("東"), "東");
     }
 
     #[test]

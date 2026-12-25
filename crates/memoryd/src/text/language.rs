@@ -5,11 +5,11 @@ use std::sync::LazyLock;
 use rust_stemmers::{Algorithm, Stemmer};
 use serde::{Deserialize, Serialize};
 
-/// A language with a stemmer and a list of stop words.
+/// A language with a stemmer and a list of stop words, or [every one of them](Self::Automatic).
 ///
 /// Text in other languages can be stored and searched too, without inflected forms being matched. Written as its
 /// ISO 639-1 code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Language {
     /// Danish.
@@ -42,10 +42,14 @@ pub enum Language {
     /// Swedish.
     #[serde(rename = "sv")]
     Swedish,
+    /// No language, but the choice to have every text in the one it is written in, which is told by its words. Stands alone
+    /// in a list of languages. The default of a store. Written as `auto`.
+    #[serde(rename = "auto")]
+    Automatic,
 }
 
 impl Language {
-    /// Every supported language.
+    /// Every supported language, without [`Automatic`](Self::Automatic).
     pub const ALL: [Self; 10] = [
         Self::Danish,
         Self::Dutch,
@@ -59,7 +63,7 @@ impl Language {
         Self::Swedish,
     ];
 
-    /// The ISO 639-1 code.
+    /// The ISO 639-1 code, or `auto`.
     pub fn code(self) -> &'static str {
         match self {
             Self::Danish => "da",
@@ -72,6 +76,7 @@ impl Language {
             Self::Portuguese => "pt",
             Self::Spanish => "es",
             Self::Swedish => "sv",
+            Self::Automatic => "auto",
         }
     }
 
@@ -88,14 +93,14 @@ impl Language {
             Self::Portuguese => "Portuguese",
             Self::Spanish => "Spanish",
             Self::Swedish => "Swedish",
+            Self::Automatic => "Automatic",
         }
     }
 
-    /// The language with this ISO 639-1 code.
+    /// The language with this ISO 639-1 code, or [`Automatic`](Self::Automatic) for `auto`.
     pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|language| language.code() == code)
+        let mut all = Self::ALL.into_iter().chain([Self::Automatic]);
+        all.find(|language| language.code() == code)
     }
 
     /// Whether compounds are written as one word.
@@ -118,6 +123,7 @@ impl Language {
             Self::Portuguese => Algorithm::Portuguese,
             Self::Spanish => Algorithm::Spanish,
             Self::Swedish => Algorithm::Swedish,
+            Self::Automatic => return Cow::Borrowed(word),
         };
         Stemmer::create(algorithm).stem(word)
     }
@@ -127,7 +133,7 @@ impl Language {
         static STOP_WORDS: LazyLock<HashMap<&str, u16>> = LazyLock::new(|| {
             let mut all = HashMap::new();
             for language in Language::ALL {
-                for word in language.stop_words().split_ascii_whitespace() {
+                for word in language.stop_words() {
                     *all.entry(word).or_default() |= language.bit();
                 }
             }
@@ -175,13 +181,14 @@ impl Language {
             Self::Swedish => {
                 "januari februari mars april maj juni juli augusti september oktober november december"
             }
+            Self::Automatic => "",
         };
         names.split_ascii_whitespace()
     }
 
     /// Folded, like the words they are compared with. Apostrophes split words, so `don't` is covered by `don` and `t`.
-    fn stop_words(self) -> &'static str {
-        match self {
+    pub(super) fn stop_words(self) -> impl Iterator<Item = &'static str> {
+        let words = match self {
             Self::Danish => {
                 "af aldrig alene alle allerede alligevel alt altid anden andet andre at bare begge blev blive \
                  bliver bor burde da de dem den denne der deres derfor derfra deri dermed det dette dig din dine \
@@ -325,7 +332,9 @@ impl Language {
                  trots under upp ur ut utan utanfor vad var vara varfor varit varje vars vart vem vems vi via \
                  vid vilka vilken vilket vill ville visst"
             }
-        }
+            Self::Automatic => "",
+        };
+        words.split_ascii_whitespace()
     }
 }
 
@@ -337,7 +346,7 @@ mod tests {
     #[test]
     fn stop_words_are_folded() {
         for language in Language::ALL {
-            for word in language.stop_words().split_ascii_whitespace() {
+            for word in language.stop_words() {
                 assert_eq!(fold(word), word, "{language:?}");
             }
         }
@@ -345,7 +354,7 @@ mod tests {
 
     #[test]
     fn codes_match_the_serialized_form() {
-        for language in Language::ALL {
+        for language in Language::ALL.into_iter().chain([Language::Automatic]) {
             assert_eq!(serde_json::to_value(language).unwrap(), language.code());
             assert_eq!(Language::from_code(language.code()), Some(language));
             assert_eq!(language.name(), format!("{language:?}"));

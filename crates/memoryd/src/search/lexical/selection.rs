@@ -5,7 +5,7 @@ use super::compounds;
 use super::postings::{self, Mention};
 use crate::db::index::{self, Totals};
 use crate::text::{Form, Term};
-use crate::{Language, Result, Tuning};
+use crate::{Result, Tuning};
 
 /// A store with fewer passages is ranked as if it had this many, so that a word in two of three passages has some weight.
 const FEWEST_PASSAGES: f64 = 100.0;
@@ -78,12 +78,7 @@ impl<'a> Scoring<'a> {
 
     /// The rarest terms. While a rarer one remains, a common one is dropped, or only helps with the order if it has so few
     /// matches that reading them costs next to nothing.
-    pub(super) fn select(
-        &self,
-        shelves: &[Shelf<'_>],
-        mut terms: Vec<Term>,
-        languages: &[Language],
-    ) -> Result<Selected> {
+    pub(super) fn select(&self, shelves: &[Shelf<'_>], mut terms: Vec<Term>) -> Result<Selected> {
         let common = self.common();
         let cheap = i64::try_from(self.tuning.common_matches).unwrap_or(i64::MAX);
         // Counting a common term to the end would cost more than searching the rare ones.
@@ -94,7 +89,7 @@ impl<'a> Scoring<'a> {
         };
         let mut unknown = 0;
         let mut counted = Vec::with_capacity(terms.len());
-        compounds::settle(shelves, languages, self.tuning, &mut terms)?;
+        compounds::settle(shelves, self.tuning, &mut terms)?;
         for term in terms {
             match count(&term, enough)? {
                 0 => unknown += 1,

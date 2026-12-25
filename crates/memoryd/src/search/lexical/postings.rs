@@ -367,6 +367,7 @@ impl<'a> Passages<'a> {
 mod tests {
     use super::*;
     use crate::db::index;
+    use crate::text::Tongue;
     use crate::text::{Matching, query_terms};
     use crate::{Document, Language, Options, Store};
 
@@ -391,7 +392,11 @@ mod tests {
             min_prefix_chars: Some(5),
             min_part_chars: None,
         };
-        let terms = query_terms("retries payment nothing", &[Language::English], matching);
+        let terms = query_terms(
+            "retries payment nothing",
+            std::iter::once(Tongue::In(Language::English)).collect(),
+            matching,
+        );
         assert_eq!(terms.len(), 3);
         let compared = store.database.read(|connection| {
             let totals = index::totals(connection)?;

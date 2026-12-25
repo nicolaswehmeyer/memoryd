@@ -2,8 +2,8 @@ mod common;
 
 use common::{Fixture, day, document, paragraph, store, store_path, turn};
 use memoryd::{
-    Conversation, Document, Entity, Error, Hint, NeighborQuery, Object, Observation, Options,
-    Origin, PassageVector, Query, RelationSpec, Stats, Store,
+    Conversation, Document, Entity, Error, Hint, Language, NeighborQuery, Object, Observation,
+    Options, Origin, PassageVector, Query, RelationSpec, Stats, Store,
 };
 use serde_json::json;
 
@@ -172,7 +172,7 @@ fn a_damaged_export_leaves_an_empty_store() {
     let mut twice = lines.clone();
     twice.insert(1, lines[1]);
     let garbage = text.replacen("{\"type\":\"turn\"", "{\"type\":\"trun\"", 1);
-    let future = text.replacen("\"version\":3", "\"version\":4", 1);
+    let future = text.replacen("\"version\":4", "\"version\":5", 1);
     let after = format!("{text}{}\n", lines[1]);
     for (name, damaged) in [
         ("cut", cut),
@@ -280,9 +280,23 @@ fn version_2_of_the_format_is_still_read() {
     assert_eq!(store.stats().unwrap().hints, 0);
 }
 
+/// English was the default then, and nobody had chosen it.
 #[test]
-fn version_3_of_the_format_is_written_and_read_as_ever() {
+fn version_3_of_the_format_is_still_read() {
     let golden = include_str!("../../../tests/fixtures/export/version-3.jsonl");
+    let (_directory, store) = import(golden.as_bytes());
+    assert_eq!(export(&store.unwrap()), export(&small_store().store));
+    let german = golden.replacen(r#""languages":["en"]"#, r#""languages":["de","en"]"#, 1);
+    let (_directory, store) = import(german.as_bytes());
+    assert_eq!(
+        store.unwrap().languages().unwrap(),
+        [Language::German, Language::English]
+    );
+}
+
+#[test]
+fn version_4_of_the_format_is_written_and_read_as_ever() {
+    let golden = include_str!("../../../tests/fixtures/export/version-4.jsonl");
     let written = String::from_utf8(export(&small_store().store)).unwrap();
     assert_eq!(written, golden);
     let (_directory, store) = import(golden.as_bytes());
@@ -327,6 +341,44 @@ fn an_older_store_is_left_alone_when_it_must_not_be_upgraded() {
     database.close().unwrap();
     let error = Store::open(&path, careful()).unwrap_err();
     assert!(matches!(error, Error::NeedsUpgrade { found, supported } if found == supported));
+}
+
+/// `0.2.1.store` was written by the command line tool of that version, which took everything for English.
+#[test]
+fn a_store_of_version_0_2_1_learns_its_languages() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = store_path(directory.path());
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/stores/0.2.1.store"
+    );
+    std::fs::copy(old, &path).unwrap();
+    let store = Store::open(&path, Options::default()).unwrap();
+    assert_eq!(store.languages().unwrap(), [Language::Automatic]);
+    let detected: Vec<_> = store
+        .stats()
+        .unwrap()
+        .detected
+        .iter()
+        .map(|detected| (detected.language, detected.passages))
+        .collect();
+    assert_eq!(
+        detected,
+        [
+            (Some(Language::German), 2),
+            (Some(Language::English), 1),
+            (Some(Language::Spanish), 1)
+        ]
+    );
+    for (question, note) in [
+        ("Vertrag für die Miete", "doc:mietvertrag#0"),
+        ("Umzug", "doc:mietvertrag#0"),
+        ("la llave", "doc:llaves#0"),
+        ("retrying payments", "doc:retry#0"),
+    ] {
+        let hits = store.search(question).unwrap();
+        assert_eq!(hits[0].reference.to_string(), note, "{question}");
+    }
 }
 
 /// `0.1.0.store` was written by the command line tool of that version.

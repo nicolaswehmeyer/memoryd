@@ -4,9 +4,9 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::passage::{char_count, cut_at_sentence};
-use crate::text::{Spoken, date, name_words, spoken};
+use crate::text::{Spoken, Tongues, asked_in, date, name_words, spoken};
 use crate::vectors::names_above;
-use crate::{Hit, ItemKind, Language, Query, Reference};
+use crate::{Hit, ItemKind, Query, Reference};
 
 /// Between turns that do not follow each other.
 const GAP: &str = "…";
@@ -61,24 +61,24 @@ struct Entry {
 }
 
 /// Takes hits in their order until the budget is used up, and writes them in the order of their times.
-pub(crate) fn render(hits: Vec<Hit>, languages: &[Language], rendering: &Rendering) -> Context {
+pub(crate) fn render(hits: Vec<Hit>, present: Tongues, rendering: &Rendering) -> Context {
     let budget = rendering.budget.unwrap_or(usize::MAX);
     let mut entries: Vec<Entry> = Vec::new();
     let mut taken: Vec<Hit> = Vec::new();
     for mut hit in hits {
-        entries.push(entry(&hit, languages, rendering.references));
+        entries.push(entry(&hit, present, rendering.references));
         if char_count(&write(&entries)) > budget {
             entries.pop();
             // What is added to the text has a place of its own in the budget, so it is measured with an empty text.
             let text = std::mem::take(&mut hit.text);
-            entries.push(entry(&hit, languages, rendering.references));
+            entries.push(entry(&hit, present, rendering.references));
             let left = budget.saturating_sub(char_count(&write(&entries)));
             entries.pop();
-            if let Some((cut, shortened)) = shorten(&hit, &text, languages, left) {
+            if let Some((cut, shortened)) = shorten(&hit, &text, present, left) {
                 hit.text = cut.to_owned();
                 hit.truncated = true;
                 entries.push(Entry {
-                    text: entry(&hit, languages, rendering.references).text,
+                    text: entry(&hit, present, rendering.references).text,
                     ..shortened
                 });
                 taken.push(hit);
@@ -101,25 +101,25 @@ pub(crate) fn render(hits: Vec<Hit>, languages: &[Language], rendering: &Renderi
 fn shorten<'t>(
     hit: &Hit,
     text: &'t str,
-    languages: &[Language],
+    present: Tongues,
     left: usize,
 ) -> Option<(&'t str, Entry)> {
     let mut room = left;
     loop {
         let cut = cut_at_sentence(text, room)?;
-        let dated = char_count(&with_dates(cut, hit, languages));
+        let dated = char_count(&with_dates(cut, hit, present));
         if dated <= left {
             let hit = Hit {
                 text: cut.to_owned(),
                 ..hit.clone()
             };
-            return Some((cut, entry(&hit, languages, false)));
+            return Some((cut, entry(&hit, present, false)));
         }
         room = room.checked_sub(dated - left)?;
     }
 }
 
-fn entry(hit: &Hit, languages: &[Language], references: bool) -> Entry {
+fn entry(hit: &Hit, present: Tongues, references: bool) -> Entry {
     let day = hit.time.and_then(|time| date(time.as_millis()));
     let is_turn = hit.kind == ItemKind::Turn;
     let when = day.map(|day| format!("{}, {day}", day.strftime("%A")));
@@ -160,7 +160,7 @@ fn entry(hit: &Hit, languages: &[Language], references: bool) -> Entry {
     if !text.is_empty() {
         text += if is_turn { ": " } else { " " };
     }
-    text += &with_dates(&hit.text, hit, languages);
+    text += &with_dates(&hit.text, hit, present);
     Entry {
         heading,
         day,
@@ -181,14 +181,15 @@ fn join<const N: usize>(parts: [&str; N]) -> String {
 
 /// The text with the days it means behind words such as `last week`, for a turn. Nobody knows when a sentence of a document
 /// was written.
-fn with_dates(text: &str, hit: &Hit, languages: &[Language]) -> String {
+fn with_dates(text: &str, hit: &Hit, present: Tongues) -> String {
     let today = hit.time.and_then(|time| date(time.as_millis()));
     let (Some(today), ItemKind::Turn) = (today, hit.kind) else {
         return text.to_owned();
     };
     let mut dated = String::with_capacity(text.len());
     let mut done = 0;
-    for Spoken { place, first, last } in spoken(&name_words(text), languages, today) {
+    let languages = asked_in(text, present).languages();
+    for Spoken { place, first, last } in spoken(&name_words(text), &languages, today) {
         dated += &text[done..place.end];
         dated += &if first == last {
             format!(" [{first}]")

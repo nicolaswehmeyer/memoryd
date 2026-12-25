@@ -5,8 +5,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::Language;
-use crate::text::{index_words, is_stop_word, name_words};
+use crate::text::{Tongues, asked_in, is_stop_word, name_words, stems_of};
 
 /// The one author a query names.
 pub(super) struct Speaker(String);
@@ -17,18 +16,20 @@ impl Speaker {
     pub(super) fn named<'a>(
         query: &str,
         authors: impl Iterator<Item = &'a str>,
-        languages: &[Language],
+        present: Tongues,
     ) -> Option<Self> {
-        let query = index_words(query, languages);
+        let asked = asked_in(query, present).languages();
+        let languages = present.languages();
+        let query = stems_of(query, &languages);
         let words: HashSet<&str> = query.split(' ').collect();
         let is_named = |author: &&str| {
             name_words(author)
                 .iter()
                 // A single letter is an initial, or a character of a script without spaces.
                 .filter(|word| word.text.chars().nth(1).is_some())
-                .filter(|word| !is_stop_word(&word.text, languages))
+                .filter(|word| !is_stop_word(&word.text, &asked))
                 .any(|word| {
-                    let stems = index_words(&word.text, languages);
+                    let stems = stems_of(&word.text, &languages);
                     stems.split(' ').any(|stem| words.contains(stem))
                 })
         };
@@ -47,12 +48,19 @@ impl Speaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Language;
+    use crate::text::Tongue;
 
     #[test]
     fn a_query_is_about_the_only_author_it_names() {
         let named = |query: &str| {
             let authors = ["Mira Lindholm", "Bram", "Will", "J. Ott", "Mira Lindholm"];
-            Speaker::named(query, authors.into_iter(), &[Language::English]).map(|found| found.0)
+            Speaker::named(
+                query,
+                authors.into_iter(),
+                std::iter::once(Tongue::In(Language::English)).collect(),
+            )
+            .map(|found| found.0)
         };
         assert_eq!(named("What did Mira paint?").unwrap(), "Mira Lindholm");
         assert_eq!(named("what was lindholm's plan?").unwrap(), "Mira Lindholm");

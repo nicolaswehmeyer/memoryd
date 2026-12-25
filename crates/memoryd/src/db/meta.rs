@@ -7,7 +7,7 @@ use crate::{Error, Language, PassageSizes, Result};
 
 /// Schema version of the file.
 pub(crate) const SCHEMA_VERSION: &str = "schema_version";
-/// Language codes of the text index, separated by commas. The view `passage_index` reads this row.
+/// Language codes of the text index, separated by commas, or `auto`. The view `passage_index` reads this row.
 pub(crate) const LANGUAGES: &str = "languages";
 /// First number given to items of a new source: the highest `next_n` of any deleted source. It keeps references to a
 /// deleted source from matching a new source with the same id, without remembering the id.
@@ -51,7 +51,13 @@ pub(crate) fn set(connection: &Connection, key: &str, value: impl ToSql) -> Resu
 }
 
 pub(crate) fn add(connection: &Connection, key: &str, delta: i64) -> Result<()> {
-    set(connection, key, count(connection, key)? + delta)
+    connection
+        .prepare_cached(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = value + excluded.value",
+        )?
+        .execute(rusqlite::params![key, delta])?;
+    Ok(())
 }
 
 pub(crate) fn remove(connection: &Connection, key: &str) -> Result<()> {
@@ -67,6 +73,12 @@ pub(crate) fn languages(connection: &Connection) -> Result<Vec<Language>> {
 }
 
 pub(crate) fn set_languages(connection: &Connection, languages: &[Language]) -> Result<()> {
+    if languages.len() > 1 && languages.contains(&Language::Automatic) {
+        return Err(Error::invalid(
+            "languages",
+            "auto has every language and stands alone",
+        ));
+    }
     let mut codes: Vec<&str> = Vec::new();
     for language in languages {
         if !codes.contains(&language.code()) {

@@ -9,11 +9,12 @@ use crate::background::Writes;
 use crate::calls::Calls;
 use crate::conversations::{self, CheckedTurns, Others};
 use crate::db::file::{Partial, with_suffix};
-use crate::db::{self, Database, index, meta, typeahead};
+use crate::db::{self, Database, index, languages, meta, typeahead};
 use crate::graph::{CheckedEntity, CheckedObservations};
 use crate::redact::RedactionPass;
 use crate::search::Volume;
 use crate::sources::CheckedDocument;
+use crate::text::{Tongues, asked_in};
 use crate::vectors::{self, VectorCache};
 use crate::{
     CollectionInfo, Context, Conversation, Deleted, Document, Edge, Embedder, Entity, EntityInfo,
@@ -193,6 +194,7 @@ impl Store {
                 vector_dimension: vectors::dimension(connection)?,
                 vector_min_similarity: vectors::min_similarity(connection)?,
                 languages: meta::languages(connection)?,
+                detected: languages::passages(connection)?,
                 typeahead: typeahead::is_on(connection)?,
                 passage_sizes: meta::passage_sizes(connection)?,
                 schema_version: db::SCHEMA_VERSION,
@@ -201,14 +203,19 @@ impl Store {
         })
     }
 
-    /// The languages whose stemming and stop words apply. Those of [`Options::languages`] when the store was created, until
-    /// [`set_languages`](Self::set_languages) changed them.
+    /// The languages that passages are told apart into: those of [`Options::languages`] when the store was created, until
+    /// [`set_languages`](Self::set_languages) changed them. Mostly [`Language::Automatic`] alone. [`Stats::detected`] says which
+    /// ones there are.
     pub fn languages(&self) -> Result<Vec<Language>> {
         let _call = self.calls.enter()?;
         self.database.read(meta::languages)
     }
 
-    /// Changes the languages whose stemming and stop words apply, and builds the text index again if they differ.
+    /// Changes the [languages](Options::languages), and builds the text index again if they differ.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidInput`] when [`Language::Automatic`] stands beside another one.
     pub fn set_languages(&self, languages: &[Language]) -> Result<()> {
         let _call = self.calls.enter()?;
         self.database.write(|transaction| {
@@ -598,7 +605,12 @@ impl Store {
     /// with [`Query::for_context`] before this, or call [`context`](Self::context), which does both.
     pub fn render(&self, hits: Vec<Hit>, rendering: &Rendering) -> Result<Context> {
         let _call = self.calls.enter()?;
-        Ok(context::render(hits, &self.languages()?, rendering))
+        Ok(context::render(hits, self.present()?, rendering))
+    }
+
+    /// How any of its passages is written.
+    pub(crate) fn present(&self) -> Result<Tongues> {
+        self.database.read(languages::present)
     }
 
     pub(crate) fn writes(&self) -> &Writes {
@@ -799,8 +811,10 @@ impl Store {
     /// Entities named in a text. Compares words without case and accents; no model is involved.
     pub fn link(&self, text: &str) -> Result<Vec<Mention>> {
         let _call = self.calls.enter()?;
-        self.database
-            .read(|connection| graph::mentions(connection, text, &meta::languages(connection)?))
+        self.database.read(|connection| {
+            let asked = asked_in(text, languages::present(connection)?);
+            graph::mentions(connection, text, &asked.languages())
+        })
     }
 
     /// The facts about an entity, as subject or object, that hold at a time. The strongest come first.

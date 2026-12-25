@@ -10,14 +10,15 @@ use rusqlite::Connection;
 
 use super::lexical::Matches;
 use crate::graph::{self, EntityInfo, Object};
-use crate::text::{content_words, index_words};
-use crate::{Filter, Language, Result, Timestamp};
+use crate::text::{Tongues, asked_in, content_words, stems_of};
+use crate::{Filter, Result, Timestamp};
 
 /// Facts of one entity that are looked at, the strongest first. An entity everything is connected to has thousands.
 const MAX_FACTS: usize = 512;
 
 /// An entity as a hit: the facts that have to do with the query, one per line.
 pub(super) struct EntityCard {
+    pub(super) id: i64,
     pub(super) entity: EntityInfo,
     pub(super) text: String,
     pub(super) time: Timestamp,
@@ -36,15 +37,17 @@ pub(super) struct GraphResults {
 pub(super) fn find(
     connection: &Connection,
     text: &str,
-    languages: &[Language],
+    present: Tongues,
     now: Timestamp,
     filter: &Filter,
     max_facts: usize,
     matches: &Matches<'_>,
 ) -> Result<GraphResults> {
-    let links = graph::links(connection, text, languages)?;
+    let asked = asked_in(text, present).languages();
+    let languages = present.languages();
+    let links = graph::links(connection, text, &asked)?;
     let names: Vec<_> = links.iter().map(|link| link.start..link.end).collect();
-    let content = content_words(text, languages, &names);
+    let content = content_words(text, &languages, &asked, &names);
     let is_subject = content.is_empty();
     let mut entities: Vec<i64> = Vec::new();
     for link in &links {
@@ -64,7 +67,7 @@ pub(super) fn find(
             let other = fact.other_end(entity);
             let is_linked = other.is_some_and(|other| entities.contains(&other));
             let words = format!("{} {}", fact.relation, fact.other_name(connection, entity)?);
-            let words = index_words(&words, languages);
+            let words = stems_of(&words, &languages);
             let named = content
                 .iter()
                 .filter(|stems| words.split(' ').any(|word| stems.iter().any(|s| s == word)))
@@ -107,6 +110,7 @@ pub(super) fn find(
         }
         if let Some(time) = latest {
             results.entities.push(EntityCard {
+                id: entity,
                 entity: graph::entity_info(connection, entity)?,
                 text: lines.join("\n"),
                 time,

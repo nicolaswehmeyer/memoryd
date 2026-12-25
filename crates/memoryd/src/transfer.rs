@@ -26,8 +26,9 @@ use crate::{
 };
 
 /// Raise this when the meaning of a record changes or a field is added that a reader must not ignore.
-/// Version 1 had no metadata for turns, and that of a source was called `meta`. Version 2 had no hints and no keys.
-const FORMAT_VERSION: u32 = 3;
+/// Version 1 had no metadata for turns, and that of a source was called `meta`. Version 2 had no hints and no keys. Version 3
+/// did not know the language `auto`.
+const FORMAT_VERSION: u32 = 4;
 /// Longest line an import reads. A text may have [`MAX_TEXT_BYTES`](crate::model::MAX_TEXT_BYTES), and JSON needs up to
 /// six bytes for one.
 const MAX_LINE_BYTES: u64 = 8 * crate::model::MAX_TEXT_BYTES as u64;
@@ -443,7 +444,7 @@ pub(crate) fn import(
         match record {
             Record::Memoryd {
                 version,
-                languages,
+                mut languages,
                 passage_sizes,
                 first_n,
                 vector_model,
@@ -453,6 +454,10 @@ pub(crate) fn import(
                 if !(1..=FORMAT_VERSION).contains(&version) {
                     let reason = format!("format version {version} is not supported");
                     return Err(at_line(malformed(reason)));
+                }
+                if version < 4 && languages == [Language::English] {
+                    // It was the default, as in the upgrade of a file.
+                    languages = vec![Language::Automatic];
                 }
                 meta::set_languages(connection, &languages)?;
                 let sizes = passage_sizes.into();

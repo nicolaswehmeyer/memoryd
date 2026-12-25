@@ -461,8 +461,11 @@ pub struct Stats {
     pub vector_dimension: Option<usize>,
     /// The value of [`Store::set_min_similarity`](crate::Store::set_min_similarity).
     pub vector_min_similarity: Option<f64>,
-    /// Languages of the text index.
+    /// The languages that passages are told apart into, see [`Options::languages`](crate::Options::languages).
     pub languages: Vec<Language>,
+    /// The languages that passages were found to be in, the most frequent one first.
+    #[serde(default)]
+    pub detected: Vec<DetectedLanguage>,
     /// Whether there is an index for [`Mode::Typeahead`](crate::Mode::Typeahead).
     pub typeahead: bool,
     /// Sizes text is split into.
@@ -471,6 +474,18 @@ pub struct Stats {
     pub schema_version: u32,
     /// Size of the database file and its write-ahead log.
     pub file_bytes: u64,
+}
+
+/// How many passages are in a language, see [`Stats::detected`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DetectedLanguage {
+    /// `None` for passages in a language without a stemmer, or in one that is not clear. Only the words as they are written are
+    /// found in them. A passage that tells nothing at all counts as English, or as the first one of the languages that were
+    /// chosen.
+    pub language: Option<Language>,
+    /// Passages with at least a sentence in it. One in two languages counts for both.
+    pub passages: u64,
 }
 
 /// Checks the size of a text that is stored.

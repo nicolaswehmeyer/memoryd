@@ -5,11 +5,12 @@
 //! the [rest](Side::rest) as a word of its own.
 //!
 //! Every long word of a passage in such a language has two entries in the index, one that starts like it and one that
-//! starts with its end. A word without them is never taken apart.
+//! starts with its end. A word without them is never taken apart. Like every word of the index they have the [tag](Tongue::tag)
+//! of their language in front, and the parts of a compound are looked for in its language only.
 
-use super::{Language, is_stop_word, stems};
+use super::{Language, Tongue};
 
-/// In front of the entries, so that they are never taken for a word that reads like them. The tokenizer keeps it, and no
+/// Between the tag and the entry, so that it is never taken for a word that reads like it. The tokenizer keeps it, and no
 /// word has it.
 const FROM_END: &str = "~";
 const FROM_START: &str = "~~";
@@ -25,22 +26,25 @@ pub(crate) fn is_long(word: &str) -> bool {
 }
 
 /// Calls `each` with the entries of a folded word: none when it is too short.
-pub(super) fn entries(word: &str, languages: &[Language], mut each: impl FnMut(&str)) {
+pub(super) fn entries(word: &str, language: Language, mut each: impl FnMut(&str)) {
     if !is_long(word) {
         return;
     }
-    each(&format!("{FROM_START}{word}"));
-    each(&reversed(word));
+    each(&from_start(word, language));
+    each(&from_end(word, language));
     // A stemmer can take the end of a compound for an ending, as in `Hafenfest`, so both forms are there.
-    stems(word, languages, |stem| {
-        if stem != word {
-            each(&reversed(stem));
-        }
-    });
+    let stem = language.stem(word);
+    if stem != word {
+        each(&from_end(&stem, language));
+    }
 }
 
-fn reversed(stem: &str) -> String {
-    let mut entry = FROM_END.to_owned();
+fn from_start(word: &str, language: Language) -> String {
+    format!("{}{FROM_START}{word}", Tongue::In(language).tag())
+}
+
+fn from_end(stem: &str, language: Language) -> String {
+    let mut entry = format!("{}{FROM_END}", Tongue::In(language).tag());
     entry.extend(stem.chars().rev());
     entry
 }
@@ -50,20 +54,26 @@ fn reversed(stem: &str) -> String {
 pub(crate) struct Side {
     /// What these entries start with.
     pub(crate) entry: String,
+    language: Language,
+    is_start: bool,
 }
 
 impl Side {
     /// That of the longer words that start with a word.
-    fn start(word: &str) -> Self {
+    fn start(word: &str, language: Language) -> Self {
         Self {
-            entry: format!("{FROM_START}{word}"),
+            entry: from_start(word, language),
+            language,
+            is_start: true,
         }
     }
 
     /// That of the longer words that end with a word.
-    pub(crate) fn end(word: &str) -> Self {
+    pub(crate) fn end(word: &str, language: Language) -> Self {
         Self {
-            entry: reversed(word),
+            entry: from_end(word, language),
+            language,
+            is_start: false,
         }
     }
 
@@ -72,71 +82,67 @@ impl Side {
         format!("{}{}", self.entry, char::MAX)
     }
 
-    /// The word that an entry stands for.
-    pub(crate) fn word_of(entry: &str) -> String {
-        match entry.strip_prefix(FROM_START) {
-            Some(word) => word.to_owned(),
-            None => entry.trim_start_matches(FROM_END).chars().rev().collect(),
+    /// The word that one of its entries stands for, without a tag.
+    pub(crate) fn word_of(&self, entry: &str) -> String {
+        let entry = &entry[Tongue::In(self.language).tag().len()..];
+        if self.is_start {
+            entry.trim_start_matches(FROM_START).to_owned()
+        } else {
+            entry.trim_start_matches(FROM_END).chars().rev().collect()
         }
     }
 
-    /// What an entry has besides the word of this side, in every form the index can have it: whole and as its stems, with
+    /// What an entry has besides the word of this side, in every form the index can have it: whole and as its stem, with
     /// and without the letters that may join it. Leaves out what is shorter than `min` characters and the words that go
-    /// before anything, as in `Unternehmen`. Leaves out the stems of the longer word itself too, given all `languages` of
-    /// the store and those that are `joining`: the `entsprech` of `entsprechende` says nothing about an `Ende`.
-    pub(crate) fn rest(
-        &self,
-        entry: &str,
-        min: usize,
-        languages: &[Language],
-        joining: &[Language],
-    ) -> Vec<String> {
+    /// before anything, as in `Unternehmen`. Leaves out the stem of the longer word itself too: the `entsprech` of
+    /// `entsprechende` says nothing about an `Ende`.
+    pub(crate) fn rest(&self, entry: &str, min: usize) -> Vec<String> {
         let mut found = Vec::new();
         let Some(rest) = entry.strip_prefix(&self.entry) else {
             return found;
         };
-        let is_start = self.entry.starts_with(FROM_START);
-        let rest = if is_start {
+        let rest = if self.is_start {
             rest.to_owned()
         } else {
             rest.chars().rev().collect()
         };
         for link in LINKS {
-            let part = if is_start {
+            let part = if self.is_start {
                 rest.strip_prefix(link)
             } else {
                 rest.strip_suffix(link)
             };
-            if let Some(part) = part.filter(|part| is_part(part, min, joining)) {
-                push_forms(&mut found, part, joining);
+            if let Some(part) = part.filter(|part| is_part(part, min, self.language)) {
+                push_forms(&mut found, part, self.language);
             }
         }
         // Only what stands at the start of a word can be its stem.
-        if !is_start && !found.is_empty() {
-            stems(&Self::word_of(entry), languages, |stem| {
-                found.retain(|form| form != stem)
-            });
+        if !self.is_start {
+            let word = self.word_of(entry);
+            let stem = self.language.stem(&word);
+            found.retain(|form| *form != stem);
+        }
+        for form in &mut found {
+            form.insert_str(0, Tongue::In(self.language).tag());
         }
         found
     }
 }
 
-fn is_part(word: &str, min: usize, languages: &[Language]) -> bool {
-    word.chars().count() >= min && !is_stop_word(word, languages)
+fn is_part(word: &str, min: usize, language: Language) -> bool {
+    word.chars().count() >= min && !language.is_stop_word(word)
 }
 
-fn push_forms(found: &mut Vec<String>, word: &str, languages: &[Language]) {
-    let mut push = |form: &str| {
+fn push_forms(found: &mut Vec<String>, word: &str, language: Language) {
+    for form in [word, &language.stem(word)] {
         if !found.iter().any(|known| known == form) {
             found.push(form.to_owned());
         }
-    };
-    push(word);
-    stems(word, languages, push);
+    }
 }
 
-/// Where a folded word of a query can be in a compound: at its start, and at its end as it is written and as its stems.
-pub(super) fn sides(word: &str, min: usize, languages: &[Language]) -> Vec<Side> {
+/// Where a folded word of a query can be in a compound: at its start, and at its end as it is written and as its stem.
+pub(super) fn sides(word: &str, min: usize, language: Language) -> Vec<Side> {
     let is_long_enough = |word: &str| word.chars().count() >= min;
     let mut sides = Vec::new();
     if !is_long_enough(word) {
@@ -144,11 +150,11 @@ pub(super) fn sides(word: &str, min: usize, languages: &[Language]) -> Vec<Side>
     }
     let start = Some(first_part(word)).filter(|start| is_long_enough(start));
     let start = start.unwrap_or(word);
-    sides.push(Side::start(start));
+    sides.push(Side::start(start, language));
     let mut ends = Vec::new();
-    push_forms(&mut ends, word, languages);
+    push_forms(&mut ends, word, language);
     let ends = ends.iter().filter(|end| is_long_enough(end));
-    sides.extend(ends.map(|end| Side::end(end)));
+    sides.extend(ends.map(|end| Side::end(end, language)));
     sides
 }
 
@@ -159,34 +165,30 @@ fn first_part(word: &str) -> &str {
         .unwrap_or(word)
 }
 
-/// Every way to take a folded word of a query apart into two words, as their stems, the most even one first. Both have at
-/// least `min` characters: a short stem such as the `alt` of `Alternative` stands for too many words.
-pub(super) fn splits(word: &str, min: usize, languages: &[Language]) -> Vec<[String; 2]> {
+/// Every way to take a folded word of a query apart into two words, as their stems with their tags, the most even one first.
+/// Both have at least `min` characters: a short stem such as the `alt` of `Alternative` stands for too many words.
+pub(super) fn splits(word: &str, min: usize, language: Language) -> Vec<[String; 2]> {
     let mut found: Vec<[String; 2]> = Vec::new();
     if !is_long(word) {
         return found;
     }
-    for language in languages {
-        for (at, _) in word.char_indices().skip(min) {
-            let (first, second) = word.split_at(at);
-            if second.chars().count() < min {
-                break;
+    for (place, _) in word.char_indices().skip(min) {
+        let (first, second) = word.split_at(place);
+        if second.chars().count() < min {
+            break;
+        }
+        for link in LINKS {
+            let Some(first) = first.strip_suffix(link) else {
+                continue;
+            };
+            let parts = [first, second];
+            if parts.iter().any(|part| !is_part(part, min, language)) {
+                continue;
             }
-            for link in LINKS {
-                let Some(first) = first.strip_suffix(link) else {
-                    continue;
-                };
-                if [first, second]
-                    .iter()
-                    .any(|part| !is_part(part, min, languages))
-                {
-                    continue;
-                }
-                let split = [first, second].map(|part| language.stem(part).into_owned());
-                let is_told = split.iter().all(|stem| stem.chars().count() >= min);
-                if is_told && !found.contains(&split) {
-                    found.push(split);
-                }
+            let split = parts.map(|part| language.stem(part).into_owned());
+            let is_told = split.iter().all(|stem| stem.chars().count() >= min);
+            if is_told && !found.contains(&split) {
+                found.push(split);
             }
         }
     }
@@ -195,19 +197,23 @@ pub(super) fn splits(word: &str, min: usize, languages: &[Language]) -> Vec<[Str
         let shorter = split.iter().map(|part| part.chars().count()).min();
         std::cmp::Reverse(shorter)
     });
-    found
+    let tag = Tongue::In(language).tag();
+    let tagged = found.into_iter();
+    tagged
+        .map(|split| split.map(|stem| format!("{tag}{stem}")))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const GERMAN: &[Language] = &[Language::German];
+    const GERMAN: Language = Language::German;
 
     #[test]
     fn a_compound_is_taken_apart_at_every_place() {
         let has = |word, first: &str, second: &str| {
-            splits(word, 4, GERMAN).contains(&[first.to_owned(), second.to_owned()])
+            splits(word, 4, GERMAN).contains(&[format!("de~{first}"), format!("de~{second}")])
         };
         assert!(has("zahnkrone", "zahn", "kron"));
         assert!(has("arbeitszimmer", "arbeit", "zimm"));
@@ -222,7 +228,7 @@ mod tests {
         let mut all = Vec::new();
         entries(word, GERMAN, |entry| {
             for side in sides(query, 4, GERMAN) {
-                all.extend(side.rest(entry, 4, GERMAN, GERMAN));
+                all.extend(side.rest(entry, 4));
             }
         });
         all
@@ -230,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_compound_has_a_rest_for_each_of_its_words() {
-        let has = |query, word, rest: &str| rests(query, word).iter().any(|known| known == rest);
+        let has = |query, word, rest: &str| rests(query, word).contains(&format!("de~{rest}"));
         assert!(has("miete", "mietvertrag", "vertrag"));
         assert!(has("vertrage", "mietvertrag", "miet"));
         assert!(has("vertrag", "mietvertrage", "miet"));

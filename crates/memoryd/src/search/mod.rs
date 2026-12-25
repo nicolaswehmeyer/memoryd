@@ -11,6 +11,7 @@ mod gate;
 mod lexical;
 mod neighbours;
 mod pack;
+mod phrasings;
 mod rank;
 mod recent;
 mod rerank;
@@ -18,17 +19,18 @@ mod speaker;
 mod typeahead;
 mod types;
 
-pub use types::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Query, Scores};
+pub use types::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Phrasing, Query, Scores};
 
 pub(crate) use candidates::{Scored, take_best};
 
 use rusqlite::Connection;
 
-use crate::db::meta;
+use crate::db::{languages, meta};
 use crate::federation::Statistics;
 use crate::sources::Scope;
+use crate::text::Tongues;
 use crate::vectors::VectorCache;
-use crate::{Error, Language, Reranker, Result, Timestamp, Tuning};
+use crate::{Error, Reranker, Result, Timestamp, Tuning};
 
 use candidates::{Candidate, Candidates};
 use entities::EntityCard;
@@ -50,7 +52,8 @@ struct Reading<'a> {
     connection: &'a Connection,
     tuning: &'a Tuning,
     cache: &'a VectorCache,
-    languages: Vec<Language>,
+    /// How any of its passages is written.
+    present: Tongues,
     /// What the filter lets through.
     candidates: Candidates<'a>,
 }
@@ -93,6 +96,8 @@ struct Found {
     store: usize,
     item: Item,
     channels: Vec<Channel>,
+    /// Its place among the phrasings of the question.
+    phrasing: usize,
     scores: Scores,
 }
 
@@ -102,6 +107,7 @@ impl Found {
             store,
             item,
             channels: Vec::new(),
+            phrasing: 0,
             scores: Scores::default(),
         }
     }
@@ -134,12 +140,13 @@ pub(crate) fn search(
             connection: volume.connection,
             tuning: volume.tuning,
             cache: volume.cache,
-            languages: meta::languages(volume.connection)?,
+            present: languages::present(volume.connection)?,
             candidates: Candidates::new(volume.connection, scope),
         });
     }
     let is_typed = query.mode == Mode::Typeahead;
-    if query.vector.is_some() && query.channels.dense && !is_typed {
+    let has_vector = query.asked().any(|asked| asked.vector.is_some());
+    if has_vector && query.channels.dense && !is_typed {
         check_models(volumes)?;
     }
     let mut found = match statistics {
@@ -156,21 +163,28 @@ pub(crate) fn search(
             found.sort_by_key(|found| std::cmp::Reverse(found.item.time()));
             found
         }
-        Statistics::Shared => {
-            check_languages(&readings)?;
-            rank::rank(&mut readings, query)?.found
-        }
-        Statistics::Separate => {
-            let mut groups = Vec::with_capacity(readings.len());
-            for reading in readings.chunks_mut(1) {
-                groups.push(rank::rank(reading, query)?);
+        _ => {
+            let together = match statistics {
+                Statistics::Shared => readings.len(),
+                Statistics::Separate => 1,
+            };
+            let mut groups = Vec::new();
+            for (phrasing, asked) in query.asked().enumerate() {
+                for readings in readings.chunks_mut(together) {
+                    groups.push(rank::rank(readings, query, asked, phrasing)?);
+                }
             }
-            rank::merge(groups, &query.fusion)
+            let found = rank::merge(groups, &query.fusion);
+            if query.phrasings.is_empty() {
+                found
+            } else {
+                phrasings::once_each(found)
+            }
         }
     };
     rank::in_order(&mut found);
     if let Some((reranker, depth)) = reranker {
-        rerank::rerank(&readings, &mut found, &query.text, reranker, depth)?;
+        rerank::rerank(&readings, &mut found, query, reranker, depth)?;
     }
     found.sort_by_key(|found| found.item.place());
 
@@ -179,7 +193,7 @@ pub(crate) fn search(
     for found in recent::recent(&mut readings, query, packer.sources())? {
         packer.push(found)?;
     }
-    packer.finish(query.metadata)
+    packer.finish(query)
 }
 
 /// One vector can only be compared with those of its model.
@@ -197,20 +211,6 @@ fn check_models(volumes: &[Volume<'_>]) -> Result<()> {
             (None, model) => known = model,
             _ => {}
         }
-    }
-    Ok(())
-}
-
-/// Shared numbers need the same words on both sides.
-fn check_languages(readings: &[Reading<'_>]) -> Result<()> {
-    let different = readings
-        .windows(2)
-        .any(|pair| pair[0].languages != pair[1].languages);
-    if different {
-        return Err(Error::invalid(
-            "federation.statistics",
-            "can only be shared between stores with the same languages",
-        ));
     }
     Ok(())
 }

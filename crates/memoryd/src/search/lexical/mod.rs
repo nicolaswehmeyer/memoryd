@@ -55,8 +55,8 @@ use rusqlite::{Connection, params};
 use super::candidates::{Candidate, Scored};
 use crate::db::index::Tokens;
 use crate::sources::Scope;
-use crate::text::{Form, Matching, query_terms};
-use crate::{Language, Result, Tuning};
+use crate::text::{Form, Matching, Tongues, query_terms};
+use crate::{Result, Tuning};
 
 use postings::{Mention, Passages};
 use selection::{Scoring, idf};
@@ -121,7 +121,7 @@ impl<'a> Matches<'a> {
     pub(super) fn find(
         shelves: &[Shelf<'_>],
         text: &str,
-        languages: &[Language],
+        present: Tongues,
         needed: f64,
         tuning: &'a Tuning,
     ) -> Result<Vec<Self>> {
@@ -130,8 +130,7 @@ impl<'a> Matches<'a> {
             min_prefix_chars: tuning.min_prefix_chars,
             min_part_chars: tuning.min_part_chars,
         };
-        let selected =
-            scoring.select(shelves, query_terms(text, languages, matching), languages)?;
+        let selected = scoring.select(shelves, query_terms(text, present, matching))?;
         let mut all: Vec<Self> = shelves.iter().map(|_| Self::nothing(&scoring)).collect();
         if scoring.best_evidence(&selected) < needed {
             return Ok(all);

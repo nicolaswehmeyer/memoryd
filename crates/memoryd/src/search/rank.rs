@@ -11,8 +11,9 @@ use super::gate::Gate;
 use super::lexical::{Matches, Shelf};
 use super::neighbours;
 use super::speaker::Speaker;
+use super::types::Asked;
 use super::{Channel, Found, Item, Mode, Query, Reading};
-use crate::text::days_meant;
+use crate::text::{Tongues, asked_in, days_meant};
 use crate::{ChannelWeights, Fusion, ItemKind, Result, Timestamp, vectors};
 
 /// What a group of stores has, not yet in order.
@@ -32,11 +33,17 @@ struct Nearest {
     mean: vectors::Mean,
 }
 
-/// `readings` must not be empty. The languages and the tuning are those of the first.
-pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked> {
+/// `readings` must not be empty. The tuning is that of the first.
+pub(super) fn rank(
+    readings: &mut [Reading<'_>],
+    query: &Query,
+    asked: Asked<'_>,
+    phrasing: usize,
+) -> Result<Ranked> {
     let now = query.now.unwrap_or_else(Timestamp::now);
     let first = readings[0].index;
-    let languages = readings[0].languages.clone();
+    let present = readings.iter().map(|reading| reading.present);
+    let present = present.fold(Tongues::default(), Tongues::union);
     let tuning = readings[0].tuning;
     let depth = tuning.candidates.max(query.depth());
     let per_source = tuning.candidates_per_source.max(query.per_source);
@@ -57,11 +64,11 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
         })
         .collect();
     let words = if query.channels.lexical {
-        query.text.as_str()
+        asked.text
     } else {
         ""
     };
-    let matches = Matches::find(&shelves, words, &languages, needed, tuning)?;
+    let matches = Matches::find(&shelves, words, present, needed, tuning)?;
     let evidence_of = |found: &Found| match &found.item {
         Item::Passage(passage) => matches[found.store - first].evidence(passage.id),
         Item::Entity(_) => None,
@@ -91,7 +98,7 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
         lexical.extend(found.into_iter().map(|found| (reading.index, found)));
 
         if query.channels.dense
-            && let Some(vector) = &query.vector
+            && let Some(vector) = asked.vector
             && let Some(index) = reading.cache.current(connection)?
         {
             let scope = candidates.scope();
@@ -111,8 +118,8 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
                 reading.index,
                 entities::find(
                     connection,
-                    &query.text,
-                    &languages,
+                    asked.text,
+                    present,
                     now,
                     &query.filter,
                     tuning.graph_edges,
@@ -165,7 +172,7 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
         .filter(|_| best_similarity.is_some())
         .map(|threshold| Scale { average, threshold });
     let authors = ranking.found.iter().filter_map(|found| found.item.author());
-    let speaker = Speaker::named(&query.text, authors, &languages);
+    let speaker = Speaker::named(asked.text, authors, present);
     let is_by_other = |item: &Item| {
         let speaker = speaker.as_ref();
         speaker.is_some_and(|speaker| speaker.is_other(item.author()))
@@ -189,7 +196,7 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
         add_recency(&mut found, &query.fusion);
     }
     if query.channels.dates
-        && let Some(days) = days_meant(&query.text, &languages, now)
+        && let Some(days) = days_meant(asked.text, &asked_in(asked.text, present).languages(), now)
     {
         add_dates(&mut found, &query.fusion, &days);
     }
@@ -203,6 +210,8 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
         neighbours::add(readings, &mut found, share, new)?;
     }
     for found in &mut found {
+        // What stands beside a hit came in later.
+        found.phrasing = phrasing;
         if is_by_other(&found.item) {
             found.scores.fused *= tuning.other_speakers;
         }

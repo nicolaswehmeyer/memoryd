@@ -6,6 +6,7 @@ use crate::calls::Call;
 use crate::db::Snapshot;
 use crate::model::check_key;
 use crate::search::{self, Volume};
+use crate::text::Tongues;
 use crate::{Context, Error, Hit, Query, Rendering, Reranker, Result, Store, context};
 
 /// What a search over several stores may learn from one for the ranking of another.
@@ -26,7 +27,7 @@ pub enum Statistics {
     /// How rare a word is and how long a passage is on average are counted over all stores together, as if they were one.
     /// The order is about that of a single store with everything in it. But the order of the hits of one store then
     /// depends on what the others contain: whoever sees them can learn how common a word is there. Only for stores that all
-    /// readers of the result may read. They need the same languages.
+    /// readers of the result may read.
     Shared,
 }
 
@@ -83,8 +84,7 @@ impl<'a> Federation<'a> {
     /// # Errors
     ///
     /// Those of [`Store::search`], from whichever store has one; there is no partial result. [`Error::InvalidInput`] when
-    /// two stores have the same name or are the same one, and for [`Statistics::Shared`] between stores with different
-    /// languages. [`Error::ModelMismatch`] when the query has a vector and the stores have vectors of different models.
+    /// two stores have the same name or are the same one. [`Error::ModelMismatch`] when the query has a vector and the stores have vectors of different models.
     pub fn search(&self, query: impl Into<Query>) -> Result<Vec<Hit>> {
         self.run(&query.into(), None)
     }
@@ -125,15 +125,12 @@ impl<'a> Federation<'a> {
     ///
     /// When a store cannot be read.
     pub fn render(&self, hits: Vec<Hit>, rendering: &Rendering) -> Result<Context> {
-        let mut languages = Vec::new();
+        let mut present = Tongues::default();
         for (_, store) in &self.stores {
-            for language in store.languages()? {
-                if !languages.contains(&language) {
-                    languages.push(language);
-                }
-            }
+            let _call = store.calls.enter()?;
+            present = present.union(store.present()?);
         }
-        Ok(context::render(hits, &languages, rendering))
+        Ok(context::render(hits, present, rendering))
     }
 
     fn run(&self, query: &Query, reranker: Option<(&dyn Reranker, usize)>) -> Result<Vec<Hit>> {

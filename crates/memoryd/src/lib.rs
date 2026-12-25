@@ -104,13 +104,13 @@ pub use hints::{Hint, PendingHint};
 pub use hooks::{Embedder, ModelError, Reranker};
 pub use item::{EntityItem, Item, Passage, PassageItem, StoredTurn, TurnItem};
 pub use model::{
-    CollectionInfo, Conversation, Deleted, Document, Filter, ItemKind, SourceInfo, SourceKind,
-    Stats, Stored, Turn,
+    CollectionInfo, Conversation, Deleted, DetectedLanguage, Document, Filter, ItemKind,
+    SourceInfo, SourceKind, Stats, Stored, Turn,
 };
 pub use options::{ColumnWeights, Options, PassageSizes, Tuning};
 pub use redact::{RedactError, Redacted, Redaction, Redactor};
 pub use reference::Reference;
-pub use search::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Query, Scores};
+pub use search::{Channel, ChannelWeights, Channels, Fusion, Hit, Mode, Phrasing, Query, Scores};
 pub use store::Store;
 pub use text::Language;
 pub use time::Timestamp;

@@ -8,16 +8,19 @@ use std::ops::RangeInclusive;
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 
-use super::{meta, words};
+use super::{languages, meta, words};
 use crate::Result;
+use crate::text::{Tongue, Written};
 
-/// The columns of the index as the passages give them, and the languages of the store.
-const ENTRIES: &str = "SELECT id, title, heading, body, exact, author, hints, ends, \
-     (SELECT value FROM meta WHERE key = 'languages') FROM passage_index";
+/// The columns of the index as the passages give them, and how each passage is written.
+const ENTRIES: &str =
+    "SELECT id, title, heading, body, exact, author, hints, ends, languages FROM passage_index";
 const COLUMNS: usize = 7;
 
 #[derive(Clone, Copy)]
 enum Change {
+    /// For passages that nothing is known about yet.
+    Insert,
     Add,
     /// The rows the entries were made from have to be unchanged.
     Remove,
@@ -28,11 +31,16 @@ fn change_entries(
     connection: &Connection,
     change: Change,
     which: &str,
-    parameters: impl Params,
+    parameters: impl Params + Clone,
 ) -> Result<()> {
+    let choice = languages::choice(connection)?;
+    if !matches!(change, Change::Remove) {
+        let are_new = matches!(change, Change::Insert);
+        languages::tell(connection, choice, are_new, which, parameters.clone())?;
+    }
     let mut entries = connection.prepare_cached(&format!("{ENTRIES} {which}"))?;
     let mut write = connection.prepare_cached(match change {
-        Change::Add => {
+        Change::Insert | Change::Add => {
             "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints, ends) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
         }
@@ -52,10 +60,13 @@ fn change_entries(
         write.execute(params![
             id, title, heading, body, exact, author, hints, ends
         ])?;
-        if words::are_kept(&meta::parse_languages(text_of(row, COLUMNS + 1)?)) {
+        let written: Option<i64> = row.get(COLUMNS + 1)?;
+        let written = written.and_then(Written::from_code);
+        let written = written.unwrap_or_else(|| choice.base());
+        if written.all.iter().any(Tongue::joins_words) {
             let entry = words::Entry::new(&[title, heading, body, exact, author, hints], ends);
             match change {
-                Change::Add => entry.add(connection)?,
+                Change::Insert | Change::Add => entry.add(connection)?,
                 Change::Remove => entry.note_removed(connection)?,
             }
         }
@@ -98,7 +109,7 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
             passage.text
         ])?;
     let id = connection.last_insert_rowid();
-    change_entries(connection, Change::Add, PASSAGE, [id])?;
+    change_entries(connection, Change::Insert, PASSAGE, [id])?;
     connection
         .prepare_cached("INSERT INTO passages_without_vector (passage_id) VALUES (?1)")?
         .execute([id])?;
@@ -135,6 +146,7 @@ pub(crate) fn delete(connection: &Connection, id: i64) -> Result<Removed> {
     if vectors > 0 {
         meta::add(connection, meta::VECTOR_REMOVALS, 1)?;
     }
+    languages::forget(connection, id)?;
     connection
         .prepare_cached("DELETE FROM passages_without_vector WHERE passage_id = ?1")?
         .execute([id])?;
@@ -245,7 +257,8 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "INSERT INTO passages_fts (passages_fts) VALUES ('delete-all'); DELETE FROM words;",
     )?;
-    change_entries(connection, Change::Add, "", [])
+    languages::clear(connection)?;
+    change_entries(connection, Change::Insert, "", [])
 }
 
 /// What is left to do before a transaction that changed the index is committed.
@@ -297,9 +310,7 @@ mod tests {
                         [],
                     )?;
                 }
-                if super::words::are_kept(&super::meta::languages(transaction)?) {
-                    check_words(transaction)?;
-                }
+                check_words(transaction)?;
                 let totals = super::totals(transaction)?;
                 let mut statement = transaction.prepare("SELECT sz FROM passages_fts_docsize")?;
                 let sizes: Vec<Vec<u8>> = statement
@@ -398,7 +409,7 @@ mod tests {
                 if n % 2 == 0 {
                     store.set_languages(&[Language::German, Language::French]).unwrap();
                 } else {
-                    store.set_languages(&[]).unwrap();
+                    store.set_languages(&[Language::Automatic]).unwrap();
                 }
                 check(&store);
             }

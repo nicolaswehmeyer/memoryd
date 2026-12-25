@@ -7,8 +7,8 @@ use std::collections::HashSet;
 
 use super::{Shelf, postings};
 use crate::db::{vocabulary, words};
-use crate::text::{Side, Term, Variant, joining};
-use crate::{Language, Result, Tuning};
+use crate::text::{Side, Term, Variant};
+use crate::{Result, Tuning};
 
 /// Entries looked at for one side of a word. Bounds the work for a word that very many others start or end with.
 const MOST_ENTRIES: u32 = 500;
@@ -16,20 +16,14 @@ const MOST_ENTRIES: u32 = 500;
 /// Lets every term find the compounds that it is a part of, if their other part is a word of the stores or of the query too:
 /// who asks for the `Konzert` at `Weihnachten` means the `Weihnachtskonzert`. Keeps the likeliest way to take a term apart
 /// itself for which there is a passage with both words.
-pub(super) fn settle(
-    shelves: &[Shelf<'_>],
-    languages: &[Language],
-    tuning: &Tuning,
-    terms: &mut [Term],
-) -> Result<()> {
+pub(super) fn settle(shelves: &[Shelf<'_>], tuning: &Tuning, terms: &mut [Term]) -> Result<()> {
     let Some(min) = tuning.min_part_chars else {
         return Ok(());
     };
-    let joining = joining(languages);
     let mut sides = Vec::new();
     for (index, term) in terms.iter_mut().enumerate() {
         for side in std::mem::take(&mut term.sides) {
-            sides.push((index, candidates(shelves, &side, min, languages, &joining)?));
+            sides.push((index, candidates(shelves, &side, min)?));
         }
     }
     let has_splits = terms.iter().any(|term| !term.splits.is_empty());
@@ -120,13 +114,7 @@ fn keep_one_split(shelves: &[Shelf<'_>], term: &mut Term, known: &HashSet<String
 }
 
 /// In the order of their entries.
-fn candidates(
-    shelves: &[Shelf<'_>],
-    side: &Side,
-    min: usize,
-    languages: &[Language],
-    joining: &[Language],
-) -> Result<Vec<Candidate>> {
+fn candidates(shelves: &[Shelf<'_>], side: &Side, min: usize) -> Result<Vec<Candidate>> {
     let last = side.last();
     let mut found: Vec<(String, i64)> = Vec::new();
     for shelf in shelves {
@@ -148,7 +136,7 @@ fn candidates(
         });
     }
     let candidate = |(entry, passages): (String, i64)| Candidate {
-        rests: side.rest(&entry, min, languages, joining),
+        rests: side.rest(&entry, min),
         entry,
         passages,
     };

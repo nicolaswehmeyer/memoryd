@@ -231,6 +231,65 @@ impl Fusion {
     }
 }
 
+/// One phrasing of a question.
+#[derive(Clone, Copy)]
+pub(super) struct Asked<'a> {
+    pub(super) text: &'a str,
+    pub(super) vector: Option<&'a Vec<f32>>,
+}
+
+/// Another way to ask what a [`Query`] asks. In JSON a text, or an object with a text and a vector.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "PhrasingForm")]
+#[non_exhaustive]
+pub struct Phrasing {
+    /// Like [`Query::text`].
+    pub text: String,
+    /// Like [`Query::vector`], for this text.
+    pub vector: Option<Vec<f32>>,
+}
+
+impl Phrasing {
+    /// Without a vector.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            vector: None,
+        }
+    }
+
+    /// Sets [`vector`](Self::vector).
+    pub fn vector(mut self, vector: Vec<f32>) -> Self {
+        self.vector = Some(vector);
+        self
+    }
+}
+
+impl<T: Into<String>> From<T> for Phrasing {
+    fn from(text: T) -> Self {
+        Self::new(text)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PhrasingForm {
+    Text(String),
+    Whole {
+        text: String,
+        vector: Option<Vec<f32>>,
+    },
+}
+
+impl From<PhrasingForm> for Phrasing {
+    fn from(form: PhrasingForm) -> Self {
+        match form {
+            PhrasingForm::Text(text) => Self::new(text),
+            PhrasingForm::Whole { text, vector } => Self { text, vector },
+        }
+    }
+}
+
 /// A search.
 ///
 /// Only the text is needed. Every other field has a method of the same name that sets it. In JSON a field that does not
@@ -256,6 +315,14 @@ pub struct Query {
     /// In [`Mode::Ask`] it finds passages that have no word in common with the query, in [`Mode::Inject`] only those that are
     /// [similar enough](Self::min_similarity). In both it takes part in the order.
     pub vector: Option<Vec<f32>>,
+    /// The same question in other words or other languages, at most [`MAX_PHRASINGS`](Self::MAX_PHRASINGS). Words cannot be
+    /// found across languages, so whoever knows which languages the stored text may be in can ask in each of them.
+    ///
+    /// Every phrasing is searched on its own, as if it were the only one, and has to be good enough on its own: matches with
+    /// several never add up. A hit has the best evidence, similarity and confidence that any phrasing gives it, so another
+    /// phrasing never lowers them, and [`Hit::phrasing`] says which one it was. The limits count for the merged result. A search
+    /// takes as long as one for each phrasing. Not for [`Mode::Typeahead`].
+    pub phrasings: Vec<Phrasing>,
     /// How sure the search has to be.
     pub mode: Mode,
     /// The texts of all hits together are at most this long, in Unicode scalar values. The search fills it with the next
@@ -308,6 +375,7 @@ impl Default for Query {
         Self {
             text: String::new(),
             vector: None,
+            phrasings: Vec::new(),
             mode: Mode::Ask,
             budget: Some(Self::DEFAULT_BUDGET),
             limit: None,
@@ -331,6 +399,8 @@ impl Query {
     pub const DEFAULT_BUDGET: usize = 4000;
     /// The number of hits when a query has neither a [`limit`](Self::limit) nor a [`budget`](Self::budget).
     pub const DEFAULT_LIMIT: usize = 10;
+    /// The most [`phrasings`](Self::phrasings) besides the text itself.
+    pub const MAX_PHRASINGS: usize = 7;
     /// The highest [`limit`](Self::limit).
     pub const MAX_LIMIT: usize = 10_000;
     /// The [`per_source`](Self::per_source) of [`Query::default`]. The evidence for a question
@@ -348,6 +418,20 @@ impl Query {
     /// Sets [`vector`](Self::vector).
     pub fn vector(mut self, vector: Vec<f32>) -> Self {
         self.vector = Some(vector);
+        self
+    }
+
+    /// Sets [`phrasings`](Self::phrasings).
+    ///
+    /// ```
+    /// use memoryd::Query;
+    ///
+    /// let query = Query::new("When is the dentist appointment?")
+    ///     .phrasings(["Wann ist der Zahnarzttermin?", "¿Cuándo es la cita con el dentista?"]);
+    /// # assert_eq!(query.phrasings.len(), 2);
+    /// ```
+    pub fn phrasings<T: Into<Phrasing>>(mut self, phrasings: impl IntoIterator<Item = T>) -> Self {
+        self.phrasings = phrasings.into_iter().map(Into::into).collect();
         self
     }
 
@@ -466,6 +550,19 @@ impl Query {
         self.limit.unwrap_or(fitting).min(Self::MAX_LIMIT)
     }
 
+    /// The text and the other phrasings.
+    pub(super) fn asked(&self) -> impl Iterator<Item = Asked<'_>> {
+        let first = Asked {
+            text: &self.text,
+            vector: self.vector.as_ref(),
+        };
+        let others = self.phrasings.iter().map(|phrasing| Asked {
+            text: &phrasing.text,
+            vector: phrasing.vector.as_ref(),
+        });
+        std::iter::once(first).chain(others)
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         if self.limit.is_some_and(|limit| limit > Self::MAX_LIMIT) {
             return Err(Error::invalid(
@@ -501,8 +598,22 @@ impl Query {
                 return Err(Error::invalid(field, "must be a number"));
             }
         }
-        if let Some(vector) = &self.vector {
-            check_query(vector)?;
+        if self.phrasings.len() > Self::MAX_PHRASINGS {
+            return Err(Error::invalid(
+                "query.phrasings",
+                format!("must not be more than {}", Self::MAX_PHRASINGS),
+            ));
+        }
+        if self.mode == Mode::Typeahead && !self.phrasings.is_empty() {
+            return Err(Error::invalid(
+                "query.phrasings",
+                "are for whole questions and not for typeahead",
+            ));
+        }
+        for asked in self.asked() {
+            if let Some(vector) = asked.vector {
+                check_query(vector)?;
+            }
         }
         Ok(())
     }
@@ -598,6 +709,10 @@ pub struct Hit {
     pub truncated: bool,
     /// The channels that found it.
     pub channels: Vec<Channel>,
+    /// Which phrasing gave it its place, in a search with [`Query::phrasings`]: 0 for the text of the query, 1 for the first
+    /// of the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrasing: Option<usize>,
     /// The numbers behind its place.
     pub scores: Scores,
 }

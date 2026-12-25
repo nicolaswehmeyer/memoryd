@@ -1,9 +1,10 @@
 use std::ops::Range;
 
 use super::compound::{self, Side};
-use super::fold::{fold, other_spelling};
+use super::detect::{Tongue, Tongues, asked_in};
+use super::fold::{fold, is_latin, other_spelling};
 use super::token::{TokenKind, identifiers as identifiers_of, tokens};
-use super::{Language, is_stop_word, joining, pairs, stems};
+use super::{Language, is_stop_word, pairs};
 
 /// Distinct terms looked at before the rarest are chosen. Bounds the work for a pasted page.
 const MAX_ANALYSED_TERMS: usize = 48;
@@ -14,6 +15,10 @@ const MENTIONS_PER_LOOKUP: i64 = 40;
 /// A CJK run up to this length is searched as one phrase. A longer one is likely a clause, which no text repeats
 /// literally, so each of its character pairs is a term.
 const MAX_CJK_PHRASE_CHARS: usize = 4;
+
+/// How many letters the ending of a word can have in a language without a stemmer, and how many are left at least.
+const MAX_PLAIN_ENDING: usize = 2;
+const MIN_PLAIN_START: usize = 4;
 
 /// Which words count as those of a query.
 #[derive(Clone, Copy, Debug)]
@@ -27,8 +32,10 @@ pub(crate) struct Matching {
 /// One thing a query looks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Term {
-    /// Any of these is a match. More than one when the stems of a word differ between the languages of the store.
+    /// Any of these is a match: the word in each of the languages of the store.
     pub(crate) variants: Vec<Variant>,
+    /// Its words in the languages that the query can be in. Two forms of a word with the same ones are one term.
+    same: Vec<String>,
     /// Where it can be in a compound. Which compounds there are is for the store to say, see [`Variant::Entries`].
     pub(crate) sides: Vec<Side>,
     /// When it can be a compound itself: its two words, for every place where it may be joined, the likeliest first. A
@@ -98,6 +105,9 @@ pub(crate) enum Reach {
     Whole,
     /// Also longer words that start with this stem, which counts less.
     Stem,
+    /// Exactly this stem, which counts less: it is what the word would have in a language that the query is not in. `cases` has
+    /// the same one as `casa` in Spanish.
+    Foreign,
     /// A single character of a script without spaces. The index has it as the start of a pair.
     Character,
 }
@@ -122,7 +132,7 @@ impl Variant {
     pub(crate) fn expression(&self) -> String {
         match self {
             Self::Words { words, reach } => match reach {
-                Reach::Whole => quote(words),
+                Reach::Whole | Reach::Foreign => quote(words),
                 Reach::Stem | Reach::Character => format!("{} *", quote(words)),
             },
             Self::Entries { entries, .. } => {
@@ -155,7 +165,7 @@ impl Variant {
             Self::Words { words, .. } if !words.is_ascii() || words.contains(' ') => None,
             Self::Words {
                 words,
-                reach: Reach::Whole,
+                reach: Reach::Whole | Reach::Foreign,
             } => Some(WordRange::Each(std::slice::from_ref(words))),
             Self::Words { words, .. } => Some(WordRange::From {
                 first: words,
@@ -182,6 +192,10 @@ impl Variant {
                 words,
                 reach: Reach::Stem,
             } if word != words => Form::Longer,
+            Self::Words {
+                reach: Reach::Foreign,
+                ..
+            } => Form::Longer,
             Self::Words { .. } => Form::Same,
             Self::Entries { .. } => Form::Part,
         }
@@ -189,8 +203,12 @@ impl Variant {
 }
 
 /// The distinct terms of a query in the order they appear. Stop words are left out unless there is nothing else.
-pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching) -> Vec<Term> {
-    let joining = joining(languages);
+///
+/// Every word is looked for in all languages that are `present` in the store, whatever language the query is in: a name or a
+/// loan word is the same in all of them. Which words say nothing, and which can be parts of compounds, depends on the
+/// language of the query, as far as it tells.
+pub(crate) fn query_terms(text: &str, present: Tongues, matching: Matching) -> Vec<Term> {
+    let asked = asked_in(text, present);
     let mut terms = Vec::new();
     let mut stop_words = Vec::new();
 
@@ -211,42 +229,53 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
         {}
         match token.kind {
             TokenKind::Plain => {
-                let is_long = |word: &str, min: Option<usize>| {
-                    min.is_some_and(|min| word.chars().count() >= min)
-                };
                 let mut variants = Vec::new();
-                let mut add_stems = |word: &str| {
-                    stems(word, languages, |stem| {
-                        let is_long = is_long(stem, matching.min_prefix_chars);
-                        let variant = Variant::Words {
-                            words: stem.to_owned(),
-                            reach: if is_long { Reach::Stem } else { Reach::Whole },
+                let is_capital = text[token.start..].starts_with(char::is_uppercase);
+                let mut same = Vec::new();
+                let mut add_forms = |word: &str, tongues: Tongues| {
+                    for tongue in tongues.iter() {
+                        let asked = if asked.contains(tongue) {
+                            Asked::InIt
+                        } else if is_capital {
+                            Asked::Name
+                        } else {
+                            Asked::InAnother
                         };
-                        if !variants.contains(&variant) {
-                            variants.push(variant);
+                        for variant in forms(word, tongue, asked, matching.min_prefix_chars) {
+                            if asked == Asked::InIt {
+                                same.extend(variant.word().map(str::to_owned));
+                            }
+                            if !variants.contains(&variant) {
+                                variants.push(variant);
+                            }
                         }
-                    });
+                    }
                 };
-                add_stems(&token.text);
-                if languages.contains(&Language::German)
+                add_forms(&token.text, present);
+                let german = Tongue::In(Language::German);
+                if present.contains(german)
                     && let Some(other) = other_spelling(&text[token.start..token.end], &token.text)
                 {
-                    add_stems(&other);
+                    add_forms(&other, std::iter::once(german).collect());
                 }
-                if is_stop_word(&token.text, languages) {
+                if asked.iter().any(|tongue| tongue.is_stop_word(&token.text)) {
                     add(&mut stop_words, variants);
                     continue;
                 }
                 let mut term = Term {
                     variants,
+                    same,
                     ..Term::default()
                 };
-                if let Some(min) = matching.min_part_chars
-                    && !joining.is_empty()
-                {
-                    term.sides = compound::sides(&token.text, min, &joining);
-                    let splits = compound::splits(&token.text, min, &joining).into_iter();
-                    term.splits = splits.map(|split| split.map(Variant::whole)).collect();
+                if let Some(min) = matching.min_part_chars {
+                    let joining = asked.iter().filter(|tongue| tongue.joins_words());
+                    for language in joining.filter_map(Tongue::language) {
+                        term.sides
+                            .extend(compound::sides(&token.text, min, language));
+                        let splits = compound::splits(&token.text, min, language).into_iter();
+                        term.splits
+                            .extend(splits.map(|split| split.map(Variant::whole)));
+                    }
                 }
                 add_term(&mut terms, term);
             }
@@ -283,6 +312,51 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
     if terms.is_empty() { stop_words } else { terms }
 }
 
+/// What a word of a query is to a language.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// The query can be in this language.
+    InIt,
+    /// It is in another one, but the word has a capital and may be a name, which is the same in all of them.
+    Name,
+    InAnother,
+}
+
+/// The ways to find a word in a language. A stem of at least `min_prefix` characters also finds longer words, if the query can
+/// be in this language: what is asked in one is no start of a word in another one.
+///
+/// Where there is no stemmer, only the end of a word is known to change: a word also finds those that start like it without
+/// its last letters.
+fn forms(word: &str, tongue: Tongue, asked: Asked, min_prefix: Option<usize>) -> Vec<Variant> {
+    let tag = tongue.tag();
+    let variant = |form: &str, reach| Variant::Words {
+        words: format!("{tag}{form}"),
+        reach,
+    };
+    // The stemmers know Latin letters only.
+    let is_known = word.chars().any(is_latin);
+    if let Some(language) = tongue.language().filter(|_| is_known) {
+        let stem = language.stem(word);
+        let is_long = min_prefix.is_some_and(|min| stem.chars().count() >= min);
+        let reach = match (asked, is_long) {
+            (Asked::InIt, true) => Reach::Stem,
+            (Asked::InIt | Asked::Name, _) => Reach::Whole,
+            (Asked::InAnother, _) if stem == word => Reach::Whole,
+            (Asked::InAnother, _) => Reach::Foreign,
+        };
+        return vec![variant(&stem, reach)];
+    }
+    let mut forms = vec![variant(word, Reach::Whole)];
+    let kept = (word.chars().count().saturating_sub(MAX_PLAIN_ENDING)).max(MIN_PLAIN_START);
+    if min_prefix.is_some()
+        && (asked == Asked::InIt || !is_known)
+        && let Some((end, _)) = word.char_indices().nth(kept)
+    {
+        forms.push(variant(&word[..end], Reach::Stem));
+    }
+    forms
+}
+
 fn add(terms: &mut Vec<Term>, variants: Vec<Variant>) {
     let term = Term {
         variants,
@@ -292,8 +366,26 @@ fn add(terms: &mut Vec<Term>, variants: Vec<Variant>) {
 }
 
 fn add_term(terms: &mut Vec<Term>, term: Term) {
-    if terms.len() < MAX_ANALYSED_TERMS && !terms.contains(&term) {
+    let is_same = |known: &&mut Term| {
+        if term.same.is_empty() {
+            known.variants == term.variants
+        } else {
+            known.same == term.same
+        }
+    };
+    if let Some(known) = terms.iter_mut().find(is_same) {
+        add_new(&mut known.variants, term.variants);
+        add_new(&mut known.sides, term.sides);
+    } else if terms.len() < MAX_ANALYSED_TERMS {
         terms.push(term);
+    }
+}
+
+fn add_new<T: PartialEq>(known: &mut Vec<T>, others: Vec<T>) {
+    for other in others {
+        if !known.contains(&other) {
+            known.push(other);
+        }
     }
 }
 
@@ -303,20 +395,21 @@ fn quote(words: &str) -> String {
 }
 
 /// The words of a query that say something besides the names in it: neither stop words nor inside one of `names`, which
-/// are byte ranges. Each comes with its stems.
+/// are byte ranges. `asked` are the languages the query can be in. Each word comes with its stems, as [`stems_of`](super::stems_of) has them.
 pub(crate) fn content_words(
     text: &str,
     languages: &[Language],
+    asked: &[Language],
     names: &[Range<usize>],
 ) -> Vec<Vec<String>> {
     tokens(text)
         .filter(|token| !names.iter().any(|name| name.contains(&token.start)))
-        .filter(|token| !is_stop_word(&token.text, languages))
+        .filter(|token| !is_stop_word(&token.text, asked))
         .take(MAX_ANALYSED_TERMS)
         .map(|token| match token.kind {
             TokenKind::Plain => {
                 let mut found = Vec::new();
-                stems(&token.text, languages, |stem| found.push(stem.to_owned()));
+                super::stems(&token.text, languages, |stem| found.push(stem.to_owned()));
                 found
             }
             TokenKind::Code => vec![token.text.into_owned()],
@@ -336,8 +429,14 @@ mod tests {
         }
     }
 
+    const EN: &[Language] = &[Language::English];
+
+    fn english() -> Tongues {
+        std::iter::once(Tongue::In(Language::English)).collect()
+    }
+
     fn terms(text: &str) -> Vec<String> {
-        query_terms(text, &[Language::English], matching(Some(4)))
+        query_terms(text, english(), matching(Some(4)))
             .iter()
             .map(|term| {
                 let variants: Vec<_> = term.variants.iter().map(Variant::expression).collect();
@@ -365,11 +464,7 @@ mod tests {
 
     #[test]
     fn prefixes_can_be_turned_off() {
-        let terms = query_terms(
-            "retries of a character 京",
-            &[Language::English],
-            matching(None),
-        );
+        let terms = query_terms("retries of a character 京", english(), matching(None));
         let found: Vec<_> = terms
             .iter()
             .flat_map(|term| term.variants.iter().map(Variant::expression))
@@ -380,7 +475,7 @@ mod tests {
     #[test]
     fn content_is_what_is_left_without_names_and_stop_words() {
         let names: Vec<_> = std::iter::once(8..12).collect();
-        let words = |text: &str| content_words(text, &[Language::English], &names);
+        let words = |text: &str| content_words(text, EN, EN, &names);
         assert_eq!(words("What is Mira up to?"), Vec::<Vec<String>>::new());
         assert_eq!(words("What is Mira reviewing?"), [["review"]]);
     }

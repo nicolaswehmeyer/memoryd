@@ -36,7 +36,7 @@ pub(super) fn find(
             format!("{store} has no index for typeahead, build it with set_typeahead"),
         ));
     }
-    let typed = Typed::new(&query.text, &reading.languages);
+    let typed = Typed::new(&query.text, &reading.present.languages());
     let mut found = Vec::new();
     if typed.starts.is_empty()
         || !query.filter.allows_kind(ItemKind::Document)

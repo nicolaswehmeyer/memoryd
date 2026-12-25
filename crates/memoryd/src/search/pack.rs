@@ -6,7 +6,7 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use super::candidates::Candidate;
-use super::{Found, Hit, Item, Volume};
+use super::{Found, Hit, Item, Query, Volume};
 use crate::passage::{char_count, cut_at_sentence, cut_at_word};
 use crate::{ItemKind, Reference, Result, SourceKind};
 
@@ -37,7 +37,7 @@ impl Group {
             })
     }
 
-    fn into_hit(self, volume: &Volume<'_>, metadata: bool) -> Result<Hit> {
+    fn into_hit(self, volume: &Volume<'_>, query: &Query) -> Result<Hit> {
         let best = reference(&self.best.item);
         let references = self
             .passages
@@ -47,6 +47,7 @@ impl Group {
         let Found {
             item,
             channels,
+            phrasing,
             scores,
             store: _,
         } = self.best;
@@ -68,6 +69,7 @@ impl Group {
             text: self.text,
             truncated: self.truncated,
             channels,
+            phrasing: (!query.phrasings.is_empty()).then_some(phrasing),
             scores,
         };
         Ok(match item {
@@ -76,7 +78,7 @@ impl Group {
                 ..hit
             },
             Item::Passage(candidate) => {
-                let (source_metadata, turn_metadata) = if metadata {
+                let (source_metadata, turn_metadata) = if query.metadata {
                     candidate.metadata(volume.connection)?
                 } else {
                     Default::default()
@@ -140,13 +142,13 @@ impl<'a> Packer<'a> {
             .collect()
     }
 
-    /// The hits, with the metadata of their sources and turns if that is asked for.
-    pub(super) fn finish(self, metadata: bool) -> Result<Vec<Hit>> {
+    /// The hits, with what the query asks to be told about them.
+    pub(super) fn finish(self, query: &Query) -> Result<Vec<Hit>> {
         let groups = self.groups.into_iter();
         groups
             .map(|group| {
                 let volume = &self.volumes[group.best.store];
-                group.into_hit(volume, metadata)
+                group.into_hit(volume, query)
             })
             .collect()
     }

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use common::{Fixture, document, store_with, time};
-use memoryd::{Conversation, Document, Hint, Language, Mode, Options, Query, Turn};
+use memoryd::{Conversation, Document, Hint, Language, Mode, Options, Origin, Query, Stats, Turn};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -190,7 +190,10 @@ struct Question {
 
 fn lines<T: DeserializeOwned>(language: Language, file: &str) -> Vec<T> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multilingual");
-    let path = folder.join(language.code()).join(file);
+    read(&folder.join(language.code()).join(file))
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Vec<T> {
     let text = fs::read_to_string(path).unwrap();
     let lines = text.lines();
     lines
@@ -198,8 +201,9 @@ fn lines<T: DeserializeOwned>(language: Language, file: &str) -> Vec<T> {
         .collect()
 }
 
-fn corpus(language: Language) -> Fixture {
-    let fixture = store_with(Options::default().languages([language]));
+/// The notes in a language, in a store that is told it or, with [`Language::Automatic`], has to find out.
+fn corpus(language: Language, told: Language) -> Fixture {
+    let fixture = store_with(Options::default().languages([told]));
     let notes: Vec<Document> = lines(language, "notes.jsonl");
     let at = time("2026-04-01T09:00:00Z");
     let notes: Vec<Document> = notes.into_iter().map(|note| note.time(at)).collect();
@@ -244,13 +248,15 @@ fn questions_in_other_languages_are_answered() {
         (Language::Spanish, 0.9, 0.5),
         (Language::French, 0.85, 0.45),
     ] {
-        let fixture = corpus(language);
         let questions: Vec<Question> = lines(language, "questions.jsonl");
-        let five = measure(&fixture, &questions, Query::new("").limit(5));
-        assert!(five.0 >= asked, "{language:?} {five:?}");
-        let inject = measure(&fixture, &questions, Query::new("").mode(Mode::Inject));
-        assert!(inject.0 >= unasked, "{language:?} {inject:?}");
-        assert!(inject.1 < 0.04, "{language:?} {inject:?}");
+        for told in [Language::Automatic, language] {
+            let fixture = corpus(language, told);
+            let five = measure(&fixture, &questions, Query::new("").limit(5));
+            assert!(five.0 >= asked, "{language:?} {told:?} {five:?}");
+            let inject = measure(&fixture, &questions, Query::new("").mode(Mode::Inject));
+            assert!(inject.0 >= unasked, "{language:?} {told:?} {inject:?}");
+            assert!(inject.1 < 0.04, "{language:?} {told:?} {inject:?}");
+        }
     }
 }
 
@@ -258,7 +264,7 @@ fn questions_in_other_languages_are_answered() {
 /// works, and not what to expect of it.
 #[test]
 fn hints_answer_what_the_words_of_a_note_do_not() {
-    let fixture = corpus(Language::German);
+    let fixture = corpus(Language::German, Language::Automatic);
     let questions: Vec<Question> = lines(Language::German, "questions.jsonl");
     let inject = Query::new("").mode(Mode::Inject);
     let without = measure(&fixture, &questions, inject.clone());
@@ -267,10 +273,263 @@ fn hints_answer_what_the_words_of_a_note_do_not() {
         ("hints-for-questions.jsonl", 0.4),
     ] {
         let hints: Vec<Hint> = lines(Language::German, file);
-        let fixture = corpus(Language::German);
+        let fixture = corpus(Language::German, Language::Automatic);
         fixture.store.put_hints(&hints).unwrap();
         let with = measure(&fixture, &questions, inject.clone());
         assert!(with.0 >= without.0 + gain, "{file} {without:?} {with:?}");
         assert!(with.1 < 0.1, "{file} {with:?}");
+    }
+}
+
+fn detected(stats: &Stats) -> Vec<(&'static str, u64)> {
+    let detected = stats.detected.iter();
+    detected
+        .map(|found| (found.language.map_or("-", Language::code), found.passages))
+        .collect()
+}
+
+/// Notes in English, German and Spanish in one store that nobody told anything.
+fn mixed() -> (Fixture, Vec<MixedQuestion>) {
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multilingual/mixed");
+    let fixture = common::store();
+    let notes: Vec<Document> = read(&folder.join("notes.jsonl"));
+    fixture.store.put_documents(&notes).unwrap();
+    (fixture, read(&folder.join("questions.jsonl")))
+}
+
+#[derive(Deserialize)]
+struct MixedQuestion {
+    question: String,
+    gold: Vec<String>,
+    kind: String,
+    /// The question in the other two languages, and in other words of its own.
+    also: Vec<String>,
+}
+
+#[test]
+fn languages_are_told_apart_in_one_store() {
+    let (fixture, questions) = mixed();
+    let stats = fixture.store.stats().unwrap();
+    assert_eq!(stats.languages, [Language::Automatic]);
+    assert_eq!(detected(&stats), [("en", 10), ("de", 9), ("es", 6)]);
+    for MixedQuestion {
+        question,
+        gold,
+        kind,
+        ..
+    } in &questions
+    {
+        let hits = common::references(&fixture.store.search(question.as_str()).unwrap());
+        match kind.as_str() {
+            "words" | "forms" | "compound" | "identifier" | "shared name" => {
+                assert_eq!(hits.first(), gold.first(), "{question}");
+            }
+            // The words say nothing about the answer. If this fails, words have learnt to translate.
+            "across" => assert!(!hits.contains(&gold[0]), "{question}"),
+            _ => {}
+        }
+        let unasked = Query::new(question.as_str()).mode(Mode::Inject);
+        if kind == "unanswerable" {
+            assert!(
+                fixture.store.search(unasked).unwrap().is_empty(),
+                "{question}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_question_in_several_languages_is_answered_across_them() {
+    let (fixture, questions) = mixed();
+    for question in questions {
+        let query = Query::new(question.question.as_str()).phrasings(&question.also);
+        let hits = fixture.store.search(query.clone()).unwrap();
+        if let Some(gold) = question.gold.first() {
+            assert_eq!(
+                &hits[0].reference.to_string(),
+                gold,
+                "{}",
+                question.question
+            );
+        }
+        if question.kind == "across" {
+            assert!(hits[0].phrasing > Some(0), "{}", question.question);
+        }
+        if question.kind == "unanswerable" {
+            let unasked = fixture.store.search(query.mode(Mode::Inject)).unwrap();
+            assert!(unasked.is_empty(), "{}", question.question);
+        }
+    }
+}
+
+/// Whatever a passage was taken for, each of its words finds it. A store is only given one passage in each language, so that
+/// all of them are asked for.
+#[test]
+fn every_word_finds_its_passage_as_it_is_written() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multilingual");
+    #[derive(Deserialize)]
+    struct Sentence {
+        text: String,
+    }
+    let sentences: Vec<Sentence> = read(&folder.join("sentences.jsonl"));
+    let fixture = common::store();
+    let texts = sentences.iter().map(|sentence| sentence.text.as_str());
+    let texts: Vec<&str> = texts
+        .chain(["Отчёт лежит на столе.", "Η αναφορά είναι έτοιμη."])
+        .collect();
+    for (n, text) in texts.iter().enumerate() {
+        let note = Document::new(n.to_string(), *text);
+        fixture.store.put_document(&note).unwrap();
+    }
+    for (n, text) in texts.iter().enumerate() {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        for word in words.filter(|word| word.chars().count() > 2) {
+            let query = Query::new(word).no_budget().limit(100);
+            let hits = common::references(&fixture.store.search(query).unwrap());
+            assert!(hits.contains(&format!("doc:{n}#0")), "{word}: {text}");
+        }
+    }
+}
+
+/// `casas` and `cases` have a stem in common, and `Rate` and `rates` a language each. A stem is only one in its language.
+#[test]
+fn stems_of_one_language_are_not_those_of_another() {
+    let fixture = common::store();
+    for (id, text) in [
+        ("case", "The case was closed after the hearing."),
+        ("casa", "Las casas de la playa son de mi abuela."),
+        ("miet", "Die Mieten in der Stadt sind zu hoch."),
+        ("meter", "The meter is in the cellar of the house."),
+        ("war", "The civil war ended after four years."),
+    ] {
+        let note = document(id, "", text);
+        fixture.store.put_document(&note).unwrap();
+    }
+    for (question, note) in [
+        ("La casa de la playa", "doc:casa#0"),
+        ("Which cases are closed?", "doc:case#0"),
+        ("Die Miete ist zu hoch", "doc:miet#0"),
+        ("meters", "doc:meter#0"),
+        // `war` is a word without meaning in German only.
+        ("Which war was a civil one?", "doc:war#0"),
+    ] {
+        // Another one may follow, but has nothing to say on its own.
+        assert_eq!(fixture.references(question)[0], note, "{question}");
+        let unasked = Query::new(question).mode(Mode::Inject).min_evidence(0.6);
+        let hits = fixture.store.search(unasked).unwrap();
+        assert_eq!(common::references(&hits), [note], "{question}");
+    }
+}
+
+/// A store in English is what it was before there were others.
+#[test]
+fn a_store_in_english_has_nothing_of_other_languages() {
+    let fixture = common::store();
+    let told = store_with(Options::default().languages([Language::English]));
+    for store in [&fixture.store, &told.store] {
+        store
+            .put_document(&document(
+                "a",
+                "The contract",
+                "The rental contract ends in September. It was signed in Los Angeles.",
+            ))
+            .unwrap();
+    }
+    for store in [&fixture, &told] {
+        assert_eq!(store.count("SELECT count(*) FROM passage_languages"), 0);
+        assert_eq!(store.count("SELECT count(*) FROM words"), 0);
+        assert_eq!(
+            store.count("SELECT count(*) FROM meta WHERE key LIKE 'passages:%'"),
+            0
+        );
+    }
+    let index = "SELECT sum(length(block)) FROM passages_fts_data";
+    assert_eq!(fixture.count(index), told.count(index));
+}
+
+#[test]
+fn what_was_counted_goes_with_its_passages() {
+    let fixture = common::store();
+    let store = &fixture.store;
+    store
+        .put_document(&document("a", "", "Der Vertrag ist unterschrieben."))
+        .unwrap();
+    store
+        .put_turns(
+            "chat",
+            &[
+                Turn::new("user", "Wann kommt der Schornsteinfeger?"),
+                // Like the turn before.
+                Turn::new("assistant", "Dienstag"),
+            ],
+        )
+        .unwrap();
+    assert_eq!(detected(&store.stats().unwrap()), [("de", 3)]);
+    store
+        .put_document(&document("a", "", "The contract has been signed."))
+        .unwrap();
+    assert_eq!(detected(&store.stats().unwrap()), [("de", 2), ("en", 1)]);
+    // Hints can be in another language than what they are for.
+    store
+        .put_hints(&[Hint::new(
+            Origin::Source("a".to_owned()),
+            "Wo ist der Mietvertrag und was steht in dem Vertrag?",
+        )])
+        .unwrap();
+    assert_eq!(detected(&store.stats().unwrap()), [("de", 3), ("en", 1)]);
+    assert_eq!(fixture.references("Mietverträge"), ["doc:a#1"]);
+    store.delete_source("chat").unwrap();
+    store.delete_source("a").unwrap();
+    assert_eq!(detected(&store.stats().unwrap()), []);
+}
+
+#[test]
+fn a_list_of_languages_is_a_restriction() {
+    let fixture = store_with(Options::default().languages([Language::German, Language::English]));
+    let store = &fixture.store;
+    for (id, text) in [
+        ("de", "Der Vertrag ist da."),
+        ("en", "The contracts are here."),
+        ("es", "Las llaves están en la caja."),
+    ] {
+        store.put_document(&document(id, "", text)).unwrap();
+    }
+    // What is in neither language is taken for the first one.
+    assert_eq!(detected(&store.stats().unwrap()), [("de", 2), ("en", 1)]);
+    store.set_languages(&[Language::Automatic]).unwrap();
+    assert_eq!(
+        detected(&store.stats().unwrap()),
+        [("en", 1), ("de", 1), ("es", 1)]
+    );
+    assert!(
+        store
+            .set_languages(&[Language::Automatic, Language::German])
+            .is_err()
+    );
+    store.set_languages(&[]).unwrap();
+    assert_eq!(detected(&store.stats().unwrap()), [("-", 3)]);
+    assert_eq!(fixture.references("contracts"), ["doc:en#0"]);
+}
+
+/// In Polish, Czech and Turkish, for which there is no stemmer, the ends of words are left out.
+#[test]
+fn words_without_a_stemmer_are_found_with_other_endings() {
+    let fixture = common::store();
+    for (id, text) in [
+        ("pl", "Pamiętaj, żeby podlać pomidory w sobotę."),
+        ("cs", "Účet za topení je třeba zaplatit do pátku."),
+        ("tr", "Isıtma faturası cumaya kadar ödenmeli."),
+        ("ru", "Ключ от подвала висит на крючке."),
+    ] {
+        fixture.store.put_document(&document(id, "", text)).unwrap();
+    }
+    for (word, note) in [
+        ("pomidorem", "doc:pl#0"),
+        ("topením", "doc:cs#0"),
+        ("faturayı", "doc:tr#0"),
+        ("подвале", "doc:ru#0"),
+    ] {
+        assert_eq!(fixture.references(word), [note], "{word}");
     }
 }

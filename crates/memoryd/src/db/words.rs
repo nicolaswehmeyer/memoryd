@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use super::vocabulary;
-use crate::text::{Side, is_long, joining};
+use crate::text::{Side, Tongue, is_long};
 use crate::{Language, Result};
 
 /// Notes the words of removed entries. Belongs to the writing connection and to its transaction.
@@ -28,9 +28,60 @@ pub(super) fn attach(connection: &Connection) -> rusqlite::Result<()> {
     ))
 }
 
-/// Whether the store has the table for something.
-pub(super) fn are_kept(languages: &[Language]) -> bool {
-    !joining(languages).is_empty()
+/// A word of the index in a language that writes compounds as one word, and the same without its tag.
+#[derive(Clone, Copy)]
+struct Joining<'a> {
+    tagged: &'a str,
+    word: &'a str,
+    language: Language,
+}
+
+impl<'a> Joining<'a> {
+    /// `None` for a word that can be no part of a compound: one of another language, one with something else than Latin
+    /// letters, or one with fewer than a stem has at least.
+    fn read(tagged: &'a str) -> Option<Self> {
+        const SHORTEST_STEM: usize = 3;
+        let is_latin = |c: char| c <= '\u{24f}' && c.is_alphabetic();
+        let languages = Language::ALL.into_iter();
+        let (language, word) = languages
+            .filter(|language| language.joins_words())
+            .find_map(|language| {
+                let word = tagged.strip_prefix(Tongue::In(language).tag())?;
+                Some((language, word))
+            })?;
+        (word.len() >= SHORTEST_STEM && word.chars().all(is_latin)).then_some(Self {
+            tagged,
+            word,
+            language,
+        })
+    }
+
+    /// Every end of a long word that can be a word, and leaves enough of it, with its tag.
+    fn ends(self) -> impl Iterator<Item = String> {
+        let letters = self.word.chars().count();
+        let starts = self.word.char_indices().map(|(place, _)| place);
+        starts
+            .enumerate()
+            .filter(move |(before, _)| *before >= SHORTEST_END && letters - before >= SHORTEST_END)
+            .map(move |(_, place)| {
+                format!("{}{}", Tongue::In(self.language).tag(), &self.word[place..])
+            })
+    }
+
+    fn ends_with_known(self, known: &HashSet<String>) -> bool {
+        self.ends().any(|end| known.contains(&end))
+    }
+}
+
+/// Long words that can be a compound, by the words they may end with.
+fn long<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<Joining<'a>> {
+    let words = words.into_iter().filter_map(Joining::read);
+    words.filter(|joining| is_long(joining.word)).collect()
+}
+
+fn known_ends(connection: &Connection, long: &[Joining<'_>]) -> Result<HashSet<String>> {
+    let ends: Vec<String> = long.iter().copied().flat_map(Joining::ends).collect();
+    in_table(connection, ends.iter().map(String::as_str))
 }
 
 /// The words of an entry of the index that can be a part of a compound.
@@ -44,7 +95,7 @@ impl<'a> Entry<'a> {
     pub(super) fn new(columns: &[&'a str], ends: &'a str) -> Self {
         let words = columns.iter().flat_map(|column| column.split(' '));
         Self {
-            words: words.filter(|word| can_be_part(word)).collect(),
+            words: words.filter(|word| Joining::read(word).is_some()).collect(),
             ends: ends.split(' ').collect(),
         }
     }
@@ -56,22 +107,23 @@ impl<'a> Entry<'a> {
 
     /// Whether a long word, which ends with one of `known`, is not in the table. It has to be found again by that end, if the
     /// shorter word goes, and so needs its entry for compounds.
-    fn is_left_out(&self, word: &str, known: &HashSet<String>) -> bool {
-        ends_with_known(word, known) && self.ends.contains(Side::end(word).entry.as_str())
+    fn is_left_out(&self, long: Joining<'_>, known: &HashSet<String>) -> bool {
+        let entry = Side::end(long.word, long.language).entry;
+        long.ends_with_known(known) && self.ends.contains(entry.as_str())
     }
 
     pub(super) fn add(&self, connection: &Connection) -> Result<()> {
-        let (long, short): (Vec<&str>, Vec<&str>) =
-            self.words.iter().copied().partition(|word| is_long(word));
-        insert(connection, short)?;
+        let long = long(self.words.iter().copied());
+        let others: HashSet<&str> = long.iter().map(|long| long.tagged).collect();
+        insert(connection, self.words.difference(&others).copied())?;
         if long.is_empty() {
             return Ok(());
         }
-        let known = in_table(connection, long.iter().flat_map(|word| ends_of(word)))?;
+        let known = known_ends(connection, &long)?;
         let new = long
             .into_iter()
-            .filter(|word| !self.is_left_out(word, &known));
-        insert(connection, new)
+            .filter(|word| !self.is_left_out(*word, &known));
+        insert(connection, new.map(|word| word.tagged))
     }
 
     /// Notes that the entry is gone.
@@ -83,27 +135,6 @@ impl<'a> Entry<'a> {
             .execute([json(self.words.iter().copied())])?;
         Ok(())
     }
-}
-
-/// Whether a word has only Latin letters, as those of all languages with compounds, and as many as a stem has at least.
-fn can_be_part(word: &str) -> bool {
-    const SHORTEST_STEM: usize = 3;
-    let is_latin = |c: char| c <= '\u{24f}' && c.is_alphabetic();
-    word.len() >= SHORTEST_STEM && word.chars().all(is_latin)
-}
-
-/// Every end of a long word that can be a word, and leaves enough of it.
-fn ends_of(word: &str) -> impl Iterator<Item = &str> {
-    let letters = word.chars().count();
-    let starts = word.char_indices().map(|(at, _)| at);
-    starts
-        .enumerate()
-        .filter(move |(before, _)| *before >= SHORTEST_END && letters - before >= SHORTEST_END)
-        .map(|(_, at)| &word[at..])
-}
-
-fn ends_with_known(word: &str, known: &HashSet<String>) -> bool {
-    ends_of(word).any(|end| known.contains(end))
 }
 
 fn insert<'a>(connection: &Connection, words: impl IntoIterator<Item = &'a str>) -> Result<()> {
@@ -144,17 +175,20 @@ pub(super) fn settle(connection: &Connection) -> Result<()> {
 
 /// A word that is gone was the reason to leave out those that end with it.
 fn add_those_ending_with(connection: &Connection, word: &str) -> Result<()> {
-    let side = Side::end(word);
+    let Some(Joining { word, language, .. }) = Joining::read(word) else {
+        return Ok(());
+    };
+    let side = Side::end(word, language);
     for (entry, _) in vocabulary::words(connection, &side.entry, &side.last(), u32::MAX)? {
-        let longer = Side::word_of(&entry);
-        if can_be_part(&longer) && is_in_index(connection, &longer)? {
+        let longer = format!("{}{}", Tongue::In(language).tag(), side.word_of(&entry));
+        if Joining::read(&longer).is_some() && is_in_index(connection, &longer)? {
             insert(connection, [longer.as_str()])?;
         }
     }
     Ok(())
 }
 
-/// Those of some words of letters that are in the table.
+/// Those of some words of the index that are in the table.
 pub(crate) fn in_table<'a>(
     connection: &Connection,
     words: impl IntoIterator<Item = &'a str>,
@@ -167,20 +201,20 @@ pub(crate) fn in_table<'a>(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Those of some words of letters that are not in the table and still in the index.
+/// Those of some words of the index that are not in the table and still in the index.
 pub(crate) fn left_out<'a>(
     connection: &Connection,
     words: impl IntoIterator<Item = &'a str>,
 ) -> Result<HashSet<String>> {
-    let long: Vec<&str> = words.into_iter().filter(|word| is_long(word)).collect();
+    let long = long(words);
     if long.is_empty() {
         return Ok(HashSet::new());
     }
-    let known = in_table(connection, long.iter().flat_map(|word| ends_of(word)))?;
+    let known = known_ends(connection, &long)?;
     let mut found = HashSet::new();
     for word in long {
-        if ends_with_known(word, &known) && is_in_index(connection, word)? {
-            found.insert(word.to_owned());
+        if word.ends_with_known(&known) && is_in_index(connection, word.tagged)? {
+            found.insert(word.tagged.to_owned());
         }
     }
     Ok(found)

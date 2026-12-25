@@ -3,6 +3,7 @@
 pub(crate) mod file;
 mod functions;
 pub(crate) mod index;
+pub(crate) mod languages;
 pub(crate) mod meta;
 mod migrations;
 pub(crate) mod typeahead;

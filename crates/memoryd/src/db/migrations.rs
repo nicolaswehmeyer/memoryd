@@ -13,6 +13,7 @@ const STEPS: &[&str] = &[
     include_str!("hints.sql"),
     include_str!("keys.sql"),
     include_str!("words.sql"),
+    include_str!("languages.sql"),
 ];
 
 /// The schema version this build writes.
