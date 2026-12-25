@@ -39,9 +39,9 @@ a tie: the 95% interval of the difference is −0.014 to +0.027.
 - **Median search** includes embedding the question. For memoryd the search and the embedding were measured apart and
   are added; the embedding took 15.3 ms on one CPU thread. *CPU* and *GPU* say where the embedding model ran; for
   MemPalace and Basic Memory this was not recorded. The times of mem0 are mostly those of a hosted service.
-- **Versions.** The first row is version 0.1.0 (`96b82c0`), and so are all times of memoryd. The accuracies of its other
-  two rows are from shortly before (`4906079`). For version 0.2 the answers were not measured again: in English it [finds
-  the same](docs/benchmarks.md#version-02) when it is asked.
+- **Versions.** The first row is version 0.1.0 (`96b82c0`), and so are the times of memoryd in this table. The
+  accuracies of its other two rows are from shortly before (`4906079`). For version 0.2 the answers were not measured
+  again: in English it [finds the same](docs/benchmarks.md#version-02) when it is asked.
 - **Models.** memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version,
   with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in [a test with an earlier
   search](docs/decisions.md#models-of-the-command-line-tool).

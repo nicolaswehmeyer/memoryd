@@ -171,10 +171,10 @@ opened the same file on its own can read it, and gets `BUSY` when it writes.
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
-  (`NEWER_SCHEMA`). Stop its processes first: they can still read, but their writes fail from then on. With
-  `upgrade: false` an older store is an error instead (`NEEDS_UPGRADE`) and stays as it is. The schema version is 5: 2 came with metadata for turns, 4 with hints and 5 with keys of turns. The
-  text index of an older store is built again once, which takes a moment in a large store. Exports have format version
-  3; versions 1 and 2 can still be imported.
+  (`NEWER_SCHEMA`). Stop its processes first: they can still read, but their writes fail from then on. With `upgrade:
+  false` an older store is an error instead (`NEEDS_UPGRADE`) and stays as it is. The schema version is 5: 2 came with
+  metadata for turns, 4 with hints and 5 with keys of turns. The text index of an older store is built again once, which
+  takes a moment in a large store. Exports have format version 3; versions 1 and 2 can still be imported.
 - **Permissions.** On Unix a new store, a backup and an export can only be read and written by their owner. On Windows
   they get the permissions of their folder.
 
@@ -730,9 +730,10 @@ interface Recipe {
 
 Only `download` uses the network, from pinned revisions and compared with a checksum. A model is loaded by its first
 call and leaves the memory after `idle` milliseconds without one, five minutes by default; `null` keeps it. The memory
-goes back to the system, see [decisions.md](decisions.md#models-of-the-command-line-tool). `fromFiles` takes a model of your own in the ONNX format. A failure is a `MemorydModelsError` with a `code`: `INVALID_INPUT`,
-`MISSING` when the files are not there, `NO_FOLDER`, `WRONG_KIND` for a reranker that should make vectors or the other
-way round, `FILE`, `RUNTIME` or `UNKNOWN`.
+goes back to the system, see [decisions.md](decisions.md#models-of-the-command-line-tool). `fromFiles` takes a model of
+your own in the ONNX format. A failure is a `MemorydModelsError` with a `code`: `INVALID_INPUT`, `MISSING` when the
+files are not there, `NO_FOLDER`, `WRONG_KIND` for a reranker that should make vectors or the other way round, `FILE`,
+`RUNTIME` or `UNKNOWN`.
 
 ### Knowledge graph
 

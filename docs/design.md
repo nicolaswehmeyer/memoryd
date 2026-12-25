@@ -89,9 +89,9 @@ turn that is gone returns `NotFound`, never a different item. An entity has the 
 id leads to the entity that was kept, and after a deletion it can be given again.
 
 Isolation between tenants or privacy levels is by file: open a different store. This keeps term statistics from leaking
-between scopes and makes deletion of a scope the deletion of a file. `Federation` searches several files as one and keeps
-their numbers apart unless the caller wants them shared; what a result still tells is at `Statistics::Separate`. Within a store `collection` filters, by name or by
-prefix, where `/` separates the levels.
+between scopes and makes deletion of a scope the deletion of a file. `Federation` searches several files as one and
+keeps their numbers apart unless the caller wants them shared; what a result still tells is at `Statistics::Separate`.
+Within a store `collection` filters, by name or by prefix, where `/` separates the levels.
 
 ## Storage
 
@@ -237,10 +237,10 @@ supports it; for injection it also needs the evidence `Mode::Ask` wants.
    store is meant for. If not, raise the value.
 
 The models of the command line tool come with theirs: 0.72 for `english`, 0.875 for `multilingual`, 0.52 for `compact`
-and 0.53 for `static`. The first two are the lowest of the values tried that kept 95% of the unrelated questions silent on
-both benchmarks in version 0.1. Since then a short passage needs less to be injected. With any of the last three 92 to 94%
-stay silent on LongMemEval and 99% on LoCoMo, a little less than step 4 asks for. `decisions.md` has what they do on short notes in other languages, where a lower one is
-better for `multilingual`.
+and 0.53 for `static`. The first two are the lowest of the values tried that kept 95% of the unrelated questions silent
+on both benchmarks in version 0.1. Since then a short passage needs less to be injected. With any of the last three 92
+to 94% stay silent on LongMemEval and 99% on LoCoMo, a little less than step 4 asks for. `decisions.md` has what they do
+on short notes in other languages, where a lower one is better for `multilingual`.
 
 ### How sure a hit is
 

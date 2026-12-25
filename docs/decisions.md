@@ -545,8 +545,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
 ### Hints are a column of the index and never part of a result
 
 - **Decision:** `put_hints` attaches text to a passage, a turn or a source. It is searched in a column of its own with a
-  weight (`ColumnWeights::hints`, 1 by default), counts as evidence, and is returned by `hint` and an export only, and with
-  `Options::embed_hints` by `pending_vectors`, for the model. The hints of a source count for each of its passages, like its title; those of a long turn stand with its first piece.
+  weight (`ColumnWeights::hints`, 1 by default), counts as evidence, and is returned by `hint` and an export only, and
+  with `Options::embed_hints` by `pending_vectors`, for the model. The hints of a source count for each of its passages,
+  like its title; those of a long turn stand with its first piece.
 - **Length:** they do not count for the length of a passage. Otherwise good hints would make its own words count less.
 - **They go with the text they are about.** A passage that is replaced loses them, because they may not hold any more. An
   empty hint says that there is nothing to add, so that `pending_hints` does not hand out the item again.

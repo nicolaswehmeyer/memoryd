@@ -269,8 +269,8 @@ and 30, 10 and 10 that have no answer. Settings were chosen on half of the Germa
 | Spanish | 0.900 → 0.900 | 0.950 → 0.950 | 0.150 → 0.600 | 0 → 0 |
 | French | 0.850 → 0.850 | 0.900 → 0.900 | 0.150 → 0.500 | 0 → 0 |
 
-These corpora are small and were written for this library. They say which way something goes, not how far. In a large store
-more questions about something else will bring something up.
+These corpora are small and were written for this library. They say which way something goes, not how far. In a large
+store more questions about something else will bring something up.
 
 **Speed**, words only, p50 / p95 / p99 in milliseconds, on the generated text described above:
 
