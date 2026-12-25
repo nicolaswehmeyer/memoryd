@@ -160,7 +160,11 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
  * processes, and embeds what is pending in small steps. Until then the text is found by its words. When the model
  * fails, it tries again later.
  *
- * It ends with `stop` and when the store is closed. It does not keep the process running.
+ * It ends with `stop` and when the store is closed. Do one of them: when nobody has the store any more the worker ends
+ * after both were garbage collected, but nobody knows when that is.
+ *
+ * It does not keep the process running. A promise that only its embedder resolves does not either; that of
+ * `waitUntilIdle` and `stop` does.
  */
 export declare class EmbeddingWorker {
   /**

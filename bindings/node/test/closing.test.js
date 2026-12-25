@@ -104,6 +104,8 @@ test('closeSync refuses instead of blocking what it would wait for', (t) => {
        }
      }
      await store.embedPending(embedder(attempt))
+     // Something to embed, for which the call needs the event loop, so it cannot have ended before the attempt.
+     store.putDocumentSync({ id: 'b', text: 'Two herons.' })
      const embedded = store.embedPending(embedder(() => {}))
      attempt()
      await embedded
@@ -157,10 +159,13 @@ test('a mem0 memory closes after what it embeds, and its embedder cannot close i
     t,
     `await store.close()
      const seen = []
-     const memory = new Memory({ path, embedder: embedder(async () => seen.push(await code(memory.close()))) })
+     let begun = 0
+     const closes = embedder(async () => seen.push(await code(memory.close())))
+     const embedPassages = (texts) => (begun++, closes.embedPassages(texts))
+     const memory = new Memory({ path, embedder: { ...closes, embedPassages } })
      await memory.add('One', { userId: 'noor' })
      const added = memory.add('Two', { userId: 'noor' }).then(({ results }) => results.length, (error) => error.code)
-     await sleep(5)
+     while (begun < 2) await sleep(1)
      await memory.close()
      return [...seen, await added]`,
   )
@@ -230,8 +235,9 @@ test('during an import a write to the same file is busy', (t) => {
 test('close ends a worker after the step it is in', (t) => {
   const result = run(
     t,
-    `const worker = EmbeddingWorker.start(store, embedder(() => sleep(50)))
-     await sleep(30)
+    `let hasBegun = false
+     const worker = EmbeddingWorker.start(store, embedder(() => ((hasBegun = true), sleep(50))))
+     while (!hasBegun) await sleep(1)
      const seen = []
      try {
        store.closeSync()
@@ -250,14 +256,15 @@ test('close ends a worker after the step it is in', (t) => {
 test('stop waits for the step of the model, and for nobody who waits for the worker', (t) => {
   const result = run(
     t,
-    `let done = false
+    `let [hasBegun, done] = [false, false]
      const slow = embedder(async () => {
+       hasBegun = true
        await sleep(50)
        done = true
        throw new Error('no')
      })
      const worker = EmbeddingWorker.start(store, slow)
-     await sleep(30)
+     while (!hasBegun) await sleep(1)
      const waiting = worker.waitUntilIdle(60_000)
      const { embedded, lastError } = await worker.stop()
      const seen = [done, embedded, lastError.includes('no'), await waiting, await worker.waitUntilIdle(60_000), (await store.stats()).vectors]
@@ -284,24 +291,27 @@ test('the model of a worker can stop it, but not close the store', (t) => {
   assert.deepEqual(result, ['CLOSE_IN_CALL', 'stopped', 1])
 })
 
-test('a worker that nobody has kept works on, and one that is gone with its store ends', (t) => {
+test('a worker that nobody has kept works on, and closing its store ends it', (t) => {
   const result = run(
     t,
     `require('node:v8').setFlagsFromString('--expose-gc')
      const collect = require('node:vm').runInNewContext('gc')
-     EmbeddingWorker.start(store, embedder(() => {}), { delay: 0 })
-     await (async () => {
-       const other = await Store.open(path + '.other')
-       await other.putDocument({ id: 'a', text: 'Two herons.' })
-       EmbeddingWorker.start(other, embedder(() => sleep(50)))
-     })()
+     let steps = 0
+     EmbeddingWorker.start(store, embedder(() => steps++), { delay: 0, interval: 10 })
+     // The worker must be there afterwards, whether anything was collected or not.
      for (let i = 0; i < 10; i++) (collect(), await sleep(10))
      await store.putDocument({ id: 'b', text: 'Three herons.' })
      while ((await store.stats()).vectors < 2) await sleep(5)
      await store.close()
-     return 'done'`,
+     const before = steps
+     const again = await Store.open(path)
+     await again.putDocument({ id: 'c', text: 'Four herons.' })
+     await sleep(100)
+     const pending = (await again.pendingVectors(5)).length
+     await again.close()
+     return [steps - before, pending]`,
   )
-  assert.equal(result, 'done')
+  assert.deepEqual(result, [0, 1])
 })
 
 test('closing a store of a federation waits for its calls, and its reranker cannot do it', (t) => {

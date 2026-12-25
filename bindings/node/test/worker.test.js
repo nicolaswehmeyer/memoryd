@@ -87,11 +87,11 @@ test('stop returns what the step it waits for has done', async (t) => {
   const { store } = await open(t)
   await store.putDocument({ id: 'a', text: 'One heron.' })
   const letters = new Letters()
-  let begun
-  const begins = new Promise((resolve) => (begun = resolve))
-  const embedPassages = async (texts) => (begun(), await sleep(30), letters.embedPassages(texts))
+  let hasBegun = false
+  const embedPassages = async (texts) => ((hasBegun = true), await sleep(30), letters.embedPassages(texts))
   const worker = start(t, store, { model: 'm', embedPassages, embedQuery: () => {} })
-  await begins
+  // A worker does not keep the process running, so a promise that only its embedder resolves could wait forever.
+  while (!hasBegun) await sleep(1)
   assert.equal(worker.status().embedded, 0)
   assert.equal((await worker.stop()).embedded, 1)
   store.closeSync()
@@ -107,9 +107,9 @@ test('what makes no sense is refused', async (t) => {
   await assert.rejects(worker.waitUntilIdle(Infinity), { code: 'INVALID_INPUT', message: /^invalid patience: / })
 })
 
-for (const [name, work] of [
-  ['that is idle', '() => {}'],
-  ['in the middle of a step', '() => new Promise(() => {})'],
+for (const [name, work, patience] of [
+  ['that is idle', '() => {}', PATIENCE / 2],
+  ['in the middle of a step', '() => new Promise(() => {})', 200],
 ]) {
   test(`a worker ${name} does not keep the process running`, (t) => {
     const script = `
@@ -120,7 +120,7 @@ for (const [name, work] of [
         const work = ${work}
         const embedPassages = async (texts) => (await work(), texts.map(() => new Float32Array([1])))
         const worker = EmbeddingWorker.start(store, { model: 'm', embedPassages, embedQuery: () => {} })
-        console.log(await worker.waitUntilIdle(200))
+        console.log(await worker.waitUntilIdle(${patience}))
       }
       run()
     `
