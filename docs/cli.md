@@ -11,14 +11,18 @@ are what the commands printed, in this order, on one store.
 - **Store.** `--store <FILE>`, else the variable `MEMORYD_STORE`, else `./memory.db`. `add`, `import-chat`, `observe`,
   `relation declare`, `entity put`, `import` and `mcp` create it; the other commands fail if it does not exist. While no
   command or server is running, the store is that one file.
+- **Languages.** The commands that create a store, except `import`, take `--languages <CODES>`, such as `de` or `de,en`,
+  else the variable `MEMORYD_LANGUAGES`, else English. An export brings its own. They only count for a new store. If the
+  store has others, a command with `--languages` ends with an error and stores nothing; with the variable it goes on and
+  says so on stderr. [`languages set`](#languages) changes them.
 - **Output.** Text for people by default, coloured only on a terminal and not when `NO_COLOR` is set. References such as
   `doc:work/pricing.md#0` can be pasted into `memoryd open`; quote them if they contain spaces. Times are UTC.
 - **JSON.** `--json` prints one JSON document on one line, or one per line for lists. See [JSON output](#json-output).
 - **Times** given as arguments are a date (`2026-03-01`, its start in UTC) or RFC 3339 (`2026-03-01T09:30:00+01:00`).
 - **Older stores.** Every command that opens a store of an older version upgrades it, those that only read as well:
   `search`, `stats` and `export` among them, and `search --also` the further ones. The older version cannot read the
-  file afterwards. Only `mcp --read-only` does not: it ends with an error and leaves the file as it is.
-  [migrating.md](migrating.md#version-01-of-memoryd) has the steps.
+  file afterwards. With `--no-upgrade` a command ends with an error instead and leaves the file as it is;
+  `mcp --read-only` always does. [migrating.md](migrating.md#version-01-of-memoryd) has the steps.
 - **Exit codes.** 0 for success, also when a search finds nothing; 1 for an error; 2 for wrong arguments. An error is
   one line on stderr.
 
@@ -57,6 +61,14 @@ $ memoryd add --root notes notes/home --collection home | tail -1
 updated    home/taxes.md  1 passage, new title, collection or time
 ```
 
+`--metadata KEY=VALUE` keeps something with the documents, to filter by and to get back with `search --with-metadata`.
+The value is JSON, or a text without quotes. Like the collection it goes when a document is added again without it.
+
+```console
+$ memoryd add --root notes notes/home/bread.md --collection home --metadata author=Olin
+updated    home/bread.md  1 passage, new title, collection or time
+```
+
 A file that cannot be read or stored is reported on stderr, the others are stored, and the exit code is 1.
 
 ### import-chat
@@ -68,10 +80,11 @@ Stores conversations from JSON Lines, one turn per line, from a file or from std
 ```
 
 `conversation`, `role` and `text` are required. Other fields than these are an error, and a malformed line stores
-nothing. `metadata` can hold any JSON to keep with the turn. A turn with a `time` that is already stored is skipped, so
-a growing log can be imported again; a turn without a time is added every time. `key` is an id of your own for the turn,
-unique within its conversation: a turn with a known key is recognised by it, and replaced if it says something else now.
-`--replace` makes each conversation consist of exactly the turns in the file, for a log that was edited or shortened.
+nothing. `metadata` can hold any JSON to keep with the turn, and `conversation_metadata` with the conversation. A turn
+with a `time` that is already stored is skipped, so a growing log can be imported again; a turn without a time is added
+every time. `key` is an id of your own for the turn, unique within its conversation: a turn with a known key is
+recognised by it, and replaced if it says something else now. `--replace` makes each conversation consist of exactly the
+turns in the file, for a log that was edited or shortened.
 
 The corpus has one file per conversation without the field `conversation`, so it is added here:
 
@@ -181,6 +194,7 @@ Options:
       --context                      Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
       --store <FILE>                 The store file [env: MEMORYD_STORE] [default: ./memory.db]
       --json                         Print JSON: one document, or one per line for lists
+      --no-upgrade                   Leave a store of an older version as it is, and fail, instead of upgrading it
   -h, --help                         Print help (see more with '--help')
 ```
 
@@ -291,8 +305,56 @@ turn:leak#0  Kitchen leak  user  2026-04-14 19:02
 ```
 
 The target is `{"item": "<reference>"}` or `{"source": "<id>"}`. An empty text says that there is nothing to add.
-`hints pending` lists what has none yet, with `--json` one line for each with its text. `hints delete <REF>…` removes them;
-otherwise they go with the text they are about.
+`hints pending` lists what has none yet, with `--json` one line for each with its text. `hints show <REF>` prints them.
+`hints delete <REF>…` removes them; otherwise they go with the text they are about.
+
+### languages
+
+Shows and changes the languages of the store, whose words are found in all their forms. In Danish, Dutch, German,
+Norwegian and Swedish a compound is also found by its parts. A new store gets its languages from the command that
+creates it:
+
+```console
+$ memoryd --store notizen.db add notizen --languages de
+added      garten.md  1 passage
+added      wohnung.md  1 passage
+```
+
+```console
+$ memoryd --store notizen.db search "Vertrag für die Miete"
+doc:wohnung.md#0  Wohnung  2026-03-01 09:00
+  # Wohnung
+
+  Der Mietvertrag läuft bis September. Die Kündigungsfrist beträgt drei Monate.
+```
+
+`set` changes them and builds the text index again. Text, references, vectors and hints stay.
+
+```console
+$ memoryd --store notizen.db languages set de en
+de  German
+en  English
+```
+
+With 100,000 turns of about fifty words that took 7 seconds to German and 2 to English (measured once, not recorded).
+Until it is done a search finds what it found before, and a write waits, but fails after ten seconds.
+`languages set none` keeps words as they are written.
+
+`list` has every language there is. The name can be given instead of the code.
+
+```console
+$ memoryd languages list
+da  Danish
+nl  Dutch
+en  English
+fr  French
+de  German
+it  Italian
+no  Norwegian
+pt  Portuguese
+es  Spanish
+sv  Swedish
+```
 
 ### open
 
@@ -339,7 +401,8 @@ turn:leak#2  user  2026-04-14 19:04
   The clamp was loose. Dry since an hour ago.
 ```
 
-Control characters are replaced; `--json` has the exact text.
+Control characters are replaced; `--json` has the exact text. `show <conversation> --key <KEY>` prints the one turn that
+`import-chat` stored under this key.
 
 ### link
 
@@ -572,8 +635,8 @@ For other languages than English there are three. `compact` is the one to choose
 much as `multilingual`, and on macOS and with musl it needs a good half of its memory. `static` needs less than a fifth
 of the memory of `multilingual`, is many times faster, and finds less.
 [decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server lets go of a model that
-nobody has needed for five minutes, and its memory goes back to the system. The models are kept in the cache folder of
-the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
+nobody has needed for five minutes, or for as long as `mcp --model-idle` says, and its memory goes back to the system.
+The models are kept in the cache folder of the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
 
 ```console
 $ memoryd models download english
@@ -603,6 +666,10 @@ doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00
   The delay lives in `charge_backoff` in `billing/config.toml`. Raising the number of attempts above three needs a word with Tess first, since the processor charges us per attempt.
 ```
 
+With `--embed-hints`, or the variable `MEMORYD_EMBED_HINTS`, the hints of a passage are part of the text that gets the
+vector. Every program that writes to the store has to do it alike. What it brings is in
+[decisions.md](decisions.md#hints-are-a-column-of-the-index-and-never-part-of-a-result).
+
 `embed --model multilingual --replace` changes the model. On a machine without the model of a store, its text is
 searched by words and new text gets no vectors, with a warning; `embed` catches up later.
 
@@ -625,7 +692,7 @@ The shapes are the types of the library, whose documentation describes every fie
 | `search` | one line per hit | `Hit` |
 | `search --context` | one document | `Context` |
 | `open` | one document | `Item` |
-| `show` | one document, or one line per turn | `Document` or `StoredTurn` |
+| `show` | one document, or one line per turn; one document with `--key` | `Document` or `StoredTurn` |
 | `observe` | one document | `Observed` |
 | `relation declare`, `relation list` | one line per relation | `RelationSpec` |
 | `entity put`, `entity get`, `entity merge`, `entity unmerge` | one document | `EntityInfo` |
@@ -636,6 +703,8 @@ The shapes are the types of the library, whose documentation describes every fie
 | `link` | one line per mention | `Mention` |
 | `hints put` | one document | `{"changed"}` |
 | `hints pending` | one line per item | `PendingHint` |
+| `hints show` | one document | `{"text"}` |
+| `languages` | one line per language | `{"code", "name"}` |
 | `sources` | one line per source | `SourceInfo` |
 | `purge` | one document | `{"purged": true}` |
 | `stats`, `import`, `backup`, `export <FILE>`, `typeahead` | one document | `Stats` |

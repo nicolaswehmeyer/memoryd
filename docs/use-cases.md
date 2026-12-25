@@ -86,11 +86,20 @@ family m-1 Der Mietvertrag läuft bis September.
 ['m-1']
 ```
 
+The same store from the command line and for an MCP client:
+
+```sh
+memoryd --store family.db import-chat chat.jsonl --languages de
+memoryd --store family.db search "Vertrag für die Miete"
+memoryd --store family.db search "Kündigung" --also mira=mira.db
+claude mcp add --scope user --transport stdio family -- memoryd --store "$PWD/family.db" mcp --languages de
+```
+
 Settings that make a difference for text that is not English:
 
 | Setting | For German notes and chats |
 |---|---|
-| `languages` | `["de"]`, or `["de", "en"]` when both occur. Without it words are stemmed as English and compounds are not found. |
+| `languages`, on the command line `--languages` | `["de"]`, or `["de", "en"]` when both occur. Without it words are stemmed as English and compounds are not found. |
 | Hints | The largest gain there was for questions in other words, see [decisions.md](decisions.md#hints-are-a-column-of-the-index-and-never-part-of-a-result). |
 | Vectors | The model `compact`, or `static` where memory is scarce, in the background. Not `english`. |
 | `set_min_similarity` | Leave it to the model at first. With `multilingual` and short notes 0.85 instead of 0.875. |

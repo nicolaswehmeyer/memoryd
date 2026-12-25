@@ -849,7 +849,9 @@ optional package.
 
 - **Languages belong to the store**, because all processes must analyse text the same way. `Options::languages` is used
   when the file is created, `set_languages` changes it later and builds the index again. With several languages every
-  distinct stem of a word is indexed.
+  distinct stem of a word is indexed. The command line tool stops when `--languages` names others than those of an
+  existing store, and with the variable `MEMORYD_LANGUAGES`, which is set once for many stores, it goes on with a note.
+  It never builds an index again unasked, because that takes seconds and changes what is found.
 - **Ten languages** have a list of stop words: Danish, Dutch, English, French, German, Italian, Norwegian, Portuguese,
   Spanish, Swedish. Since version 0.2 the lists other than the English one have all articles, pronouns, prepositions,
   conjunctions, auxiliary and modal verbs and question words. A word such as `viel` or `soll` that no note has made half

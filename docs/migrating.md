@@ -393,6 +393,6 @@ Nothing in the store is lost or changes its reference, and vectors stay. What a 
 except that `inject` brings up more, see the [changelog](../CHANGELOG.md). In German, Dutch, Danish, Norwegian and
 Swedish it finds more.
 
-`memoryd mcp --read-only` does not upgrade a store and ends with an error, because it promises not to write. A program
-can ask for the same: `Options::upgrade(false)` in Rust, `upgrade: false` in Node.js, `Options(upgrade=False)` in
-Python.
+`memoryd mcp --read-only` does not upgrade a store and ends with an error, because it promises not to write. From version
+0.2.1 `--no-upgrade` does the same for every command. A program can ask for it with `Options::upgrade(false)` in Rust,
+`upgrade: false` in Node.js and `Options(upgrade=False)` in Python.

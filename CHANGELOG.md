@@ -3,6 +3,39 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), with the exceptions the documentation of the crate names.
 
+## [Unreleased]
+
+What version 0.2 added to the library could not all be reached from the command line and the MCP server. The languages
+of a store could not: every store they created was for English, unless it came from an export. A store made for German
+text with them can be put right with `memoryd languages set de`. The format of the store and of the export is that of
+0.2.0.
+
+### Added
+
+- **Languages in the command line and the MCP server.** `--languages`, or the variable `MEMORYD_LANGUAGES`, for every
+  command that creates a store, `mcp` included. An existing store with other languages is an error with the option and a
+  note with the variable, and is never changed by either. `memoryd languages` has `show`, `set`, which builds the text
+  index again, and `list`.
+- **Metadata**: `add --metadata KEY=VALUE`, and `conversation_metadata` in the lines of `import-chat`. In version 0.2.0
+  one could filter by it and not store it for a document.
+- `show <conversation> --key <KEY>` for one turn, and `hints show <REF>`.
+- `--no-upgrade` for every command that opens a store.
+- `--embed-hints`, or the variable `MEMORYD_EMBED_HINTS`, in builds with models.
+- `mcp --model-idle <MINUTES>`, or `never`.
+- `memory_add` of the MCP server takes `metadata`, `replace`, and `key` and `metadata` for each turn. With `hints` alone
+  it attaches them to what is stored already.
+- `Store::languages` and `Language::name` in the Rust library.
+
+### Changed
+
+- The MCP server makes vectors in the background, also for text that other processes store. A write returns sooner, and
+  the new text is found by its words until its vector is there. When the server ends it waits up to 30 seconds for them.
+
+### Fixed
+
+- An MCP server that was running while another process changed the model of the store with `embed --replace` went on
+  with the old model.
+
 ## [0.2.0] - 2026-12-25
 
 ### Before you upgrade

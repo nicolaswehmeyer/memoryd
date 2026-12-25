@@ -121,6 +121,22 @@ The last command prints nothing, because no passage has enough of the question's
 "last week" resolves to, counted from the day it was said. The time of a document is that of its file, so yours will
 differ from the one shown.
 
+A new store takes its text for English. For another language say so with the command that creates it: every form of a
+word is then found, and in German, Dutch and the Scandinavian languages also a compound by its parts.
+
+```console
+$ echo '{"conversation": "chat", "role": "user", "text": "Der Mietvertrag läuft bis September."}' > chat-de.jsonl
+
+$ memoryd --store notizen.db import-chat chat-de.jsonl --languages de
+added      chat  1 turn
+
+$ memoryd --store notizen.db search "Vertrag für die Miete" --context | tail -1
+user: Der Mietvertrag läuft bis September.
+```
+
+`memoryd languages list` has the ten languages, `memoryd languages set de` changes a store that exists, and the variable
+`MEMORYD_LANGUAGES` sets them for every new store, also for that of the MCP server.
+
 By default a search matches words: "Where does Mira live now?" does not find "I moved to Quillhaven". A build with
 `--features models` also searches by meaning. The 35 MB model is downloaded once, by an explicit command:
 

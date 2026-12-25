@@ -10,12 +10,19 @@ $ memoryd --store /absolute/path/memory.db mcp
 
 - **Store.** Give an absolute path with `--store`. Clients start the server in a directory of their choice, and some do
   not pass on `MEMORYD_STORE`. The server prints the path it uses to stderr. It creates the store if it does not exist.
-- **`--read-only`** offers only `memory_search`, `memory_open` and `memory_entity`. The store must exist, and one from an
-  older version is refused, because an upgrade writes to it; any other command upgrades it.
+- **Languages.** The server takes a new store for English unless `--languages` after `mcp` or the variable
+  `MEMORYD_LANGUAGES` names others, such as `de` or `de,en`. See [below](#other-languages-than-english).
+- **`--read-only`** offers only `memory_search`, `memory_open` and `memory_entity`. The store must exist, and one from
+  an older version is refused, because an upgrade writes to it. A server without it upgrades the store, except with
+  `--no-upgrade`.
 - **Models.** In a [build with the feature `models`](cli.md#search-by-meaning) the server searches a store that has
-  vectors by meaning too and gives new text vectors. `--rerank` lets a model order the best hits of every search.
+  vectors by meaning too. It gives text without vectors its vectors in the background, also what other processes store,
+  so a search right after a write can find the new text by its words only. `--rerank` lets a model order the best hits
+  of every search. `--model-idle <MINUTES>` says when an unused model leaves the memory, 5 minutes if left out, or
+  `never`.
 - **Several clients** can use one store together, each with a server of its own.
-- **Shutdown.** The server ends when stdin is closed, after completing the calls that are running.
+- **Shutdown.** The server ends when stdin is closed, after completing the calls that are running. With a model it waits
+  up to 30 seconds more for vectors that are missing; `memoryd embed` makes the rest.
 
 ## Results
 
@@ -43,13 +50,15 @@ cancelled call gets no answer; if its write has already begun, the write is comp
 Store a document or the turns of a conversation, word for word. Use it for text worth finding again later: a decision
 with its reasons, notes, a transcript. Give text for a document or turns for a conversation. Common secret formats are
 redacted before storing. Returns the references of the stored items, which memory_observe accepts as the source of a
-fact.
+fact. With hints alone it attaches them to what is stored already.
 
 | Parameter | Type | Default | Description |
 |:--|:--|:--|:--|
 | `id` | string | required | Id of the document or conversation, chosen by you, for example "decisions/retry-policy". An existing document with this id is replaced, title and collection included; turns are added to the end of an existing conversation. |
 | `collection` | string |  | A label to filter by, for example the name of a project. |
-| `hints` | string |  | Words by which this should be found later and which the text itself does not have: synonyms, topics, questions it answers. They are searched and never shown. Replaces earlier hints of this id. |
+| `hints` | string |  | Words by which this should be found later and which the text itself does not have: synonyms, topics, questions it answers. They are searched and never shown. Replaces earlier hints of this id. Given without text and turns they are for what is stored under this id, which may then also be the reference of a single passage or turn. |
+| `metadata` | object |  | Anything to keep with the document or conversation, by which a search can filter. Replaces what was there; for a conversation left out means unchanged. |
+| `replace` | boolean | `false` | The conversation consists of exactly these turns afterwards, for a log that was edited or shortened. What is not among them is deleted. |
 | `text` | string |  | The complete text of a document, Markdown or plain. Give either this or turns. |
 | `time` | string |  | When the document was last changed: a date or an RFC 3339 time. Now if left out. Turns have their own times. |
 | `title` | string |  | A title, shown with every hit and searched. |
@@ -166,6 +175,8 @@ surrounds a hit.
 | `role` | string | required | "user", "assistant", "tool", "system" or another name. |
 | `text` | string | required | What was said, word for word. |
 | `author` | string |  | Who said it, where the role does not tell. |
+| `key` | string |  | An id of your own, unique within the conversation. A turn that is stored again under its key replaces the earlier one. |
+| `metadata` | object |  | Anything to keep with the turn, by which a search can filter. |
 | `time` | string |  | When it was said: a date or an RFC 3339 time. A turn with a time is stored only once. |
 
 ### Structured results
@@ -181,6 +192,7 @@ surrounds a hit.
 | `memory_entity`, `neighbors` | `{"notice", "facts": [Edge]}` |
 | `memory_entity`, `history` | `{"notice", "history": [HistoryEntry]}` |
 | `memory_add` | `Stored` |
+| `memory_add`, hints alone | `{"changed"}` |
 | `memory_observe` | `{"facts": Observed, "entities": [EntityInfo], "relations": [RelationSpec]}` |
 | `memory_forget` | `Deleted` |
 
@@ -189,6 +201,40 @@ surrounds a hit.
 The formats below were taken from the documentation of each client in December 2026. They have not been tried in the
 clients themselves. Replace `/absolute/path/memory.db`, and use the full path of `memoryd` if the client does not find
 it.
+
+### Other languages than English
+
+`--languages` counts when the server creates the store. Give it once, in the arguments:
+
+```json
+{
+  "mcpServers": {
+    "memoryd": {
+      "command": "memoryd",
+      "args": ["--store", "/absolute/path/memory.db", "mcp", "--languages", "de,en"]
+    }
+  }
+}
+```
+
+or as a variable, if the client passes it on:
+
+```json
+{
+  "mcpServers": {
+    "memoryd": {
+      "command": "memoryd",
+      "args": ["--store", "/absolute/path/memory.db", "mcp"],
+      "env": { "MEMORYD_LANGUAGES": "de,en" }
+    }
+  }
+}
+```
+
+Name more than one language only if the text has them. With `--languages` the server does not start on a store that has
+others; with the variable it starts and says so on stderr. For a store that exists,
+`memoryd --store <FILE> languages set de` changes them, see [cli.md](cli.md#languages). A model need not know about any
+of this.
 
 ### Claude Code
 
