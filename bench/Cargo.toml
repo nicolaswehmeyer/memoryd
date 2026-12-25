@@ -15,9 +15,9 @@ dense = ["dep:fastembed", "dep:model2vec-rs"]
 models = ["dep:memoryd-models"]
 
 [dependencies]
-memoryd = { version = "0.2.1", path = "../crates/memoryd" }
+memoryd = { version = "0.2.2", path = "../crates/memoryd" }
 # The models an application would use.
-memoryd-models = { version = "0.2.1", path = "../crates/memoryd-models", optional = true }
+memoryd-models = { version = "0.2.2", path = "../crates/memoryd-models", optional = true }
 # Errors with context on the way to the terminal.
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }

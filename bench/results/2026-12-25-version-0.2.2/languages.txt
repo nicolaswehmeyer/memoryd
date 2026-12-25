@@ -1,0 +1,20 @@
+
+de
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words | 0.771 | 0.843 | 0.843 | 0.562 | 0.257 | 0.000 |
+| words and hints, questions unseen | 0.929 | 0.986 | 0.986 | 1.000 | 0.743 | 0.000 |
+| words and hints, questions known | 0.971 | 0.986 | 0.986 | 1.000 | 0.843 | 0.000 |
+
+es
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words | 0.900 | 0.950 | 0.950 | 0.833 | 0.600 | 0.000 |
+
+fr
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words | 0.850 | 0.900 | 0.900 | 0.333 | 0.500 | 0.000 |

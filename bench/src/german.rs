@@ -1,8 +1,10 @@
-//! Speed and size with German text, in which a word also finds the compounds it is a part of.
+//! Speed and size with German text, in which a word also finds the compounds it is a part of, and with text in three
+//! languages.
 //!
-//! Two texts, both generated and the same on every machine. The worst case has compounds in every fourth place, made of a few
+//! The texts are generated and the same on every machine. The worst case has compounds in every fourth place, made of a few
 //! thousand invented nouns, so that a noun is a part of hundreds of different ones. The ordinary case is prose: paragraphs
-//! written for this purpose, repeated with other names, numbers, places and compounds.
+//! written for this purpose, repeated with other names, numbers, places and compounds. The same prose is there in English,
+//! and in a store that has German, English and Spanish turn by turn.
 
 use std::cell::Cell;
 use std::fs;
@@ -21,6 +23,13 @@ use crate::speed::{Latency, latency};
 
 /// One paragraph in each line. `{k}` is a name, `{o}` a place, `{n}` a number and `{c}` a compound.
 const PROSE: &str = include_str!("german/prose.txt");
+const ENGLISH_PROSE: &str = include_str!("german/english.txt");
+const SPANISH_PROSE: &str = include_str!("german/spanish.txt");
+/// What is asked for in the English and the mixed prose, the most frequent first.
+const ENGLISH_NOUNS: &str = "water wind morning machine money papers weather kitchen garden harbour lighthouse meeting filter soil \
+    servers photographs appointments repairs lines crates";
+const SPANISH_NOUNS: &str = "agua viento mañana máquina dinero papeles tiempo cocina puerto faro reunión filtro tierra servidores \
+    fotos citas reparación cuerdas cajas horquillas";
 /// Nouns that make up compounds in the prose, as they are at the start of one: with the letters that join them.
 const PROSE_NOUNS: &str = "Abend Arbeits Bahn Bau Berg Bild Blumen Boden Brief Brot Brücken Buch Dach Dampf Druck Eisen Farb \
     Fenster Feuer Fisch Flaschen Garten Gäste Geld Gemüse Gewichts Glas Hafen Halte Hand Haus Heizungs Herbst Holz Hosen \
@@ -58,9 +67,9 @@ pub struct German {
 
 #[derive(Serialize, Deserialize)]
 pub struct Measured {
-    /// `compounds` or `prose`.
+    /// `compounds`, `prose`, `english` or `mixed`.
     pub text: String,
-    /// The language of the store. English is there to compare: the same text without compounds.
+    /// The language that the store is told, or `auto`. English is there to compare: the same text without compounds.
     pub language: String,
     pub passages: u64,
     /// Seconds to store the text, twenty turns in each transaction.
@@ -85,15 +94,17 @@ pub struct Queries {
     pub hits: f64,
 }
 
-/// The two texts.
 enum Text {
     Compounds {
         nouns: Vec<String>,
     },
     Prose {
+        name: &'static str,
         paragraphs: Vec<&'static str>,
         starts: Vec<&'static str>,
         ends: Vec<&'static str>,
+        /// Those that are asked for.
+        nouns: Vec<&'static str>,
     },
 }
 
@@ -119,18 +130,43 @@ impl Text {
     }
 
     fn prose() -> Self {
-        let words = |list: &'static str| list.split_ascii_whitespace().collect();
+        Self::of("prose", PROSE.lines().collect(), &[PROSE_ENDS])
+    }
+
+    fn english() -> Self {
+        Self::of("english", ENGLISH_PROSE.lines().collect(), &[ENGLISH_NOUNS])
+    }
+
+    /// As many turns in German as in English and in Spanish.
+    fn mixed() -> Self {
+        let others = ENGLISH_PROSE.lines().zip(SPANISH_PROSE.lines()).cycle();
+        let german = PROSE.lines().zip(others);
+        Self::of(
+            "mixed",
+            german.flat_map(|(de, (en, es))| [de, en, es]).collect(),
+            &[PROSE_ENDS, ENGLISH_NOUNS, SPANISH_NOUNS],
+        )
+    }
+
+    fn of(name: &'static str, paragraphs: Vec<&'static str>, nouns: &[&'static str]) -> Self {
+        let words = |list: &'static str| list.split_ascii_whitespace().collect::<Vec<_>>();
+        let nouns: Vec<_> = nouns.iter().map(|list| words(list)).collect();
+        let most = nouns.iter().map(Vec::len).max().unwrap_or_default();
+        // The most frequent ones of every language first.
+        let nouns = (0..most).flat_map(|place| nouns.iter().filter_map(move |of| of.get(place)));
         Self::Prose {
-            paragraphs: PROSE.lines().collect(),
+            name,
+            paragraphs,
             starts: words(PROSE_NOUNS),
             ends: words(PROSE_ENDS),
+            nouns: nouns.copied().collect(),
         }
     }
 
     fn name(&self) -> &'static str {
         match self {
             Self::Compounds { .. } => "compounds",
-            Self::Prose { .. } => "prose",
+            Self::Prose { name, .. } => name,
         }
     }
 
@@ -156,6 +192,7 @@ impl Text {
                 paragraphs,
                 starts,
                 ends,
+                ..
             } => {
                 let mut text = String::new();
                 let mut rest = paragraphs[random.below(paragraphs.len())];
@@ -182,7 +219,7 @@ impl Text {
     fn nouns(&self) -> Vec<String> {
         match self {
             Self::Compounds { nouns } => nouns.clone(),
-            Self::Prose { ends, .. } => ends.iter().map(|end| (*end).to_owned()).collect(),
+            Self::Prose { nouns, .. } => nouns.iter().map(|noun| (*noun).to_owned()).collect(),
         }
     }
 }
@@ -202,8 +239,19 @@ pub fn run(sizes: &[u64], output: &Path) -> Result<PathBuf> {
     let folder = output.join(provenance.folder());
     let mut measured = Vec::new();
     for &size in sizes {
-        for text in [Text::compounds(), Text::prose()] {
-            for language in [Language::German, Language::English] {
+        for (text, told) in [
+            (
+                Text::compounds(),
+                &[Language::Automatic, Language::German][..],
+            ),
+            (
+                Text::prose(),
+                &[Language::Automatic, Language::German, Language::English],
+            ),
+            (Text::english(), &[Language::Automatic, Language::English]),
+            (Text::mixed(), &[Language::Automatic, Language::English]),
+        ] {
+            for &language in told {
                 eprintln!("{size} passages of {}, {}", text.name(), language.code());
                 measured.push(measure(&text, language, size)?);
             }
@@ -265,7 +313,7 @@ fn measure(text: &Text, language: Language, size: u64) -> Result<Measured> {
     let nouns = text.nouns();
     let mut queries = Vec::new();
     for (kind, count, among) in [
-        ("one common noun", 1, COMMON_NOUNS),
+        ("one common noun", 1, nouns.len().min(COMMON_NOUNS)),
         ("one noun", 1, nouns.len()),
         ("three nouns", 3, nouns.len()),
         ("eight nouns", 8, nouns.len()),
@@ -321,11 +369,11 @@ fn typeahead(
 mod tests {
     use super::*;
 
-    /// Both texts have what they are for, and every noun that is asked for is somewhere.
+    /// The texts have what they are for, and every noun that is asked for is somewhere.
     #[test]
     fn a_small_run_finds_the_nouns() {
-        for text in [Text::compounds(), Text::prose()] {
-            let measured = measure(&text, Language::German, 400).unwrap();
+        for text in [Text::compounds(), Text::prose(), Text::mixed()] {
+            let measured = measure(&text, Language::Automatic, 400).unwrap();
             assert_eq!(measured.passages, 400);
             assert!(
                 measured.queries[..4]

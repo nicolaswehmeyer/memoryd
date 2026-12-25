@@ -1,0 +1,12 @@
+| | words | forms | compound | identifier | shared name | paraphrase | across | across, injected | something for nothing | injected for nothing | ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| words, one phrasing | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.286 | 0.000 | 0.000 | 0.333 | 0.000 | 0.16 |
+| words, four phrasings | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.929 | 0.417 | 0.000 | 0.62 |
+| words, all as English, one phrasing | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.286 | 0.000 | 0.000 | 0.667 | 0.000 | 0.04 |
+| words, all as English, four phrasings | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.857 | 1.000 | 0.000 | 0.17 |
+| words and `compact`, one phrasing | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.143 | 1.000 | 0.000 | 1.06 |
+| words and `compact`, four phrasings | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.929 | 1.000 | 0.000 | 4.05 |
+| words and `multilingual`, one phrasing | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.857 | 0.000 | 1.000 | 0.000 | 2.08 |
+| words and `multilingual`, four phrasings | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 8.19 |
+| words and `static`, one phrasing | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.857 | 0.929 | 0.000 | 1.000 | 0.000 | 0.28 |
+| words and `static`, four phrasings | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.929 | 1.000 | 0.000 | 0.95 |

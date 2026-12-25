@@ -13,6 +13,7 @@ mod locomo;
 mod longmemeval;
 mod memory;
 mod metrics;
+mod mixed;
 #[cfg(feature = "models")]
 mod models;
 mod multilingual;
@@ -28,6 +29,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use memoryd::Language;
 
 use data::{Dataset, Split};
 use embed::{Embedder, Model, Reranker};
@@ -124,6 +127,20 @@ enum Command {
         #[arg(long, value_parser = ["ask", "inject"])]
         show: Option<String>,
     },
+    /// Measure notes in three languages in one store: by words, with vectors, and with a question in several phrasings.
+    Mixed {
+        /// Also with the vectors of these models.
+        #[cfg(feature = "models")]
+        #[arg(long)]
+        model: Vec<String>,
+        /// Where the known models are, if not in the cache folder of the user.
+        #[cfg(feature = "models")]
+        #[arg(long)]
+        folder: Option<PathBuf>,
+        /// Print every question with what came first.
+        #[arg(long)]
+        show: bool,
+    },
     /// Measure ingest, search and file size on generated text.
     Speed {
         /// Numbers of passages.
@@ -133,7 +150,8 @@ enum Command {
         #[arg(long)]
         rerank: bool,
     },
-    /// Measure ingest, search and file size on generated German text, with many compounds and with an ordinary number.
+    /// Measure ingest, search and file size on generated German text, with many compounds and with an ordinary number, and on
+    /// text in English and in three languages.
     German {
         /// Numbers of passages.
         #[arg(long, value_delimiter = ',', default_value = "5000,100000,1000000")]
@@ -320,6 +338,30 @@ fn main() -> Result<()> {
             part,
             show,
         } => languages(&read_settings(settings)?, part, show.as_deref()),
+        Command::Mixed {
+            #[cfg(feature = "models")]
+            model,
+            #[cfg(feature = "models")]
+            folder,
+            show,
+        } => {
+            println!("{}", mixed::header());
+            for (name, language) in [
+                ("words", Language::Automatic),
+                ("words, all as English", Language::English),
+            ] {
+                mixed::Mixed::load(Path::new(FIXTURES), language)?.print(name, None, show)?;
+            }
+            #[cfg(feature = "models")]
+            for name in model {
+                let embedder = models::load(&name, folder.clone())?;
+                let threshold = embedder.recipe().min_similarity;
+                let mixed = mixed::Mixed::load(Path::new(FIXTURES), Language::Automatic)?;
+                mixed.embed(&embedder, threshold)?;
+                mixed.print(&format!("words and `{name}`"), Some(&embedder), show)?;
+            }
+            Ok(())
+        }
         Command::Speed { passages, rerank } => {
             let reranker = rerank.then(|| Reranker::load(&cli.cache)).transpose()?;
             let folder = speed::run(&passages, reranker.as_ref(), &cli.output)?;

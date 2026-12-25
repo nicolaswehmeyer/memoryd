@@ -90,7 +90,7 @@ impl Corpus {
         let folder = root.join("multilingual").join(language.code());
         let directory = tempfile::tempdir()?;
         let options = Options::default()
-            .languages([language])
+            .languages([Language::Automatic])
             .tuning(settings.tuning.clone());
         let store = Store::open(directory.path().join("memory.db"), options)?;
         let time: Timestamp = "2026-04-01T09:00:00Z".parse()?;
