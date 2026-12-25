@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Fixture, day, document, paragraph, references, store, turn};
+use common::{Fixture, day, document, paragraph, references, store, store_with, turn};
 use memoryd::{
     Channel, Channels, Document, Entity, Error, Filter, Fusion, ItemKind, Language, Mode,
     ModelError, Object, Observation, Options, Origin, PassageVector, Query, Reference, Reranker,
@@ -695,6 +695,83 @@ fn the_author_of_a_turn_is_searched_but_is_no_evidence() {
     assert_eq!(fixture.references("Marlow"), Vec::<String>::new());
     // Somebody else's turn that names her is about her.
     assert_eq!(fixture.references("Tess")[0], "turn:chat#3");
+}
+
+/// A word is not left out because the name of whoever wrote it starts with it or is the same.
+#[test]
+fn a_word_of_a_text_counts_when_it_is_like_the_name_of_its_author() {
+    let found = |fixture: &Fixture, word: &str| {
+        let mut query = Query::new(word);
+        query.channels.neighbours = false;
+        fixture.store.search(query).unwrap()
+    };
+    for (language, text, author, words) in [
+        (
+            Language::German,
+            "Der Müll wird Dienstag abgeholt.",
+            "Jörg Müller",
+            ["Müll", "müll"],
+        ),
+        (
+            Language::German,
+            "Der Bäcker hat zu.",
+            "Anna Bäcker",
+            ["Bäcker", "Baecker"],
+        ),
+        (
+            Language::English,
+            "The baker is closed.",
+            "Ann Baker",
+            ["baker", "bakers"],
+        ),
+        (
+            Language::English,
+            "The gardening club meets.",
+            "Tom Gardeningson",
+            ["gardening", "club"],
+        ),
+        (
+            Language::French,
+            "Le berger est au village.",
+            "Luc Berger",
+            ["berger", "village"],
+        ),
+        (
+            Language::Swedish,
+            "Flickan heter Berg och bor vid ett berg.",
+            "Ulla Berg",
+            ["berg", "flickan"],
+        ),
+    ] {
+        let fixture = store_with(Options::default().languages([language]));
+        let turns = [
+            turn("user", day(1), text).author(author),
+            turn("user", day(1), "12 34").author(author),
+        ];
+        fixture.store.put_turns("chat", &turns).unwrap();
+        for word in words {
+            // The other turn has the name too, and nothing that was said.
+            let hits = found(&fixture, word);
+            assert_eq!(references(&hits), ["turn:chat#0"], "{word}");
+            assert_eq!(hits[0].scores.evidence, Some(1.0), "{word}");
+        }
+    }
+    // Words that FTS5 splits take another way, and so does a word that is in a very great many texts.
+    let mut tuning = Tuning::default();
+    tuning.max_matches = 0;
+    let fixture = store_with(Options::default().tuning(tuning));
+    let turns = [
+        turn("user", day(1), "दिल्ली बड़ा शहर है").author("दिल्ली"),
+        turn("user", day(1), "12 34").author("दिल्ली"),
+        turn("user", day(1), "The baker is closed.").author("Ann Baker"),
+        turn("user", day(1), "56 78").author("Ann Baker"),
+    ];
+    fixture.store.put_turns("chat", &turns).unwrap();
+    assert_eq!(references(&found(&fixture, "दिल्ली")), ["turn:chat#0"]);
+    assert_eq!(
+        references(&found(&fixture, "closed baker")),
+        ["turn:chat#2"]
+    );
 }
 
 /// Facts that only say who wrote what must not push turns of that person in front of the answer.

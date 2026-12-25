@@ -63,10 +63,7 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
     };
     let matches = Matches::find(&shelves, words, &languages, needed, tuning)?;
     let evidence_of = |found: &Found| match &found.item {
-        Item::Passage(passage) => {
-            let author = passage.author.as_deref();
-            matches[found.store - first].evidence(passage.id, author, &languages)
-        }
+        Item::Passage(passage) => matches[found.store - first].evidence(passage.id),
         Item::Entity(_) => None,
     };
 
@@ -84,7 +81,7 @@ pub(super) fn rank(readings: &mut [Reading<'_>], query: &Query) -> Result<Ranked
             if let Some(candidate) = candidates.get(scored.passage)?
                 // Without evidence only the name of the author matched, or words that are everywhere.
                 && matches
-                    .evidence(candidate.id, candidate.author.as_deref(), &languages)
+                    .evidence(candidate.id)
                     .is_some()
             {
                 found.push((candidate, scored));

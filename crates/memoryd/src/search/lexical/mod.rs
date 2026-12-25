@@ -55,7 +55,7 @@ use rusqlite::{Connection, params};
 use super::candidates::{Candidate, Scored};
 use crate::db::index::Tokens;
 use crate::sources::Scope;
-use crate::text::{Form, Matching, Term, index_words, query_terms};
+use crate::text::{Form, Matching, query_terms};
 use crate::{Language, Result, Tuning};
 
 use postings::{Mention, Passages};
@@ -77,14 +77,10 @@ struct Match {
     passage: i64,
     /// Its score if it had no length, which is more than it can have.
     bound: f64,
-    /// The terms it has in each [`Form`].
-    terms: [TermSet; 3],
-}
-
-impl Match {
-    fn all(&self) -> TermSet {
-        self.terms.iter().fold(0, |all, terms| all | terms)
-    }
+    terms: TermSet,
+    /// Those that it has in something else than the name of its author, by their [`Form`]. That somebody wrote something is no
+    /// evidence that it is about what was asked.
+    said: [TermSet; 3],
 }
 
 /// How much of the query a passage contains.
@@ -97,8 +93,6 @@ pub(super) struct Evidence {
 
 /// The passages with a term of the query.
 struct Posting {
-    /// Any of the words that find it.
-    term: Term,
     mentions: Vec<Mention>,
     /// Whether it matters how often a passage has the term.
     is_counted: bool,
@@ -157,7 +151,6 @@ impl<'a> Matches<'a> {
             let weight = idf(count, scoring.ranked_as());
             for ((matches, mentions), shelf) in all.iter_mut().zip(found).zip(shelves) {
                 let posting = Posting {
-                    term: term.clone(),
                     mentions,
                     is_counted,
                 };
@@ -211,12 +204,16 @@ impl<'a> Matches<'a> {
                     Match {
                         passage: mention.passage,
                         bound: 0.0,
-                        terms: [0; 3],
+                        terms: 0,
+                        said: [0; 3],
                     }
                 }
             };
             entry.bound += weight * self.scoring.frequency(mention, posting.is_counted, 0.0);
-            entry.terms[mention.form as usize] |= term;
+            entry.terms |= term;
+            if let Some(form) = mention.said {
+                entry.said[form as usize] |= term;
+            }
             merged.push(entry);
         }
         merged.extend(known);
@@ -281,7 +278,7 @@ impl<'a> Matches<'a> {
         let length = self.scoring.length(words);
         let terms = self.postings.iter().zip(&self.weights).enumerate();
         terms
-            .filter(|(index, _)| found.all() & (1 << index) != 0)
+            .filter(|(index, _)| found.terms & (1 << index) != 0)
             .filter_map(|(_, (posting, weight))| {
                 let mention = posting.mention(found.passage)?;
                 Some(weight * self.scoring.frequency(mention, posting.is_counted, length))
@@ -357,27 +354,16 @@ impl<'a> Matches<'a> {
         Ok(best.map(|piece| piece.passage))
     }
 
-    /// Terms that name the author of a turn are left out: that somebody wrote something is no evidence that it is about
-    /// what was asked. `None` when nothing else is found.
-    pub(super) fn evidence(
-        &self,
-        passage: i64,
-        author: Option<&str>,
-        languages: &[Language],
-    ) -> Option<Evidence> {
-        let found = self.get(passage)?;
-        let names = author.map_or(0, |author| self.terms_in(&index_words(author, languages)));
-        let telling = !(names | self.common);
-        let terms = (found.all() & telling).count_ones();
+    /// `None` when no term is found that says something, or only in the name of the author.
+    pub(super) fn evidence(&self, passage: i64) -> Option<Evidence> {
+        let said = self.get(passage)?.said.map(|terms| terms & !self.common);
+        let terms = said.iter().fold(0, |all, terms| all | terms).count_ones();
         if terms == 0 {
             return None;
         }
         let forms = [Form::Longer, Form::Part, Form::Same].into_iter();
         let weight: f64 = forms
-            .map(|form| {
-                let terms = found.terms[form as usize] & telling;
-                self.scoring.weight_of(form) * self.weight(terms)
-            })
+            .map(|form| self.scoring.weight_of(form) * self.weight(said[form as usize]))
             .sum();
         Some(Evidence {
             share: (weight / self.asked).min(1.0),
@@ -391,17 +377,6 @@ impl<'a> Matches<'a> {
             .filter(|(index, _)| terms & (1 << index) != 0)
             .map(|(_, weight)| weight)
             .sum()
-    }
-
-    fn terms_in(&self, words: &str) -> TermSet {
-        let mut found = 0;
-        for (index, Posting { term, .. }) in self.postings.iter().enumerate() {
-            let is_named = |word| term.variants.iter().any(|variant| variant.finds(word));
-            if words.split(' ').any(is_named) {
-                found |= 1 << index;
-            }
-        }
-        found
     }
 }
 

@@ -4,6 +4,8 @@
 //! looked at again, so the mentions of a word are read from the vocabulary of the index instead, and a length only where
 //! it decides something.
 
+use std::cmp::Reverse;
+
 use rusqlite::{CachedStatement, Connection, Rows, params};
 
 use crate::db::index::{Tokens, Totals};
@@ -17,6 +19,10 @@ const FTS5_B: f64 = 0.75;
 /// The lowest inverse document frequency it uses.
 const FTS5_MIN_IDF: f64 = 1e-6;
 
+/// The mentions of all words from one to another.
+const BETWEEN: &str =
+    "SELECT doc, col, term FROM temp.passages_vocabulary WHERE term >= ?1 AND term <= ?2";
+
 /// A passage that has a term.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Mention {
@@ -25,12 +31,15 @@ pub(super) struct Mention {
     pub(super) times: f64,
     /// The best form in which it has it.
     pub(super) form: Form,
+    /// The same without the name of its author. `None` when only that has it.
+    pub(super) said: Option<Form>,
 }
 
 impl Mention {
-    fn add(&mut self, times: f64, form: Form) {
-        self.times += times;
-        self.form = self.form.max(form);
+    fn add(&mut self, other: &Self) {
+        self.times += other.times;
+        self.form = self.form.max(other.form);
+        self.said = self.said.max(other.said);
     }
 }
 
@@ -51,10 +60,12 @@ pub(super) fn mentions(
     }
     if let Some(both) = term.splits.first() {
         // Both parts of a compound together are one longer word that is said once.
+        let mut said = Said::of(connection, &both_expression(both))?;
         let once = |passage| Mention {
             passage,
             times: weights.body,
             form: Form::Part,
+            said: said.has(passage).then_some(Form::Part),
         };
         all.extend(passages(connection, &both_expression(both))?.map(once));
     }
@@ -63,25 +74,81 @@ pub(super) fn mentions(
             let best = b.form.cmp(&a.form).then(b.times.total_cmp(&a.times));
             a.passage.cmp(&b.passage).then(best)
         });
-        all.dedup_by_key(|mention| mention.passage);
+        all.dedup_by(|later, best| {
+            let is_same = later.passage == best.passage;
+            if is_same {
+                best.said = best.said.max(later.said);
+            }
+            is_same
+        });
     }
     Ok(all)
 }
 
 /// The same without looking how often: every match counts like a single mention, which takes a fraction of the time.
 pub(super) fn once_each(connection: &Connection, term: &Term) -> Result<Vec<Mention>> {
-    let mut all = Vec::new();
-    for expression in expressions(term) {
-        all.extend(passages(connection, &expression)?);
-    }
-    all.sort_unstable();
-    all.dedup();
-    let once = |passage| Mention {
-        passage,
-        times: 1.0,
-        form: Form::Same,
+    let mut all: Vec<Mention> = Vec::new();
+    let found_by = |expression: &str| -> Result<Vec<Mention>> {
+        let mut said = Said::of(connection, expression)?;
+        let once = |passage| Mention {
+            passage,
+            times: 1.0,
+            form: Form::Same,
+            said: said.has(passage).then_some(Form::Same),
+        };
+        Ok(passages(connection, expression)?.map(once).collect())
     };
-    Ok(all.into_iter().map(once).collect())
+    for both in &term.splits {
+        all.extend(found_by(&both_expression(both))?);
+    }
+    for variant in &term.variants {
+        match variant.range() {
+            Some(range @ WordRange::Among(_)) => {
+                let found =
+                    from_vocabulary(connection, variant, &range, &ColumnWeights::default())?;
+                all.extend(found.into_iter().map(|mention| Mention {
+                    times: 1.0,
+                    form: Form::Same,
+                    said: Some(Form::Same),
+                    ..mention
+                }));
+            }
+            _ => all.extend(found_by(&variant.expression())?),
+        }
+    }
+    all.sort_unstable_by_key(|mention| (mention.passage, Reverse(mention.said)));
+    all.dedup_by_key(|mention| mention.passage);
+    Ok(all)
+}
+
+/// Which passages have an expression in something else than the name of their author.
+enum Said {
+    /// No name of an author has it.
+    All,
+    /// These, in their order.
+    Some(std::iter::Peekable<std::vec::IntoIter<i64>>),
+}
+
+impl Said {
+    fn of(connection: &Connection, expression: &str) -> Result<Self> {
+        let is_in_name = count_expression(connection, &format!("author : ({expression})"), 1)? > 0;
+        if !is_in_name {
+            return Ok(Self::All);
+        }
+        let said = passages(connection, &format!("- author : ({expression})"))?;
+        Ok(Self::Some(said.peekable()))
+    }
+
+    /// Has to be asked in the order of the passages.
+    fn has(&mut self, passage: i64) -> bool {
+        match self {
+            Self::All => true,
+            Self::Some(said) => {
+                while said.next_if(|earlier| *earlier < passage).is_some() {}
+                said.peek() == Some(&passage)
+            }
+        }
+    }
 }
 
 /// Number of passages with a term, but no more than `enough` for each variant.
@@ -95,20 +162,9 @@ pub(super) fn count(connection: &Connection, term: &Term, enough: i64) -> Result
     variants.chain(splits).sum()
 }
 
-/// Whether any passage has a word.
-pub(super) fn has(connection: &Connection, word: &str) -> Result<bool> {
-    let word = Variant::whole(word);
-    Ok(count_expression(connection, &word.expression(), 1)? > 0)
-}
-
 /// Whether a passage has both parts of a compound.
 pub(super) fn has_both(connection: &Connection, both: &[Variant; 2]) -> Result<bool> {
     Ok(count_expression(connection, &both_expression(both), 1)? > 0)
-}
-
-fn expressions(term: &Term) -> impl Iterator<Item = String> {
-    let variants = term.variants.iter().map(Variant::expression);
-    variants.chain(term.splits.iter().map(both_expression))
 }
 
 fn both_expression([first, second]: &[Variant; 2]) -> String {
@@ -140,19 +196,28 @@ fn from_vocabulary(
     weights: &ColumnWeights,
 ) -> Result<Vec<Mention>> {
     let mut found: Vec<Mention> = Vec::new();
-    let mut add = |mut rows: Rows<'_>| -> Result<()> {
+    // Rows come in the order of their words, like `among`, which has those that count, or is empty when all do.
+    let mut add = |mut rows: Rows<'_>, among: &[String]| -> Result<()> {
+        let mut among = among.iter().peekable();
+        let counts_all = among.peek().is_none();
         while let Some(row) = rows.next()? {
+            let word = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            while among.next_if(|wanted| wanted.as_str() < word).is_some() {}
+            if !counts_all && among.peek().is_none_or(|wanted| *wanted != word) {
+                continue;
+            }
             let passage = row.get(0)?;
             let column = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-            let word = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-            let (times, form) = (weight_of(weights, column), variant.form(word));
+            let form = variant.form(word);
+            let mention = Mention {
+                passage,
+                times: weight_of(weights, column),
+                form,
+                said: (column != "author").then_some(form),
+            };
             match found.last_mut() {
-                Some(last) if last.passage == passage => last.add(times, form),
-                _ => found.push(Mention {
-                    passage,
-                    times,
-                    form,
-                }),
+                Some(last) if last.passage == passage => last.add(&mention),
+                _ => found.push(mention),
             }
         }
         Ok(())
@@ -163,15 +228,21 @@ fn from_vocabulary(
                 "SELECT doc, col, term FROM temp.{VOCABULARY} WHERE term = ?1"
             ))?;
             for word in *words {
-                add(statement.query([word])?)?;
+                add(statement.query([word])?, &[])?;
             }
             words.len() == 1
         }
+        WordRange::Among(words) => {
+            let (Some(first), Some(last)) = (words.first(), words.last()) else {
+                return Ok(found);
+            };
+            let mut statement = connection.prepare_cached(BETWEEN)?;
+            add(statement.query([first, last])?, words)?;
+            false
+        }
         WordRange::From { first, last } => {
-            let mut statement = connection.prepare_cached(&format!(
-                "SELECT doc, col, term FROM temp.{VOCABULARY} WHERE term >= ?1 AND term <= ?2"
-            ))?;
-            add(statement.query([first, last.as_str()])?)?;
+            let mut statement = connection.prepare_cached(BETWEEN)?;
+            add(statement.query([first, last.as_str()])?, &[])?;
             false
         }
     };
@@ -181,7 +252,7 @@ fn from_vocabulary(
         found.dedup_by(|later, first| {
             let is_same = later.passage == first.passage;
             if is_same {
-                first.add(later.times, later.form);
+                first.add(later);
             }
             is_same
         });
@@ -236,13 +307,16 @@ fn from_phrase(
         Vec::new().into_iter()
     }
     .peekable();
+    let mut said = Said::of(connection, &variant.expression())?;
     let mention = |(passage, score, tokens)| {
         while exact.next_if(|earlier| *earlier < passage).is_some() {}
         let is_longer = variant.finds_longer() && exact.peek() != Some(&passage);
+        let form = if is_longer { Form::Longer } else { Form::Same };
         Mention {
             passage,
             times: times(score / idf, tokens as f64 / average),
-            form: if is_longer { Form::Longer } else { Form::Same },
+            form,
+            said: said.has(passage).then_some(form),
         }
     };
     Ok(found.into_iter().map(mention).collect())

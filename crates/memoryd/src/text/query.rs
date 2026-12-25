@@ -8,6 +8,9 @@ use super::{Language, is_stop_word, joining, pairs, stems};
 /// Distinct terms looked at before the rarest are chosen. Bounds the work for a pasted page.
 const MAX_ANALYSED_TERMS: usize = 48;
 
+/// Looking a word up in the index takes as long as reading this many mentions that stand next to each other.
+const MENTIONS_PER_LOOKUP: i64 = 40;
+
 /// A CJK run up to this length is searched as one phrase. A longer one is likely a clause, which no text repeats
 /// literally, so each of its character pairs is a term.
 const MAX_CJK_PHRASE_CHARS: usize = 4;
@@ -38,8 +41,14 @@ pub(crate) struct Term {
 pub(crate) enum Variant {
     /// A word, or a phrase of words separated by spaces, as the index has it.
     Words { words: String, reach: Reach },
-    /// The entries of compounds that the term is a part of, with the sum of the passages that each of them has.
-    Entries { entries: Vec<String>, passages: i64 },
+    /// The entries of compounds that the term is a part of, in their order.
+    Entries {
+        entries: Vec<String>,
+        /// The sum of the passages that each of them has.
+        passages: i64,
+        /// The same with those between them that are no compounds of the term.
+        looked_at: i64,
+    },
 }
 
 /// How a passage has a term, from the least on.
@@ -74,6 +83,8 @@ impl Term {
 /// Words of the index, by their bytes.
 pub(crate) enum WordRange<'a> {
     Each(&'a [String]),
+    /// Those of a list, in its order, which make up most of what is between the first and the last of them.
+    Among(&'a [String]),
     /// Those from the first to the last, both included.
     From {
         first: &'a str,
@@ -96,6 +107,14 @@ impl Variant {
         Self::Words {
             words: words.into(),
             reach: Reach::Whole,
+        }
+    }
+
+    /// Its word, or `None` for a phrase or for entries.
+    pub(crate) fn word(&self) -> Option<&str> {
+        match self {
+            Self::Words { words, .. } if !words.contains(' ') => Some(words),
+            _ => None,
         }
     }
 
@@ -126,7 +145,13 @@ impl Variant {
     pub(crate) fn range(&self) -> Option<WordRange<'_>> {
         match self {
             // They were read from the index.
-            Self::Entries { entries, .. } => Some(WordRange::Each(entries)),
+            Self::Entries {
+                entries, looked_at, ..
+            } => Some(if *looked_at < entries.len() as i64 * MENTIONS_PER_LOOKUP {
+                WordRange::Among(entries)
+            } else {
+                WordRange::Each(entries)
+            }),
             Self::Words { words, .. } if !words.is_ascii() || words.contains(' ') => None,
             Self::Words {
                 words,
@@ -159,17 +184,6 @@ impl Variant {
             } if word != words => Form::Longer,
             Self::Words { .. } => Form::Same,
             Self::Entries { .. } => Form::Part,
-        }
-    }
-
-    /// Whether it finds an indexed word.
-    pub(crate) fn finds(&self, word: &str) -> bool {
-        match self {
-            Self::Words { words, reach } => match reach {
-                Reach::Whole => word == words,
-                Reach::Stem | Reach::Character => word.starts_with(words.as_str()),
-            },
-            Self::Entries { entries, .. } => entries.iter().any(|entry| entry == word),
         }
     }
 }

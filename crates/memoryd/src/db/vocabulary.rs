@@ -9,9 +9,20 @@ const WORDS: &str = "passages_words";
 
 pub(super) fn attach(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(&format!(
-        "CREATE VIRTUAL TABLE temp.{VOCABULARY} USING fts5vocab (main, passages_fts, instance);
-         CREATE VIRTUAL TABLE temp.{WORDS} USING fts5vocab (main, passages_fts, row);"
+        "CREATE VIRTUAL TABLE temp.{VOCABULARY} USING fts5vocab (main, passages_fts, instance)"
+    ))?;
+    attach_words(connection)
+}
+
+/// Only what [`words`] needs. The writing connection has it no longer than that.
+pub(super) fn attach_words(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE temp.{WORDS} USING fts5vocab (main, passages_fts, row)"
     ))
+}
+
+pub(super) fn detach_words(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(&format!("DROP TABLE temp.{WORDS}"))
 }
 
 /// The first words of the index from one to another, both included, each with the number of its passages.

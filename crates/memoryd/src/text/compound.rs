@@ -7,7 +7,7 @@
 //! Every long word of a passage in such a language has two entries in the index, one that starts like it and one that
 //! starts with its end. A word without them is never taken apart.
 
-use super::{Language, is_stop_word, joining, stems};
+use super::{Language, is_stop_word, stems};
 
 /// In front of the entries, so that they are never taken for a word that reads like them. The tokenizer keeps it, and no
 /// word has it.
@@ -20,7 +20,7 @@ const MIN_COMPOUND_CHARS: usize = 9;
 const LINKS: [&str; 7] = ["", "s", "es", "n", "en", "er", "e"];
 
 /// Whether a word is long enough to be a compound.
-fn is_long(word: &str) -> bool {
+pub(crate) fn is_long(word: &str) -> bool {
     word.chars().nth(MIN_COMPOUND_CHARS - 1).is_some()
 }
 
@@ -53,38 +53,70 @@ pub(crate) struct Side {
 }
 
 impl Side {
+    /// That of the longer words that start with a word.
+    fn start(word: &str) -> Self {
+        Self {
+            entry: format!("{FROM_START}{word}"),
+        }
+    }
+
+    /// That of the longer words that end with a word.
+    pub(crate) fn end(word: &str) -> Self {
+        Self {
+            entry: reversed(word),
+        }
+    }
+
+    /// No entry of this side comes after it.
+    pub(crate) fn last(&self) -> String {
+        format!("{}{}", self.entry, char::MAX)
+    }
+
+    /// The word that an entry stands for.
+    pub(crate) fn word_of(entry: &str) -> String {
+        match entry.strip_prefix(FROM_START) {
+            Some(word) => word.to_owned(),
+            None => entry.trim_start_matches(FROM_END).chars().rev().collect(),
+        }
+    }
+
     /// What an entry has besides the word of this side, in every form the index can have it: whole and as its stems, with
     /// and without the letters that may join it. Leaves out what is shorter than `min` characters and the words that go
     /// before anything, as in `Unternehmen`. Leaves out the stems of the longer word itself too, given all `languages` of
-    /// the store: the `entsprech` of `entsprechende` says nothing about an `Ende`.
-    pub(crate) fn rest(&self, entry: &str, min: usize, languages: &[Language]) -> Vec<String> {
+    /// the store and those that are `joining`: the `entsprech` of `entsprechende` says nothing about an `Ende`.
+    pub(crate) fn rest(
+        &self,
+        entry: &str,
+        min: usize,
+        languages: &[Language],
+        joining: &[Language],
+    ) -> Vec<String> {
         let mut found = Vec::new();
         let Some(rest) = entry.strip_prefix(&self.entry) else {
             return found;
         };
         let is_start = self.entry.starts_with(FROM_START);
-        let (word, rest) = if is_start {
-            let word = entry.strip_prefix(FROM_START).unwrap_or(entry);
-            (word.to_owned(), rest.to_owned())
+        let rest = if is_start {
+            rest.to_owned()
         } else {
-            let word = entry.strip_prefix(FROM_END).unwrap_or(entry);
-            (
-                word.chars().rev().collect(),
-                rest.chars().rev().collect::<String>(),
-            )
+            rest.chars().rev().collect()
         };
-        let joining = joining(languages);
         for link in LINKS {
             let part = if is_start {
                 rest.strip_prefix(link)
             } else {
                 rest.strip_suffix(link)
             };
-            if let Some(part) = part.filter(|part| is_part(part, min, &joining)) {
-                push_forms(&mut found, part, &joining);
+            if let Some(part) = part.filter(|part| is_part(part, min, joining)) {
+                push_forms(&mut found, part, joining);
             }
         }
-        stems(&word, languages, |stem| found.retain(|form| form != stem));
+        // Only what stands at the start of a word can be its stem.
+        if !is_start && !found.is_empty() {
+            stems(&Self::word_of(entry), languages, |stem| {
+                found.retain(|form| form != stem)
+            });
+        }
         found
     }
 }
@@ -112,15 +144,11 @@ pub(super) fn sides(word: &str, min: usize, languages: &[Language]) -> Vec<Side>
     }
     let start = Some(first_part(word)).filter(|start| is_long_enough(start));
     let start = start.unwrap_or(word);
-    sides.push(Side {
-        entry: format!("{FROM_START}{start}"),
-    });
+    sides.push(Side::start(start));
     let mut ends = Vec::new();
     push_forms(&mut ends, word, languages);
     let ends = ends.iter().filter(|end| is_long_enough(end));
-    sides.extend(ends.map(|end| Side {
-        entry: reversed(end),
-    }));
+    sides.extend(ends.map(|end| Side::end(end)));
     sides
 }
 
@@ -194,7 +222,7 @@ mod tests {
         let mut all = Vec::new();
         entries(word, GERMAN, |entry| {
             for side in sides(query, 4, GERMAN) {
-                all.extend(side.rest(entry, 4, GERMAN));
+                all.extend(side.rest(entry, 4, GERMAN, GERMAN));
             }
         });
         all

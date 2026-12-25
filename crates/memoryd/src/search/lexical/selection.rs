@@ -1,7 +1,7 @@
 //! Which terms of a query are worth reading, and what they and their mentions weigh.
 
 use super::Shelf;
-use super::compounds::Compounds;
+use super::compounds;
 use super::postings::{self, Mention};
 use crate::db::index::{self, Totals};
 use crate::text::{Form, Term};
@@ -81,7 +81,7 @@ impl<'a> Scoring<'a> {
     pub(super) fn select(
         &self,
         shelves: &[Shelf<'_>],
-        terms: Vec<Term>,
+        mut terms: Vec<Term>,
         languages: &[Language],
     ) -> Result<Selected> {
         let common = self.common();
@@ -94,11 +94,8 @@ impl<'a> Scoring<'a> {
         };
         let mut unknown = 0;
         let mut counted = Vec::with_capacity(terms.len());
-        let mut compounds = Compounds::new(shelves, languages, self.tuning, &terms);
-        for mut term in terms {
-            if let Some(compounds) = &mut compounds {
-                compounds.settle(&mut term)?;
-            }
+        compounds::settle(shelves, languages, self.tuning, &mut terms)?;
+        for term in terms {
             match count(&term, enough)? {
                 0 => unknown += 1,
                 matches => counted.push((matches, term)),

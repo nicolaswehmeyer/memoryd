@@ -12,7 +12,7 @@ mod spoken;
 mod token;
 mod typed;
 
-pub(crate) use compound::Side;
+pub(crate) use compound::{Side, is_long};
 pub(crate) use dates::{date, day_of, days_meant};
 pub use language::Language;
 pub(crate) use query::{Form, Matching, Term, Variant, WordRange, content_words, query_terms};

@@ -7,6 +7,7 @@ pub(crate) mod meta;
 mod migrations;
 pub(crate) mod typeahead;
 pub(crate) mod vocabulary;
+pub(crate) mod words;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,6 +24,9 @@ pub(crate) use migrations::SCHEMA_VERSION;
 
 /// Prepared statements kept per connection. The crate has fewer distinct statements than this.
 const STATEMENT_CACHE: usize = 128;
+/// Pages of the file that a connection keeps, once it has read them. SQLite keeps 2 MiB by default, less than one search in
+/// a store of 100,000 passages reads.
+const PAGE_CACHE_KIB: i64 = 8 * 1024;
 /// Idle read connections kept open. More readers than this work too, each opening its own connection.
 const MAX_IDLE_READERS: usize = 8;
 /// Pause between two attempts to empty the log.
@@ -222,6 +226,7 @@ fn write_with<T>(
         meta::set(&transaction, meta::ANALYSIS, text::fingerprint())?;
     }
     let result = work(&transaction)?;
+    index::finish(&transaction)?;
     transaction.commit()?;
     Ok(result)
 }
@@ -253,6 +258,7 @@ fn open_writer(path: &Path, busy_timeout: Duration) -> Result<Connection> {
     connection.pragma_update_and_check(None, "secure_delete", true, |_| Ok(()))?;
     connection
         .pragma_update_and_check(None, "journal_size_limit", MAX_IDLE_LOG_BYTES, |_| Ok(()))?;
+    words::attach(&connection)?;
     Ok(connection)
 }
 
@@ -267,6 +273,7 @@ fn open_reader(path: &Path, busy_timeout: Duration) -> Result<Connection> {
 fn configure(connection: &Connection, busy_timeout: Duration) -> Result<()> {
     connection.busy_timeout(busy_timeout)?;
     connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
+    connection.pragma_update(None, "cache_size", -PAGE_CACHE_KIB)?;
     // The file may come from somewhere else. Its views and indexes cannot call functions with side effects then.
     connection.pragma_update(None, "trusted_schema", false)?;
     functions::register(connection)?;

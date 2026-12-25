@@ -6,19 +6,73 @@
 
 use std::ops::RangeInclusive;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 
-use super::meta;
+use super::{meta, words};
 use crate::Result;
 
-/// Writes the entries of the passages with the numbers from `?2` to `?3` of the source `?1`.
-const INSERT_ENTRIES: &str = "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints, ends) \
-     SELECT id, title, heading, body, exact, author, hints, ends FROM passage_index \
-     WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
-/// Removes the same entries, for which the rows they were made from have to be unchanged.
-const REMOVE_ENTRIES: &str = "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints, ends) \
-     SELECT 'delete', id, title, heading, body, exact, author, hints, ends FROM passage_index \
-     WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
+/// The columns of the index as the passages give them, and the languages of the store.
+const ENTRIES: &str = "SELECT id, title, heading, body, exact, author, hints, ends, \
+     (SELECT value FROM meta WHERE key = 'languages') FROM passage_index";
+const COLUMNS: usize = 7;
+
+#[derive(Clone, Copy)]
+enum Change {
+    Add,
+    /// The rows the entries were made from have to be unchanged.
+    Remove,
+}
+
+/// Writes or removes the entries of the passages that `which` selects.
+fn change_entries(
+    connection: &Connection,
+    change: Change,
+    which: &str,
+    parameters: impl Params,
+) -> Result<()> {
+    let mut entries = connection.prepare_cached(&format!("{ENTRIES} {which}"))?;
+    let mut write = connection.prepare_cached(match change {
+        Change::Add => {
+            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints, ends) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+        }
+        Change::Remove => {
+            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints, ends) \
+             VALUES ('delete', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+        }
+    })?;
+    let mut rows = entries.query(parameters)?;
+    while let Some(row) = rows.next()? {
+        let mut columns = [""; COLUMNS];
+        for (index, column) in columns.iter_mut().enumerate() {
+            *column = text_of(row, index + 1)?;
+        }
+        let [title, heading, body, exact, author, hints, ends] = columns;
+        let id: i64 = row.get(0)?;
+        write.execute(params![
+            id, title, heading, body, exact, author, hints, ends
+        ])?;
+        if words::are_kept(&meta::parse_languages(text_of(row, COLUMNS + 1)?)) {
+            let entry = words::Entry::new(&[title, heading, body, exact, author, hints], ends);
+            match change {
+                Change::Add => entry.add(connection)?,
+                Change::Remove => entry.note_removed(connection)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn text_of<'a>(row: &'a Row<'_>, column: usize) -> Result<&'a str> {
+    let text = row.get_ref(column)?.as_str();
+    Ok(text.map_err(rusqlite::Error::from)?)
+}
+
+/// The items `?2` to `?3` of the source `?1`.
+const ITEMS: &str =
+    "WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
+/// A single passage.
+const PASSAGE: &str = "WHERE id = ?1";
 
 pub(crate) struct NewPassage<'a> {
     pub(crate) source_id: i64,
@@ -44,12 +98,7 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
             passage.text
         ])?;
     let id = connection.last_insert_rowid();
-    connection
-        .prepare_cached(
-            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints, ends) \
-             SELECT id, title, heading, body, exact, author, hints, ends FROM passage_index WHERE id = ?1",
-        )?
-        .execute([id])?;
+    change_entries(connection, Change::Add, PASSAGE, [id])?;
     connection
         .prepare_cached("INSERT INTO passages_without_vector (passage_id) VALUES (?1)")?
         .execute([id])?;
@@ -72,12 +121,7 @@ impl std::ops::AddAssign for Removed {
 
 /// Removes a passage with its index entry, its hints and its vector.
 pub(crate) fn delete(connection: &Connection, id: i64) -> Result<Removed> {
-    connection
-        .prepare_cached(
-            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints, ends) \
-             SELECT 'delete', id, title, heading, body, exact, author, hints, ends FROM passage_index WHERE id = ?1",
-        )?
-        .execute([id])?;
+    change_entries(connection, Change::Remove, PASSAGE, [id])?;
     // The entry of the first piece was the only one with them.
     let hints = connection
         .prepare_cached(
@@ -109,10 +153,9 @@ pub(crate) fn replace_entries(
     change: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let items = params![source_id, items.start(), items.end()];
-    connection.prepare_cached(REMOVE_ENTRIES)?.execute(items)?;
+    change_entries(connection, Change::Remove, ITEMS, items)?;
     change()?;
-    connection.prepare_cached(INSERT_ENTRIES)?.execute(items)?;
-    Ok(())
+    change_entries(connection, Change::Add, ITEMS, items)
 }
 
 /// Changes the title of a source and the index entries of all its passages.
@@ -197,12 +240,17 @@ fn varints(mut bytes: &[u8]) -> impl Iterator<Item = u64> {
     })
 }
 
+/// Writes the entry of every passage anew.
 pub(crate) fn rebuild(connection: &Connection) -> Result<()> {
-    connection.execute(
-        "INSERT INTO passages_fts (passages_fts) VALUES ('rebuild')",
-        [],
+    connection.execute_batch(
+        "INSERT INTO passages_fts (passages_fts) VALUES ('delete-all'); DELETE FROM words;",
     )?;
-    Ok(())
+    change_entries(connection, Change::Add, "", [])
+}
+
+/// What is left to do before a transaction that changed the index is committed.
+pub(super) fn finish(connection: &Connection) -> Result<()> {
+    words::settle(connection)
 }
 
 #[cfg(test)]
@@ -210,6 +258,29 @@ mod tests {
     use proptest::prelude::*;
 
     use crate::{Conversation, Document, Hint, Language, Options, Origin, Query, Store, Turn};
+
+    fn all(connection: &rusqlite::Connection, query: &str) -> crate::Result<Vec<String>> {
+        let mut statement = connection.prepare(query)?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every word of a passage is found, and there is none in the table that no passage has.
+    fn check_words(connection: &rusqlite::Connection) -> crate::Result<()> {
+        let columns =
+            "SELECT title || ' ' || heading || ' ' || body || ' ' || hints FROM passage_index";
+        let texts = all(connection, columns)?.join(" ");
+        let entry = super::words::Entry::new(&[&texts], "");
+        let mut found = super::words::in_table(connection, entry.words())?;
+        found.extend(super::words::left_out(connection, entry.words())?);
+        for word in entry.words() {
+            assert!(found.contains(word), "{word}");
+        }
+        for word in all(connection, "SELECT word FROM words")? {
+            assert!(super::words::is_in_index(connection, &word)?, "{word}");
+        }
+        Ok(())
+    }
 
     /// Compares every index entry with what the passages would give now.
     fn check(store: &Store) {
@@ -225,6 +296,9 @@ mod tests {
                         "INSERT INTO typeahead_fts (typeahead_fts, rank) VALUES ('integrity-check', 1)",
                         [],
                     )?;
+                }
+                if super::words::are_kept(&super::meta::languages(transaction)?) {
+                    check_words(transaction)?;
                 }
                 let totals = super::totals(transaction)?;
                 let mut statement = transaction.prepare("SELECT sz FROM passages_fts_docsize")?;
