@@ -692,6 +692,11 @@ impl Scope {
         Ok(())
     }
 
+    /// Whether there is nothing it keeps out.
+    pub(crate) fn is_everything(&self) -> bool {
+        self.sources.is_none() && self.excluded.is_empty()
+    }
+
     pub(crate) fn allows(&self, source: i64, passage: i64) -> bool {
         match &self.sources {
             None => !self.excluded.contains(&source),

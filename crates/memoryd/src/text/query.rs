@@ -21,7 +21,7 @@ pub(crate) struct Matching {
 }
 
 /// One thing a query looks for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Term {
     /// Any of these is a match. More than one when the stems of a word differ between the languages of the store, or when
     /// it can be a part of a compound.
@@ -38,12 +38,21 @@ pub(crate) struct Variant {
     reach: Reach,
 }
 
-/// Which matches of a variant count in full.
-pub(crate) enum Exact {
-    All,
-    /// Those of this FTS5 expression.
-    Of(String),
-    None,
+impl Term {
+    /// The number of ways to find it.
+    pub(crate) fn alternatives(&self) -> usize {
+        self.variants.len() + self.splits.len()
+    }
+}
+
+/// Words of the index, by their bytes.
+pub(crate) enum WordRange {
+    One(String),
+    /// Those from the first to the last, both included.
+    From {
+        first: String,
+        last: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,11 +76,38 @@ impl Variant {
         }
     }
 
-    pub(crate) fn exact(&self) -> Exact {
+    /// The FTS5 expression for the word itself, without longer ones.
+    pub(crate) fn whole_expression(&self) -> String {
+        quote(&self.words)
+    }
+
+    /// The words of the index it finds. `None` when that is not known here: for a phrase, and outside of ASCII, because
+    /// the tokenizer of FTS5 splits some words where this crate does not, for example at the vowel signs of Hindi.
+    pub(crate) fn range(&self) -> Option<WordRange> {
+        if !self.words.is_ascii() || self.words.contains(' ') {
+            return None;
+        }
+        let first = self.words.clone();
+        Some(match self.reach {
+            Reach::Whole => WordRange::One(first),
+            Reach::Stem | Reach::Character | Reach::Part => WordRange::From {
+                last: format!("{first}{}", char::MAX),
+                first,
+            },
+        })
+    }
+
+    /// Whether it also finds words that count less.
+    pub(crate) fn finds_longer(&self) -> bool {
+        matches!(self.reach, Reach::Stem | Reach::Part)
+    }
+
+    /// Whether a word that it finds is the one that was asked for, and not a longer one that counts less.
+    pub(crate) fn is_exactly(&self, word: &str) -> bool {
         match self.reach {
-            Reach::Whole | Reach::Character => Exact::All,
-            Reach::Stem => Exact::Of(quote(&self.words)),
-            Reach::Part => Exact::None,
+            Reach::Whole | Reach::Character => true,
+            Reach::Stem => word == self.words,
+            Reach::Part => false,
         }
     }
 

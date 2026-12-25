@@ -68,6 +68,8 @@ pub(super) struct Candidate {
     pub(super) role: Option<String>,
     pub(super) author: Option<String>,
     pub(super) key: Option<String>,
+    /// Whether it is a piece of a long turn, which has others.
+    pub(super) is_piece: bool,
 }
 
 impl Candidate {
@@ -154,7 +156,8 @@ fn load(connection: &Connection, passage: i64) -> Result<Option<Candidate>> {
     let row = connection
         .prepare_cached(
             "SELECT p.source_id, s.kind, s.name, s.title, s.collection, p.position, p.n, p.heading, \
-                    coalesce(t.time, s.updated), t.role, t.author, t.key \
+                    coalesce(t.time, s.updated), t.role, t.author, t.key, \
+                    EXISTS (SELECT 1 FROM passages o WHERE o.source_id = p.source_id AND o.n = p.n AND o.part = 1) \
              FROM passages p JOIN sources s ON s.id = p.source_id \
              LEFT JOIN turns t ON t.source_id = p.source_id AND t.n = p.n WHERE p.id = ?1",
         )?
@@ -175,6 +178,7 @@ fn load(connection: &Connection, passage: i64) -> Result<Option<Candidate>> {
                     role: row.get(9)?,
                     author: row.get(10)?,
                     key: row.get(11)?,
+                    is_piece: row.get(12)?,
                 },
             ))
         })

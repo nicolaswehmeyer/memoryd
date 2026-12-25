@@ -30,7 +30,7 @@ use crate::{Error, ItemKind, Reference, Reranker, Result, Timestamp, Tuning, sou
 use candidates::{Candidate, Candidates};
 use confidence::{Scale, confidence};
 use entities::EntityCard;
-use lexical::{Evidence, Matches};
+use lexical::{Evidence, Matches, Shelf};
 use speaker::Speaker;
 
 /// How many days after a time the preference for it has fallen to about a third.
@@ -101,21 +101,20 @@ pub(crate) fn search(
     let depth = tuning.candidates.max(query.depth());
     let per_source = tuning.candidates_per_source.max(query.per_source);
     let gate = Gate::new(connection, query, tuning)?;
-    let matches = if query.channels.lexical {
-        Matches::find(
-            connection,
-            &query.text,
-            &languages,
-            &scope,
-            gate.lowest_evidence(),
-            tuning,
-        )?
-    } else {
-        Matches::default()
+    let shelf = Shelf {
+        connection,
+        scope: &scope,
     };
+    let words = if query.channels.lexical {
+        query.text.as_str()
+    } else {
+        ""
+    };
+    let needed = gate.lowest_evidence();
+    let matches = Matches::find(&[shelf], words, &languages, needed, tuning)?.remove(0);
     let mut lexical = Vec::new();
     for scored in candidates.best(depth, per_source, |limit, accept| {
-        take_best(matches.scored(), limit, accept)
+        matches.best(connection, limit, accept)
     })? {
         if let Some(candidate) = candidates.get(scored.passage)?
             // Without evidence only the name of the author matched, or words that are everywhere.
@@ -126,7 +125,7 @@ pub(crate) fn search(
             lexical.push((candidate, scored));
         }
     }
-    matches.refine(connection, &mut lexical, &languages, tuning)?;
+    matches.refine(connection, &mut lexical)?;
 
     let (mut dense, mut average_similarity) = (Vec::new(), 0.0);
     if query.channels.dense
@@ -294,8 +293,8 @@ impl<'a> Gate<'a> {
         Ok(Self {
             mode: query.mode,
             min_evidence: query.min_evidence.unwrap_or(evidence),
-            short: Some(tuning.inject_gate_short)
-                .filter(|_| query.mode == Mode::Inject && query.min_evidence.is_none()),
+            short: (query.mode == Mode::Inject && query.min_evidence.is_none())
+                .then_some(tuning.inject_gate_short),
             min_terms: match query.min_evidence {
                 Some(_) => 1,
                 None => u32::try_from(terms).unwrap_or(u32::MAX),

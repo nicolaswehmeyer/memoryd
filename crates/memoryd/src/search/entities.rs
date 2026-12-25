@@ -6,7 +6,7 @@
 //! entity at its other end, or a word of the relation or the object. Only when the query has nothing but names, as in
 //! "Who is Mira?", every fact counts.
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
 use super::lexical::Matches;
 use crate::graph::{self, EntityInfo, Object};
@@ -40,7 +40,7 @@ pub(super) fn find(
     now: Timestamp,
     filter: &Filter,
     max_facts: usize,
-    matches: &Matches,
+    matches: &Matches<'_>,
 ) -> Result<GraphResults> {
     let links = graph::links(connection, text, languages)?;
     let names: Vec<_> = links.iter().map(|link| link.start..link.end).collect();
@@ -88,7 +88,7 @@ pub(super) fn find(
                 continue;
             };
             if let Some((source, n)) = found.item
-                && let Some(passage) = best_part(connection, source, n, matches)?
+                && let Some(passage) = matches.best_piece(connection, source, n)?
             {
                 passages.push((support, passage));
             }
@@ -121,24 +121,4 @@ pub(super) fn find(
         }
     }
     Ok(results)
-}
-
-/// The piece of a turn or passage that matches the query best, the first one if none does.
-fn best_part(
-    connection: &Connection,
-    source: i64,
-    n: u32,
-    matches: &Matches,
-) -> Result<Option<i64>> {
-    let parts: Vec<i64> = connection
-        .prepare_cached("SELECT id FROM passages WHERE source_id = ?1 AND n = ?2 ORDER BY part")?
-        .query_map(params![source, n], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(parts.into_iter().reduce(|best, id| {
-        if matches.score(id) > matches.score(best) {
-            id
-        } else {
-            best
-        }
-    }))
 }

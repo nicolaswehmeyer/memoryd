@@ -13,7 +13,7 @@ mod token;
 
 pub(crate) use dates::{date, day_of, days_meant};
 pub use language::Language;
-pub(crate) use query::{Exact, Matching, Term, Variant, content_words, query_terms};
+pub(crate) use query::{Matching, Term, Variant, WordRange, content_words, query_terms};
 pub(crate) use spoken::{Spoken, spoken};
 #[cfg(test)]
 pub(crate) use token::JOINERS;

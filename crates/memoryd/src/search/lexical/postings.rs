@@ -1,0 +1,339 @@
+//! Reads from the text index which passages have a term, and how often.
+//!
+//! FTS5 answers a query with `bm25()`, which looks up the length of every match. Most matches of a common word are never
+//! looked at again, so the mentions of a word are read from the vocabulary of the index instead, and a length only where
+//! it decides something.
+
+use rusqlite::{CachedStatement, Connection, params};
+
+use crate::db::index::{Tokens, Totals};
+use crate::db::vocabulary::VOCABULARY;
+use crate::text::{Term, Variant, WordRange};
+use crate::{ColumnWeights, Result};
+
+/// The parameters that are compiled into the `bm25()` of FTS5.
+const FTS5_K1: f64 = 1.2;
+const FTS5_B: f64 = 0.75;
+/// The lowest inverse document frequency it uses.
+const FTS5_MIN_IDF: f64 = 1e-6;
+
+/// A passage that has a term.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Mention {
+    pub(super) passage: i64,
+    /// How often, weighted by column.
+    pub(super) times: f64,
+    /// Whether it has the word itself and not only a longer one.
+    pub(super) is_exact: bool,
+}
+
+/// Every passage with a term, in the order of the passages.
+pub(super) fn mentions(
+    connection: &Connection,
+    term: &Term,
+    weights: &ColumnWeights,
+    totals: &Totals,
+) -> Result<Vec<Mention>> {
+    let mut all = Vec::new();
+    for variant in &term.variants {
+        let mut found = match variant.range() {
+            Some(range) => from_vocabulary(connection, variant, &range, weights)?,
+            None => from_phrase(connection, variant, weights, totals)?,
+        };
+        all.append(&mut found);
+    }
+    if let Some(both) = term.splits.first() {
+        // Both parts of a compound together are one longer word that is said once.
+        let once = |passage| Mention {
+            passage,
+            times: weights.body,
+            is_exact: false,
+        };
+        all.extend(passages(connection, &both_expression(both))?.map(once));
+    }
+    if term.variants.len() + term.splits.len() > 1 {
+        all.sort_by(|a, b| {
+            let best = b
+                .is_exact
+                .cmp(&a.is_exact)
+                .then(b.times.total_cmp(&a.times));
+            a.passage.cmp(&b.passage).then(best)
+        });
+        all.dedup_by_key(|mention| mention.passage);
+    }
+    Ok(all)
+}
+
+/// The same without looking how often: every match counts like a single mention, which takes a fraction of the time.
+pub(super) fn once_each(connection: &Connection, term: &Term) -> Result<Vec<Mention>> {
+    let mut all = Vec::new();
+    for expression in expressions(term) {
+        all.extend(passages(connection, &expression)?);
+    }
+    all.sort_unstable();
+    all.dedup();
+    let once = |passage| Mention {
+        passage,
+        times: 1.0,
+        is_exact: true,
+    };
+    Ok(all.into_iter().map(once).collect())
+}
+
+/// Number of passages with a term, but no more than `enough` for each variant.
+pub(super) fn count(connection: &Connection, term: &Term, enough: i64) -> Result<i64> {
+    expressions(term)
+        .map(|expression| count_expression(connection, &expression, enough))
+        .sum()
+}
+
+/// Whether a passage has both parts of a compound.
+pub(super) fn has_both(connection: &Connection, both: &[Variant; 2]) -> Result<bool> {
+    Ok(count_expression(connection, &both_expression(both), 1)? > 0)
+}
+
+fn expressions(term: &Term) -> impl Iterator<Item = String> {
+    let variants = term.variants.iter().map(Variant::expression);
+    variants.chain(term.splits.iter().map(both_expression))
+}
+
+fn both_expression([first, second]: &[Variant; 2]) -> String {
+    format!("{} AND {}", first.expression(), second.expression())
+}
+
+fn count_expression(connection: &Connection, expression: &str, enough: i64) -> Result<i64> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT count(*) FROM (SELECT 1 FROM passages_fts WHERE passages_fts MATCH ?1 LIMIT ?2)",
+        )?
+        .query_row(params![expression, enough], |row| row.get(0))?)
+}
+
+fn passages(connection: &Connection, expression: &str) -> Result<std::vec::IntoIter<i64>> {
+    let passages: Vec<i64> = connection
+        .prepare_cached(
+            "SELECT rowid FROM passages_fts WHERE passages_fts MATCH ?1 ORDER BY rowid",
+        )?
+        .query_map([expression], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(passages.into_iter())
+}
+
+fn from_vocabulary(
+    connection: &Connection,
+    variant: &Variant,
+    range: &WordRange,
+    weights: &ColumnWeights,
+) -> Result<Vec<Mention>> {
+    let mut found: Vec<Mention> = Vec::new();
+    let mut statement = match range {
+        WordRange::One(_) => connection.prepare_cached(&format!(
+            "SELECT doc, col FROM temp.{VOCABULARY} WHERE term = ?1"
+        )),
+        WordRange::From { .. } => connection.prepare_cached(&format!(
+            "SELECT doc, col, term FROM temp.{VOCABULARY} WHERE term >= ?1 AND term <= ?2"
+        )),
+    }?;
+    let (mut rows, many) = match range {
+        WordRange::One(word) => (statement.query([word])?, false),
+        WordRange::From { first, last } => (statement.query([first, last])?, true),
+    };
+    while let Some(row) = rows.next()? {
+        let passage = row.get(0)?;
+        let column = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+        let is_exact = if many {
+            let term = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            variant.is_exactly(term)
+        } else {
+            true
+        };
+        let times = weight_of(weights, column);
+        match found.last_mut() {
+            Some(last) if last.passage == passage => {
+                last.times += times;
+                last.is_exact |= is_exact;
+            }
+            _ => found.push(Mention {
+                passage,
+                times,
+                is_exact,
+            }),
+        }
+    }
+    if many {
+        // One word after the other, each in the order of the passages.
+        found.sort_by_key(|mention| mention.passage);
+        found.dedup_by(|later, first| {
+            let is_same = later.passage == first.passage;
+            if is_same {
+                first.times += later.times;
+                first.is_exact |= later.is_exact;
+            }
+            is_same
+        });
+    }
+    Ok(found)
+}
+
+fn weight_of(weights: &ColumnWeights, column: &str) -> f64 {
+    match column {
+        "title" => weights.title,
+        "heading" => weights.heading,
+        "exact" => weights.exact,
+        "author" => weights.author,
+        "hints" => weights.hints,
+        _ => weights.body,
+    }
+}
+
+/// For what is not one word of the vocabulary. The number of matches is worked out from the score.
+fn from_phrase(
+    connection: &Connection,
+    variant: &Variant,
+    weights: &ColumnWeights,
+    totals: &Totals,
+) -> Result<Vec<Mention>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT f.rowid, -bm25(passages_fts, ?2, ?3, ?4, ?5, ?6, ?7, ?4), d.sz \
+         FROM passages_fts f CROSS JOIN passages_fts_docsize d ON d.id = f.rowid \
+         WHERE passages_fts MATCH ?1 ORDER BY f.rowid",
+    )?;
+    let mut rows = statement.query(params![
+        variant.expression(),
+        weights.title,
+        weights.heading,
+        weights.body,
+        weights.exact,
+        weights.author,
+        weights.hints
+    ])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let sizes = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
+        let score: f64 = row.get(1)?;
+        found.push((row.get(0)?, score, Tokens::of_passage(sizes).all));
+    }
+    let stored = totals.passages as f64;
+    let average = totals.tokens.all as f64 / stored.max(1.0);
+    let idf = fts5_idf(found.len() as f64, stored);
+    let mut exact = if variant.finds_longer() {
+        passages(connection, &variant.whole_expression())?
+    } else {
+        Vec::new().into_iter()
+    }
+    .peekable();
+    let mention = |(passage, score, tokens)| {
+        while exact.next_if(|earlier| *earlier < passage).is_some() {}
+        Mention {
+            passage,
+            times: times(score / idf, tokens as f64 / average),
+            is_exact: !variant.finds_longer() || exact.peek() == Some(&passage),
+        }
+    };
+    Ok(found.into_iter().map(mention).collect())
+}
+
+/// The factor `bm25()` applied to a phrase with this many matches.
+fn fts5_idf(matches: f64, passages: f64) -> f64 {
+    let idf = ((passages - matches + 0.5) / (matches + 0.5)).ln();
+    if idf <= 0.0 { FTS5_MIN_IDF } else { idf }
+}
+
+/// The weighted number of matches behind a score of FTS5 without its inverse document frequency.
+fn times(fts5: f64, length: f64) -> f64 {
+    // fts5 = f * (k1 + 1) / (f + k1 * norm), solved for f. It never reaches k1 + 1, but rounding can bring it there for a
+    // passage full of matches.
+    let ratio = fts5 / (FTS5_K1 + 1.0 - fts5).max(1e-9);
+    ratio * FTS5_K1 * (1.0 - FTS5_B + FTS5_B * length)
+}
+
+/// Looks up what a passage is, for those that a search looks at one by one.
+pub(super) struct Passages<'a> {
+    sizes: CachedStatement<'a>,
+    sources: CachedStatement<'a>,
+}
+
+impl<'a> Passages<'a> {
+    pub(super) fn new(connection: &'a Connection) -> Result<Self> {
+        Ok(Self {
+            sizes: connection
+                .prepare_cached("SELECT sz FROM passages_fts_docsize WHERE id = ?1")?,
+            sources: connection.prepare_cached("SELECT source_id FROM passages WHERE id = ?1")?,
+        })
+    }
+
+    /// The number of its words.
+    pub(super) fn words(&mut self, passage: i64) -> Result<u64> {
+        Ok(self.sizes.query_row([passage], |row| {
+            Ok(Tokens::of_passage(row.get_ref(0)?.as_blob()?).text)
+        })?)
+    }
+
+    pub(super) fn source(&mut self, passage: i64) -> Result<i64> {
+        Ok(self.sources.query_row([passage], |row| row.get(0))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::index;
+    use crate::text::{Matching, query_terms};
+    use crate::{Document, Language, Options, Store};
+
+    /// The two ways to read a word agree, so that it does not matter which one is taken.
+    #[test]
+    fn the_vocabulary_says_what_the_scores_say() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("memory.db"), Options::default()).unwrap();
+        for (id, text) in [
+            ("a", "# Retries\n\nWe retry a payment and retry it again."),
+            (
+                "b",
+                "The retrieval of the payments takes long, longer than the retries.",
+            ),
+            ("c", "Nothing of this."),
+        ] {
+            let document = Document::new(id, text).title("Payments");
+            store.put_document(&document).unwrap();
+        }
+        let weights = ColumnWeights::default();
+        let matching = Matching {
+            min_prefix_chars: Some(5),
+            min_part_chars: None,
+        };
+        let terms = query_terms("retries payment nothing", &[Language::English], matching);
+        assert_eq!(terms.len(), 3);
+        let compared = store.database.read(|connection| {
+            let totals = index::totals(connection)?;
+            for variant in terms.iter().flat_map(|term| &term.variants) {
+                let range = variant.range().unwrap();
+                let words = from_vocabulary(connection, variant, &range, &weights)?;
+                let scores = from_phrase(connection, variant, &weights, &totals)?;
+                assert!(!words.is_empty());
+                assert_eq!(words.len(), scores.len());
+                for (word, score) in words.iter().zip(&scores) {
+                    assert_eq!(
+                        (word.passage, word.is_exact),
+                        (score.passage, score.is_exact)
+                    );
+                    assert!(
+                        (word.times - score.times).abs() < 1e-3,
+                        "{word:?} {score:?}"
+                    );
+                }
+            }
+            Ok(())
+        });
+        compared.unwrap();
+    }
+
+    #[test]
+    fn the_number_of_matches_is_worked_out_from_a_score() {
+        for (matches, length) in [(1.0, 1.0), (7.0, 0.1), (40.0, 5.0)] {
+            let score =
+                matches * (FTS5_K1 + 1.0) / (matches + FTS5_K1 * (1.0 - FTS5_B + FTS5_B * length));
+            assert!((times(score, length) - matches).abs() < 1e-9);
+        }
+    }
+}

@@ -5,6 +5,7 @@ mod functions;
 pub(crate) mod index;
 pub(crate) mod meta;
 mod migrations;
+pub(crate) mod vocabulary;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -210,6 +211,7 @@ fn open_reader(path: &Path, busy_timeout: Duration) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     configure(&connection, busy_timeout)?;
+    vocabulary::attach(&connection)?;
     Ok(connection)
 }
 

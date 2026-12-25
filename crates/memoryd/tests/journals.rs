@@ -85,7 +85,7 @@ fn a_known_turn_is_replaced_in_its_place() {
     let edited = said("1", "The ferry leaves at ten.").author("Mira");
     let stored = store.put_turns("trip", &[edited]).unwrap();
     assert_eq!((stored.added, stored.changed, stored.unchanged), (0, 1, 0));
-    assert_eq!(stored.references, [ferry.clone()]);
+    assert_eq!(stored.references, std::slice::from_ref(&ferry));
     // What was said about the old words went with them.
     assert_eq!(stored.observations_removed, 1);
     assert_eq!(store.stats().unwrap().hints, 0);
