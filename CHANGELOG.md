@@ -5,6 +5,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- **There is no way back.** Version 0.2.2 upgrades a store of an earlier version when it opens it, and builds its text
+  index again. Earlier versions refuse the file afterwards, and cannot read an export, which has format version 4. Keep
+  a copy, and stop the processes of earlier versions first.
+- **A store set to English alone, the default until now, is searched in all languages afterwards.** `memoryd languages
+  set en`, or `Store::set_languages`, restores that. Other settings stay as they are.
+
+### Added
+
+- **The language of every passage is told by itself**, with `Language::Automatic`, written `auto`, the new default. A
+  list of languages is a restriction. `Stats::detected` and `memoryd languages show` have the number of passages in
+  each. In languages without a stemmer a long word also finds others that differ in its last two letters.
+- **One question in several phrasings**: `Query::phrasings` and `Phrasing`, `memoryd search --phrasing`, and `phrasings`
+  of `memory_search` in the MCP server. Each is searched on its own, and the best match counts. `Hit::phrasing` says
+  which one it was.
+- `memoryd models download` without a name gets `compact`, for a hundred languages, and so do `download` and
+  `LocalEmbedder` of the packages with models. `Model::DEFAULT` in Rust.
+
+### Changed
+
+- With a multilingual model on the machine, the command line tool and the MCP server give stores vectors without being
+  asked. `--words-only`, or the variable `MEMORYD_WORDS_ONLY`, turns that off. `memoryd embed` no longer takes `english`
+  unless it is named.
+- `Query` has a new field. As the documentation of the crate says, a struct literal has to end with `..Query::new(…)`;
+  one that lists every field no longer compiles.
+- Storing English text takes 5 to 15% longer, for telling its language. Searches take as long as before.
+- Stores with different languages can share their statistics in a `Federation`.
+- With several languages chosen, a passage has the stems of its own language and not of all.
+
+## [0.2.1] - 2026-12-25
+
+
 What version 0.2 added to the library could not all be reached from the command line and the MCP server. The languages
 of a store could not: every store they created was for English, unless it came from an export. A store made for German
 text with them can be put right with `memoryd languages set de`. The format of the store and of the export is that of
@@ -178,5 +211,6 @@ The first version.
 
 - `Tuning`, `PassageSizes` and `ColumnWeights` can change in any release.
 
+[0.2.1]: https://github.com/nicolaswehmeyer/memoryd/releases/tag/v0.2.1
 [0.2.0]: https://github.com/nicolaswehmeyer/memoryd/releases/tag/v0.2.0
 [0.1.0]: https://github.com/nicolaswehmeyer/memoryd/releases/tag/v0.1.0
