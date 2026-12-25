@@ -19,6 +19,9 @@ pub struct Provenance {
     pub sources: String,
     /// Whether any of those files differ from the commit.
     pub modified: bool,
+    /// Which ones. Results from before version 0.2 do not have it.
+    #[serde(default)]
+    pub changed: Vec<String>,
     pub rustc: String,
     pub machine: Machine,
 }
@@ -63,11 +66,19 @@ impl Provenance {
                 hasher.update(content);
             }
         }
+        let status = git(&["status", "--porcelain", "--"])?;
+        let changed: Vec<String> = status
+            .lines()
+            // Two letters say how it differs.
+            .filter_map(|line| line.trim_start().split_once(' '))
+            .map(|(_, path)| path.trim_start().to_owned())
+            .collect();
         Ok(Self {
             date: jiff::Timestamp::now().strftime("%Y-%m-%d").to_string(),
             commit: output("git", &["rev-parse", "--short=10", "HEAD"])?,
             sources: hex(&hasher.finalize()),
-            modified: !git(&["status", "--porcelain", "--"])?.is_empty(),
+            modified: !changed.is_empty(),
+            changed,
             rustc: output("rustc", &["--version"])?,
             machine: Machine::read()?,
         })
