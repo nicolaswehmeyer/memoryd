@@ -14,10 +14,10 @@ use crate::store::Location;
 
 /// Store conversation turns from JSON Lines
 ///
-/// Each line is one turn: {"conversation", "role", "text"} and optionally "author", "time" (RFC 3339), "title" and
-/// "collection" of the conversation, and "metadata" and "key" of the turn. Turns with a time that are already stored are
-/// skipped, so a growing log can be imported again. A turn with a key, which is an id of your own, replaces the one with
-/// the same key. Nothing is stored when a line is malformed.
+/// Each line is one turn: {"conversation", "role", "text"} and optionally "author", "time" (RFC 3339), "title",
+/// "collection" and "conversation_metadata" of the conversation, and "metadata" and "key" of the turn. Turns with a time
+/// that are already stored are skipped, so a growing log can be imported again. A turn with a key, which is an id of your
+/// own, replaces the one with the same key. Nothing is stored when a line is malformed.
 #[derive(Args)]
 pub struct ImportChat {
     /// The file, or - for stdin
@@ -40,6 +40,7 @@ struct Line {
     #[serde(default)]
     metadata: Value,
     key: Option<String>,
+    conversation_metadata: Option<Value>,
 }
 
 impl ImportChat {
@@ -59,7 +60,8 @@ impl ImportChat {
     }
 }
 
-/// The turns of each conversation, in the order the conversations first appear. The last title and collection count.
+/// The turns of each conversation, in the order the conversations first appear. The last title, collection and
+/// metadata of each count.
 fn group(lines: Vec<Line>) -> Vec<(Conversation, Vec<Turn>)> {
     let mut conversations: Vec<(Conversation, Vec<Turn>)> = Vec::new();
     let mut positions: HashMap<String, usize> = HashMap::new();
@@ -73,6 +75,9 @@ fn group(lines: Vec<Line>) -> Vec<(Conversation, Vec<Turn>)> {
         let (conversation, turns) = &mut conversations[position];
         conversation.title = line.title.or(conversation.title.take());
         conversation.collection = line.collection.or(conversation.collection.take());
+        if let Some(metadata) = line.conversation_metadata {
+            conversation.metadata = Some(metadata);
+        }
         turns.push(Turn {
             author: line.author,
             time: line.time,

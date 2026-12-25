@@ -3,7 +3,12 @@
 
 mod common;
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use common::Sandbox;
+use common::client::Client;
+use serde_json::json;
 
 fn sandbox() -> Sandbox {
     let sandbox = Sandbox::new();
@@ -51,4 +56,78 @@ fn a_missing_model_is_named_and_not_downloaded() {
             .len(),
         1
     );
+}
+
+/// Needs a folder with the static model, named by `MEMORYD_MODELS`. Skipped without it.
+#[test]
+fn the_server_gives_all_new_text_its_vectors() {
+    let Some(folder) = std::env::var_os("MEMORYD_MODELS") else {
+        return;
+    };
+    if !std::path::Path::new(&folder)
+        .join("static/model.onnx")
+        .exists()
+    {
+        return;
+    }
+    let sandbox = sandbox();
+    sandbox.text(&["embed", "--model", "static"]);
+    let vectors = || sandbox.json(&["stats"])[0]["vectors"].as_u64().unwrap();
+    assert_eq!(vectors(), 1);
+
+    let mut client = Client::modern(&sandbox, &["--model-idle", "0.01"]);
+    let search = |client: &mut Client, query: &str| {
+        let (_, result) = client.succeed("memory_search", json!({ "query": query }));
+        result["hits"][0]["reference"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    client.succeed(
+        "memory_add",
+        json!({"id": "b", "text": "The barge sank in the harbour."}),
+    );
+    // What another process stores without the models is noticed as well.
+    sandbox.write("c.md", "Rye bread needs a sourdough.");
+    let elsewhere = sandbox.path("no-models");
+    let stored = sandbox.run(&["--models", elsewhere.to_str().unwrap(), "add", "c.md"]);
+    assert_eq!(stored.code, 0);
+    let start = Instant::now();
+    while vectors() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(search(&mut client, "a ship went down"), "doc:b#0");
+
+    // The only document is replaced, and with it the last vector goes: the store still has a model afterwards.
+    for id in ["c.md", "a.md"] {
+        client.succeed("memory_forget", json!({"kind": "source", "id": id}));
+    }
+    client.succeed(
+        "memory_add",
+        json!({"id": "b", "text": "The barge was raised."}),
+    );
+    assert_eq!(vectors(), 1);
+
+    // What was said last has its vector when the server has ended.
+    client.succeed(
+        "memory_add",
+        json!({"id": "d", "text": "The crane is rusty."}),
+    );
+    client.close();
+    assert_eq!(vectors(), 2);
+}
+
+#[test]
+fn a_time_for_an_idle_model_is_checked() {
+    let sandbox = sandbox();
+    for wrong in ["soon", "-1", ""] {
+        let idle = format!("--model-idle={wrong}");
+        sandbox
+            .run(&["mcp", &idle])
+            .fails(2, "neither a number of minutes nor never");
+    }
+    for right in ["0.5", "never"] {
+        assert_eq!(sandbox.run(&["mcp", "--model-idle", right]).code, 0);
+    }
 }

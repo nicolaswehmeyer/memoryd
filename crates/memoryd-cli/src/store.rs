@@ -25,6 +25,9 @@ pub struct Location {
         display_order = 100
     )]
     path: PathBuf,
+    /// Leave a store of an older version as it is, and fail, instead of upgrading it
+    #[arg(long, global = true, display_order = 103)]
+    no_upgrade: bool,
     #[command(flatten)]
     models: Models,
 }
@@ -38,23 +41,33 @@ impl Location {
         self.models
     }
 
+    fn options(&self) -> Options {
+        self.models.options().upgrade(!self.no_upgrade)
+    }
+
     /// Opens a store that has to exist, so that a mistyped path is an error and not an empty store.
     pub fn open(&self) -> Result<Store, Failure> {
-        open_existing(&self.path)
+        self.open_other(&self.path)
+    }
+
+    /// The same for a store besides this one.
+    pub fn open_other(&self, path: &Path) -> Result<Store, Failure> {
+        exists(path)?;
+        Ok(Store::open(path, self.options())?)
     }
 
     /// The same for a caller that must not write anything, not even to upgrade the store.
     pub fn open_read_only(&self) -> Result<Store, Failure> {
         exists(&self.path)?;
-        Ok(Store::open(&self.path, Options::default().upgrade(false))?)
+        Ok(Store::open(&self.path, self.options().upgrade(false))?)
     }
 
     pub fn open_or_create(&self) -> Result<Store, Failure> {
-        Ok(Store::open(&self.path, Options::default())?)
+        Ok(Store::open(&self.path, self.options())?)
     }
 
     pub fn import(&self, reader: impl std::io::BufRead) -> Result<Store, Failure> {
-        Ok(Store::import(&self.path, reader, Options::default())?)
+        Ok(Store::import(&self.path, reader, self.options())?)
     }
 
     /// Runs `work` on an existing store.
@@ -69,7 +82,22 @@ impl Location {
         &self,
         work: impl FnOnce(&Store) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        let store = self.open_or_create()?;
+        self.change(self.open_or_create()?, work)
+    }
+
+    /// Runs `work`, which changes something, on an existing store.
+    pub fn change_with<T>(
+        &self,
+        work: impl FnOnce(&Store) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.change(self.open()?, work)
+    }
+
+    fn change<T>(
+        &self,
+        store: Store,
+        work: impl FnOnce(&Store) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         let model = store.vector_model()?;
         let result = work(&store);
         // What was stored gets its vectors even when some of it was refused.
@@ -81,11 +109,6 @@ impl Location {
     pub fn absolute(&self) -> PathBuf {
         std::path::absolute(&self.path).unwrap_or_else(|_| self.path.clone())
     }
-}
-
-pub fn open_existing(path: &Path) -> Result<Store, Failure> {
-    exists(path)?;
-    Ok(Store::open(path, Options::default())?)
 }
 
 fn exists(path: &Path) -> Result<(), Failure> {

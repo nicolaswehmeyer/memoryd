@@ -1,6 +1,8 @@
 //! Runs the binary on a store in a directory of its own.
 #![allow(dead_code, reason = "every test binary uses a part of these")]
 
+pub mod client;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -67,6 +69,7 @@ impl Sandbox {
             .args(arguments)
             .current_dir(self.directory.path())
             .env_remove("MEMORYD_STORE")
+            .env_remove("MEMORYD_EMBED_HINTS")
             .env_remove("CLICOLOR_FORCE");
         command
     }

@@ -6,8 +6,10 @@ use std::path::{Component, Path, PathBuf};
 
 use clap::Args;
 use memoryd::{Document, Error, Store, Timestamp};
+use serde_json::Value;
 
 use crate::failure::{Failure, warn};
+use crate::input;
 use crate::output::Output;
 use crate::render;
 use crate::store::Location;
@@ -34,11 +36,19 @@ pub struct Add {
     /// Collection to file them under, for example a project
     #[arg(long, value_name = "NAME")]
     collection: Option<String>,
+    /// Keep this with them, to filter by and to get back with hits; can be repeated
+    #[arg(long = "metadata", value_name = "KEY=VALUE", value_parser = input::metadata)]
+    metadata: Vec<(String, Value)>,
 }
 
 impl Add {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
         let files = self.files()?;
+        let metadata = if self.metadata.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(self.metadata.iter().cloned().collect())
+        };
         let failed = location.create_with(|store| {
             let mut failed = 0;
             let mut batch = Vec::new();
@@ -47,6 +57,7 @@ impl Add {
                 match read(id, path) {
                     Ok(mut document) => {
                         document.collection.clone_from(&self.collection);
+                        document.metadata.clone_from(&metadata);
                         bytes += document.text.len();
                         batch.push(document);
                     }

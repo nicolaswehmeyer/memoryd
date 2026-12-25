@@ -89,8 +89,16 @@ pub struct Add {
     /// A label to filter by, for example the name of a project.
     pub collection: Option<String>,
     /// Words by which this should be found later and which the text itself does not have: synonyms, topics, questions it
-    /// answers. They are searched and never shown. Replaces earlier hints of this id.
+    /// answers. They are searched and never shown. Replaces earlier hints of this id. Given without text and turns they are
+    /// for what is stored under this id, which may then also be the reference of a single passage or turn.
     pub hints: Option<String>,
+    /// Anything to keep with the document or conversation, by which a search can filter. Replaces what was there; for a
+    /// conversation left out means unchanged.
+    pub metadata: Option<Map<String, Value>>,
+    /// The conversation consists of exactly these turns afterwards, for a log that was edited or shortened. What is not
+    /// among them is deleted.
+    #[serde(default)]
+    pub replace: bool,
     /// When the document was last changed: a date or an RFC 3339 time. Now if left out. Turns have their own times.
     #[serde(default, deserialize_with = "time")]
     #[schemars(with = "Option<String>")]
@@ -107,6 +115,10 @@ pub struct Turn {
     pub text: String,
     /// Who said it, where the role does not tell.
     pub author: Option<String>,
+    /// An id of your own, unique within the conversation. A turn that is stored again under its key replaces the earlier one.
+    pub key: Option<String>,
+    /// Anything to keep with the turn, by which a search can filter.
+    pub metadata: Option<Map<String, Value>>,
     /// When it was said: a date or an RFC 3339 time. A turn with a time is stored only once.
     #[serde(default, deserialize_with = "time")]
     #[schemars(with = "Option<String>")]
@@ -276,6 +288,8 @@ impl From<Turn> for memoryd::Turn {
         Self {
             author: turn.author,
             time: turn.time,
+            key: turn.key,
+            metadata: turn.metadata.map_or(Value::Null, Value::Object),
             ..Self::new(turn.role, turn.text)
         }
     }

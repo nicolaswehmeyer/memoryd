@@ -38,14 +38,14 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(store: Arc<Store>, models: Models, read_only: bool, rerank: bool) -> Self {
+    pub fn new(store: Arc<Store>, models: Arc<Models>, read_only: bool, rerank: bool) -> Self {
         let mut tools = Self::reading_tools();
         if !read_only {
             tools += Self::writing_tools();
         }
         Self {
             store,
-            models: Arc::new(models),
+            models,
             rerank,
             tools,
         }
@@ -56,7 +56,7 @@ impl Server {
     async fn run(
         &self,
         context: RequestContext<RoleServer>,
-        work: impl FnOnce(&Store) -> Reply + Send + 'static,
+        work: impl FnOnce(&Arc<Store>) -> Reply + Send + 'static,
     ) -> CallToolResult {
         let store = Arc::clone(&self.store);
         let reply = tokio::task::spawn_blocking(move || {
@@ -209,7 +209,7 @@ impl Server {
     /// Store a document or the turns of a conversation, word for word. Use it for text worth finding again later: a
     /// decision with its reasons, notes, a transcript. Give text for a document or turns for a conversation. Common
     /// secret formats are redacted before storing. Returns the references of the stored items, which memory_observe
-    /// accepts as the source of a fact.
+    /// accepts as the source of a fact. With hints alone it attaches them to what is stored already.
     #[tool(annotations(
         title = "Add to memory",
         read_only_hint = false,
@@ -224,15 +224,23 @@ impl Server {
         let models = Arc::clone(&self.models);
         self.run(context, move |store| {
             let model = store.vector_model().map_err(explain)?;
-            let hints = add
-                .hints
-                .map(|text| memoryd::Hint::new(memoryd::Origin::Source(add.id.clone()), text));
+            let hint = |id: &str| {
+                let target = memoryd::Origin::Source(id.to_owned());
+                add.hints.map(|text| memoryd::Hint::new(target, text))
+            };
+            let hint = hint(&add.id);
             let (stored, item) = match (add.text, add.turns) {
                 (Some(text), None) => {
+                    if add.replace {
+                        return Err(
+                            "replace is for turns; text always replaces the document".to_owned()
+                        );
+                    }
                     let document = Document {
                         title: add.title,
                         collection: add.collection,
                         time: add.time,
+                        metadata: add.metadata.map_or(Value::Null, Value::Object),
                         ..Document::new(add.id, text)
                     };
                     (store.put_document(&document), "passage")
@@ -241,20 +249,38 @@ impl Server {
                     let conversation = Conversation {
                         title: add.title,
                         collection: add.collection,
+                        metadata: add.metadata.map(Value::Object),
                         ..Conversation::from(add.id)
                     };
                     let turns: Vec<memoryd::Turn> = turns.into_iter().map(Into::into).collect();
-                    (store.put_turns(conversation, &turns), "turn")
+                    let stored = if add.replace {
+                        store.replace_turns(conversation, &turns)
+                    } else {
+                        store.put_turns(conversation, &turns)
+                    };
+                    (stored, "turn")
+                }
+                (None, None) => {
+                    let hint = hint.ok_or("give text, turns or hints")?;
+                    let hint = memoryd::Hint::new(input::origin(&add.id), hint.text);
+                    let changed = store.put_hints(&[hint]).map_err(explain)?;
+                    models.follow(store);
+                    let text = format!("{} new or changed\n", render::count(changed, "hint"));
+                    return Ok((text, object(&json!({ "changed": changed }))?));
                 }
                 _ => return Err("give either text or turns".to_owned()),
             };
             let stored = stored.map_err(explain)?;
-            if let Some(hint) = hints {
+            if let Some(hint) = hint {
                 store
                     .put_hints(&[hint])
                     .map_err(|error| format!("stored without its hints: {}", explain(error)))?;
             }
-            models.keep_up(store, model.as_deref());
+            if store.vector_model().map_err(explain)?.is_none() {
+                // The last vector went with the text that was replaced, and with it the model.
+                models.keep_up(store, model.as_deref());
+            }
+            models.follow(store);
             let references: Vec<String> =
                 stored.references.iter().map(Reference::to_string).collect();
             let text = render::stored(&stored, item) + &references.join("\n");

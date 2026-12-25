@@ -61,7 +61,7 @@ impl From<Error> for Failure {
                 "; `memoryd typeahead on` does that"
             }
             Error::NeedsUpgrade { .. } => {
-                "; every other command does that, such as `memoryd stats`, and older versions cannot read it afterwards"
+                "; `memoryd stats` does that, and older versions cannot read it afterwards"
             }
             Error::NotEmpty(_) => "; import into a new file with --store",
             Error::NotAStore(_) => "; choose another file with --store",

@@ -4,11 +4,15 @@
 //! MCP server use the same model for new text and for questions.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use clap::builder::PossibleValue;
 use clap::{Args, Subcommand, ValueEnum};
-use memoryd::{Error, Federation, Hit, Mode, Query, Store};
+use memoryd::{
+    Embedder, EmbeddingWorker, Error, Federation, Hit, Mode, ModelError, Options, Query, Store,
+    WorkerOptions,
+};
 use memoryd_models::{LocalEmbedder, LocalReranker, Model, ModelFolder, Settings};
 use serde::Serialize;
 
@@ -73,12 +77,6 @@ impl ValueEnum for Named {
     }
 }
 
-/// The program has nothing else to do while a model runs. The MCP server lets go of it between two questions that are far
-/// apart.
-fn settings() -> Settings {
-    Settings::dedicated().idle(Some(Settings::DEFAULT_IDLE))
-}
-
 fn failed(error: memoryd_models::Error) -> Error {
     Error::Model(error.into())
 }
@@ -88,13 +86,148 @@ fn failed(error: memoryd_models::Error) -> Error {
 pub struct Models {
     #[command(flatten)]
     folder: Folder,
+    /// Hints are part of the text that gets a vector. Whoever writes to the store has to set it alike
+    #[arg(
+        long,
+        global = true,
+        env = "MEMORYD_EMBED_HINTS",
+        hide_env_values = true,
+        value_parser = clap::builder::FalseyValueParser::new(),
+        display_order = 104
+    )]
+    embed_hints: bool,
+    /// How long a model stays loaded that nobody needs. Forever if `None`.
+    #[arg(skip = Some(Settings::DEFAULT_IDLE))]
+    idle: Option<Duration>,
+    /// With the model it is, because another process can give the store vectors of another one.
     #[arg(skip)]
-    embedder: OnceLock<LocalEmbedder>,
+    embedder: Mutex<Option<(Model, Arc<LocalEmbedder>)>>,
     #[arg(skip)]
     reranker: OnceLock<LocalReranker>,
+    #[arg(skip)]
+    background: Mutex<Option<(String, EmbeddingWorker)>>,
+}
+
+/// What only the server lets its user choose.
+#[derive(Args)]
+pub struct ServerSettings {
+    /// Let a model read the best passages of every search and put them in order; slower. `memoryd models download
+    /// reranker` gets it first
+    #[arg(long)]
+    pub rerank: bool,
+    /// Minutes after which a model leaves the memory that nobody has needed, or never
+    #[arg(long, value_name = "MINUTES", value_parser = idle, default_value = "5")]
+    model_idle: Idle,
+}
+
+#[derive(Clone, Copy)]
+struct Idle(Option<Duration>);
+
+fn idle(text: &str) -> Result<Idle, String> {
+    if text == "never" {
+        return Ok(Idle(None));
+    }
+    let minutes: Option<f64> = text.parse().ok();
+    minutes
+        .and_then(|minutes| Duration::try_from_secs_f64(minutes * 60.0).ok())
+        .map(|idle| Idle(Some(idle)))
+        .ok_or_else(|| format!("{text:?} is neither a number of minutes nor never"))
+}
+
+/// Makes vectors as long as the store has those of its model. Another process may take them all away to put those of another
+/// model in their place, and must not find old ones there again.
+struct Faithful {
+    store: Weak<Store>,
+    embedder: Arc<LocalEmbedder>,
+}
+
+impl Faithful {
+    fn check(&self) -> Result<(), ModelError> {
+        let store = self.store.upgrade().ok_or("the store is closed")?;
+        match store.vector_model()? {
+            Some(model) if model == self.embedder.recipe().id => Ok(()),
+            _ => Err("the store has no vectors of this model any more".into()),
+        }
+    }
+}
+
+impl Embedder for Faithful {
+    fn model(&self) -> &str {
+        &self.embedder.recipe().id
+    }
+
+    fn embed_passages(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
+        self.check()?;
+        let vectors = self.embedder.embed_passages(texts)?;
+        self.check()?;
+        Ok(vectors)
+    }
+
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>, ModelError> {
+        Ok(self.embedder.embed_query(text)?)
+    }
+
+    fn min_similarity(&self) -> Option<f64> {
+        self.embedder.recipe().min_similarity
+    }
 }
 
 impl Models {
+    pub fn options(&self) -> Options {
+        Options::default().embed_hints(self.embed_hints)
+    }
+
+    pub fn for_server(self, settings: &ServerSettings) -> Self {
+        Self {
+            idle: settings.model_idle.0,
+            ..self
+        }
+    }
+
+    /// The program has nothing else to do while a model runs.
+    fn settings(&self) -> Settings {
+        Settings::dedicated().idle(self.idle)
+    }
+
+    /// Gives text its vectors in the background from now on, also what other processes store, if the store has vectors of a
+    /// model that is there. Has to be called again after a write, because the store may have got them since.
+    pub fn follow(&self, store: &Arc<Store>) {
+        let started = store.vector_model().and_then(|name| {
+            let mut background = lock(&self.background);
+            if background.as_ref().map(|(name, _)| name) == name.as_ref() {
+                return Ok(());
+            }
+            // Its model is not that of the store any more.
+            *background = None;
+            if let Some(name) = name
+                && let Some(embedder) = self.embedder_of(&name)?
+            {
+                let embedder = Arc::new(Faithful {
+                    store: Arc::downgrade(store),
+                    embedder,
+                });
+                let options = WorkerOptions::default();
+                let worker = EmbeddingWorker::start(Arc::clone(store), embedder, options);
+                *background = Some((name, worker));
+            }
+            Ok(())
+        });
+        if let Err(error) = started {
+            warn(&format!("new text is found by words only: {error}"));
+        }
+    }
+
+    /// Lets the background come to an end, so that what was stored last has its vectors too.
+    pub fn finish(&self) {
+        const PATIENCE: Duration = Duration::from_secs(30);
+        if let Some((_, worker)) = lock(&self.background).take() {
+            worker.wait_until_idle(PATIENCE);
+            if let Some(error) = worker.stop().last_error {
+                warn(&format!("some text is found by words only: {error}"));
+            }
+        }
+    }
+
     /// Gives a query the vector of its text, if the store has vectors of a model that is there.
     fn with_vector(&self, store: &Store, query: Query) -> memoryd::Result<Query> {
         if query.mode != Mode::Typeahead
@@ -138,7 +271,7 @@ impl Models {
     pub fn keep_up(&self, store: &Store, before: Option<&str>) {
         let Some(name) = before else { return };
         let embedded = self.embedder_of(name).and_then(|embedder| match embedder {
-            Some(embedder) => store.embed_pending(embedder),
+            Some(embedder) => store.embed_pending(&*embedder),
             None => Ok(0),
         });
         if let Err(error) = embedded {
@@ -149,7 +282,7 @@ impl Models {
     }
 
     /// `None` when the vectors come from somewhere else, or the model was not downloaded.
-    fn embedder_of(&self, name: &str) -> memoryd::Result<Option<&LocalEmbedder>> {
+    fn embedder_of(&self, name: &str) -> memoryd::Result<Option<Arc<LocalEmbedder>>> {
         let Some(model) = Model::with_vectors_of(name) else {
             return Ok(None);
         };
@@ -163,13 +296,18 @@ impl Models {
         self.embedder(model).map(Some)
     }
 
-    fn embedder(&self, model: Model) -> memoryd::Result<&LocalEmbedder> {
-        if let Some(loaded) = self.embedder.get() {
-            return Ok(loaded);
+    fn embedder(&self, model: Model) -> memoryd::Result<Arc<LocalEmbedder>> {
+        let mut embedder = lock(&self.embedder);
+        if let Some((loaded, embedder)) = &*embedder
+            && *loaded == model
+        {
+            return Ok(Arc::clone(embedder));
         }
         let folder = self.folder(model)?;
-        let loaded = LocalEmbedder::new(&folder, model, settings()).map_err(failed)?;
-        Ok(self.embedder.get_or_init(|| loaded))
+        let new = LocalEmbedder::new(&folder, model, self.settings()).map_err(failed)?;
+        let new = Arc::new(new);
+        *embedder = Some((model, Arc::clone(&new)));
+        Ok(new)
     }
 
     fn reranker(&self) -> memoryd::Result<&LocalReranker> {
@@ -177,7 +315,8 @@ impl Models {
             return Ok(loaded);
         }
         let folder = self.folder(Model::Reranker)?;
-        let loaded = LocalReranker::new(&folder, Model::Reranker, settings()).map_err(failed)?;
+        let loaded =
+            LocalReranker::new(&folder, Model::Reranker, self.settings()).map_err(failed)?;
         Ok(self.reranker.get_or_init(|| loaded))
     }
 
@@ -188,6 +327,10 @@ impl Models {
         }
         Ok(folder)
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn missing(model: Model, consequence: &str) -> String {
@@ -229,7 +372,7 @@ impl Embed {
             if self.replace && stored.is_some_and(|stored| stored != model) {
                 store.clear_vectors()?;
             }
-            let embedded = store.embed_pending(embedder)?;
+            let embedded = store.embed_pending(&*embedder)?;
             output.one(&Embedded { model, embedded }, |done| {
                 let plural = if embedded == 1 { "" } else { "s" };
                 format!("{embedded} passage{plural} embedded with {}\n", done.model)

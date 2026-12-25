@@ -10,7 +10,7 @@ use crate::failure::Failure;
 use crate::input;
 use crate::output::Output;
 use crate::render;
-use crate::store::{Location, open_existing};
+use crate::store::Location;
 
 /// Search documents, conversations and the graph
 ///
@@ -94,7 +94,7 @@ impl Search {
         let context = self.context;
         let mut others = Vec::new();
         for (name, path) in std::mem::take(&mut self.also) {
-            others.push((name, open_existing(&path)?));
+            others.push((name, location.open_other(&path)?));
         }
         let statistics = if self.shared_statistics {
             Statistics::Shared
@@ -176,12 +176,21 @@ impl Open {
 pub struct Show {
     /// Id of the source, as `memoryd sources` lists it
     source: String,
+    /// Only the turn of the conversation with this key, which `import-chat` gave it
+    #[arg(long)]
+    key: Option<String>,
 }
 
 impl Show {
     pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
         location.with(|store| {
             let source = store.source(&self.source)?;
+            if let Some(key) = &self.key {
+                let turn = store.turn(&self.source, key)?;
+                return output.list(std::slice::from_ref(&turn), |turns| {
+                    render::conversation(&source, turns)
+                });
+            }
             if source.kind == SourceKind::Document {
                 output.one(&store.document(&self.source)?, render::document)
             } else {

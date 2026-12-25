@@ -12,7 +12,7 @@ use rmcp::ServiceExt;
 use rmcp::service::ServerInitializeError;
 
 use crate::failure::{Failure, warn};
-use crate::models::Models;
+use crate::models::{Models, ServerSettings};
 use crate::store::{Location, close};
 use server::Server;
 
@@ -25,11 +25,8 @@ pub struct Mcp {
     /// Offer only the tools that do not change the store
     #[arg(long)]
     read_only: bool,
-    /// Let a model read the best passages of every search and put them in order; slower. `memoryd models download
-    /// reranker` gets it first
-    #[cfg(feature = "models")]
-    #[arg(long)]
-    rerank: bool,
+    #[command(flatten)]
+    models: ServerSettings,
 }
 
 impl Mcp {
@@ -41,7 +38,7 @@ impl Mcp {
         };
         warn(&format!("serving {}", location.absolute().display()));
         let store = Arc::new(store);
-        let result = self.serve(Arc::clone(&store), location.into_models());
+        let result = self.serve(&store, location.into_models());
         match Arc::into_inner(store) {
             Some(store) => close(store, result),
             None => result,
@@ -49,20 +46,27 @@ impl Mcp {
     }
 
     /// Returns when the connection has ended and no call is running any more.
-    fn serve(&self, store: Arc<Store>, models: Models) -> Result<(), Failure> {
-        #[cfg(feature = "models")]
-        let rerank = self.rerank;
-        #[cfg(not(feature = "models"))]
-        let rerank = false;
-        let server = Server::new(store, models, self.read_only, rerank);
+    fn serve(&self, store: &Arc<Store>, models: Models) -> Result<(), Failure> {
+        let models = Arc::new(models.for_server(&self.models));
+        if !self.read_only {
+            models.follow(store);
+        }
+        let server = Server::new(
+            Arc::clone(store),
+            Arc::clone(&models),
+            self.read_only,
+            self.models.rerank,
+        );
         // The runtime only moves messages; the store works on the threads of `spawn_blocking`. Dropping the runtime
         // waits for calls that are still running.
-        tokio::runtime::Builder::new_current_thread()
+        let served = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|error| Failure::file("runtime", &error))?
             .block_on(serve(server))
-            .map_err(|error| Failure::Failed(format!("the MCP connection failed: {error}")))
+            .map_err(|error| Failure::Failed(format!("the MCP connection failed: {error}")));
+        models.finish();
+        served
     }
 }
 

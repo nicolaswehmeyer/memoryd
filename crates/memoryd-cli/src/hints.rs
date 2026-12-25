@@ -14,6 +14,7 @@ use crate::store::Location;
 pub enum Hints {
     Put(Put),
     Pending(Pending),
+    Show(Show),
     Delete(Delete),
 }
 
@@ -43,6 +44,19 @@ pub struct Pending {
     limit: usize,
 }
 
+/// Show the hints of an item or a source
+#[derive(Args)]
+pub struct Show {
+    /// A reference, or the id of a source for those of the source as a whole
+    #[arg(value_name = "REF")]
+    target: String,
+}
+
+#[derive(Serialize)]
+pub struct Shown {
+    pub text: String,
+}
+
 /// Remove the hints of items or sources
 #[derive(Args)]
 pub struct Delete {
@@ -61,7 +75,7 @@ impl Hints {
         match self {
             Self::Put(put) => {
                 let hints: Vec<Hint> = Input::open(&put.file)?.json_lines()?;
-                location.with(|store| {
+                location.change_with(|store| {
                     let changed = store.put_hints(&hints)?;
                     output.one(&Written { changed }, |done| {
                         format!("{} new or changed\n", render::count(done.changed, "hint"))
@@ -79,10 +93,19 @@ impl Hints {
                     )
                 })
             }
+            Self::Show(show) => location.with(|store| {
+                let text = store.hint(&input::origin(&show.target))?;
+                let shown = text
+                    .map(|text| Shown { text })
+                    .ok_or_else(|| Failure::Failed(format!("{} has no hints", show.target)))?;
+                output.one(&shown, render::hint)
+            }),
             Self::Delete(delete) => {
                 let targets = delete.targets.iter().map(|target| input::origin(target));
                 let targets: Vec<Origin> = targets.collect();
-                location.with(|store| output.one(&store.delete_hints(&targets)?, render::deleted))
+                location.change_with(|store| {
+                    output.one(&store.delete_hints(&targets)?, render::deleted)
+                })
             }
         }
     }

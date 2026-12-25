@@ -356,7 +356,7 @@ pub fn stats(stats: &Stats) -> String {
     let languages: Vec<String> = stats
         .languages
         .iter()
-        .map(|language| format!("{language:?}").to_lowercase())
+        .map(|language| language.name().to_lowercase())
         .collect();
     let mut rows = vec![
         ("documents", stats.documents.to_string()),
@@ -382,6 +382,16 @@ pub fn stats(stats: &Stats) -> String {
         rows.into_iter()
             .map(|(name, value)| [(FAINT, name.to_owned()), (Style::new(), value)]),
     )
+}
+
+/// The words of a hint.
+pub fn hint(hint: &crate::hints::Shown) -> String {
+    let text = if hint.text.is_empty() {
+        "nothing to add"
+    } else {
+        &hint.text
+    };
+    clean(text) + "\n"
 }
 
 fn reference_to(entity: &str) -> String {
