@@ -113,7 +113,8 @@ ColumnWeights(
     author: float = ...,
     hints: float = ...,
 )
-Language = Literal["da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
+Language = Literal["auto", "da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
+DetectedLanguage(*, language: Language | None, passages: int)
 Stats(
     *,
     documents: int,
@@ -129,12 +130,16 @@ Stats(
     vector_dimension: int | None,
     vector_min_similarity: float | None,
     languages: list[Language],
+    detected: list[DetectedLanguage],
     typeahead: bool,
     passage_sizes: PassageSizes,
     schema_version: int,
     file_bytes: int,
 )
 ```
+
+`languages` is `["auto"]` by default: every text is analysed in the language it is written in. `Query.phrasings` asks
+the same question again in other words or languages; the best match with any of them counts.
 
 `Tuning`, `PassageSizes` and `ColumnWeights` are experimental and can change in any release. The passage sizes belong to
 the store: the option is used when the file is created, `set_passage_sizes` changes them later. `min_prefix_chars=None`
@@ -369,10 +374,12 @@ they are part of the text to embed. That is not recorded in the file, so open th
 ### Search
 
 ```python
+Phrasing(text: str, *, vector: Buffer | None = None)
 Query(
     text: str,
     *,
     vector: Buffer | None = None,
+    phrasings: Sequence[str | Phrasing] = (),
     mode: Mode = "ask",
     budget: int | None = ...,
     limit: int | None = ...,
@@ -586,8 +593,7 @@ together. So does the score `fused`, which places the hits among those of the ot
 
 With `"shared"` words are counted over all stores together, and the order is about that of a single store with
 everything in it. **But then the order of the hits of one store depends on what the others contain, and whoever sees
-them can learn how common a word is there. Use it only for stores that all readers of the result may read.** They need
-the same languages.
+them can learn how common a word is there. Use it only for stores that all readers of the result may read.**
 
 ### Vectors
 
@@ -705,9 +711,9 @@ hits = store.search_reranked(query, reranker, depth=50)
 ```python
 models() -> list[ModelInfo]
 has(model: ModelName, folder: str | PathLike[str] | None = None) -> bool
-download(model: ModelName, folder: str | PathLike[str] | None = None) -> None
+download(model: ModelName = "compact", folder: str | PathLike[str] | None = None) -> None
 LocalEmbedder(
-    model: ModelName,
+    model: ModelName = "compact",
     folder: str | PathLike[str] | None = None,
     *,
     threads: int | None = None,

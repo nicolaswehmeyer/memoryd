@@ -129,16 +129,17 @@ Within a store `collection` filters, by name or by prefix, where `/` separates t
 ## Text analysis
 
 - Lowercase, Unicode NFKD fold, accents of Latin and Greek letters removed.
-- Stemming through Snowball (`rust-stemmers`) for the store's configured languages; default English. A query term finds
-  its stem and, from six characters on, longer words that start with it. Those count half. Identifiers go to `exact`
-  unstemmed.
+- Stemming through Snowball (`rust-stemmers`) in the language of the passage, or of a sentence that is clearly in
+  another one. Stop words, letters and endings tell it. Words of the index carry their language, so a stem of one is
+  never taken for that of another, and a query looks for each word in all languages of the store. Without a stemmer a
+  word also finds others that differ in its last two letters. A query term finds its stem and, from six characters on,
+  longer words that start with it. Those count half. Identifiers go to `exact` unstemmed.
 - A turn that says `last week` or `two months ago` means days, counted from its own time. The index gets their dates as
   words, so that "May 2026" finds "repainted the hull last week" said on the 20th. Only what has one meaning is
   resolved: `next Friday` said on a Monday, `the last week` and `in two weeks` are left alone. The stored text is not
   changed.
 - In languages that write compounds as one word, a word also finds the compounds it is the first or the last part of, if
-  the other part is a word of the store or of the query. A compound of the query is found as two words. A passage is in
-  such a language when it has more of their stop words than of the others.
+  the other part is a word of the store or of the query. A compound of the query is found as two words.
 - In a store with German a query is looked up with `ü` and with `ue`, whichever it was typed with.
 - Stop words per language from a small built-in list; a query that consists only of stop words is searched by their
   stems.
@@ -161,7 +162,7 @@ Within a store `collection` filters, by name or by prefix, where `/` separates t
 4. **Recency**: the most recently updated sources, as a weak prior and, on request, as separate rows.
 5. **Dates**: when the query names a time, as in `on 8 June 2026`, `in March` or `two weeks ago`, passages from these
    days are preferred, and those of the following weeks a little, because things are told later than they happen. Names
-   of months and times counted from now are known in the languages of the store. Nothing is left out for its date; that
+   of months and times counted from now are known in the ten languages. Nothing is left out for its date; that
    is what the filter is for.
 6. **Neighbours**: the turns before and after a hit get a share of its score, half of it for a turn of 0 characters, a
    quarter for one of 200, and less for a longer one. A short answer such as "With a shrug." says little without
@@ -402,13 +403,13 @@ Rules for the API:
 - **Moving and deleting:** `export`, `import`, `backup`, `delete <source>`, `purge`.
 
 `--json` works on every command that prints a result. The store path comes from `--store`, `MEMORYD_STORE`, or
-`./memory.db`. Commands that write new data create the store; the others fail if it does not exist. The options of a
-store, such as its languages, are available in the library and the bindings only. `cli.md` describes every command.
+`./memory.db`. Commands that write new data create the store; the others fail if it does not exist. `cli.md` describes
+every command.
 
-A build with the feature `models` adds `models download`, `embed` and `search --rerank`. The crate `memoryd-models` has
+A build with the feature `models` adds `models download`, `embed` and `search --rerank`. Once a multilingual model was
+downloaded, stores get vectors of it. The crate `memoryd-models` has
 the models: one for English, three for many languages, and a reranker, all with eight-bit weights and run on the CPU by
-a runtime written in Rust. The first `embed` is the decision for a store: from then on its vectors are kept up to date
-and used.
+a runtime written in Rust.
 
 `memoryd mcp` is a Model Context Protocol server over stdio with the tools `memory_search`, `memory_open`,
 `memory_entity`, `memory_add`, `memory_observe` and `memory_forget`. Results with stored text state that it is data and

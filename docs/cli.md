@@ -11,10 +11,10 @@ are what the commands printed, in this order, on one store.
 - **Store.** `--store <FILE>`, else the variable `MEMORYD_STORE`, else `./memory.db`. `add`, `import-chat`, `observe`,
   `relation declare`, `entity put`, `import` and `mcp` create it; the other commands fail if it does not exist. While no
   command or server is running, the store is that one file.
-- **Languages.** The commands that create a store, except `import`, take `--languages <CODES>`, such as `de` or `de,en`,
-  else the variable `MEMORYD_LANGUAGES`, else English. An export brings its own. They only count for a new store. If the
-  store has others, a command with `--languages` ends with an error and stores nothing; with the variable it goes on and
-  says so on stderr. [`languages set`](#languages) changes them.
+- **Languages.** Every text is taken for the language it is written in. To allow only some, the commands that create a
+  store, except `import`, take `--languages <CODES>`, such as `de,en`, or the variable `MEMORYD_LANGUAGES`. An export
+  brings its own setting. If a store that exists has another one, a command with `--languages` ends with an error and
+  stores nothing; with the variable it goes on and says so on stderr. [`languages set`](#languages) changes it.
 - **Output.** Text for people by default, coloured only on a terminal and not when `NO_COLOR` is set. References such as
   `doc:work/pricing.md#0` can be pasted into `memoryd open`; quote them if they contain spaces. Times are UTC.
 - **JSON.** `--json` prints one JSON document on one line, or one per line for lists. See [JSON output](#json-output).
@@ -173,6 +173,7 @@ Arguments:
   <QUERY>  A question or keywords
 
 Options:
+      --phrasing <TEXT>              The same question in other words or another language; can be repeated, up to 7 times. The best match with any counts
       --mode <MODE>                  ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody asked for; typeahead: every word is the start of one, see `memoryd typeahead` [default: ask]
       --budget <CHARS>               Most characters of text to return, all hits together [default: 4000]
       --no-budget                    Cut no hit, however long they are together; without --limit the first ten
@@ -207,6 +208,11 @@ so that nothing comes back rather than something beside the point; higher values
 ```console
 $ memoryd search "card charge refunds" --min-evidence 0.9
 ```
+
+`--phrasing <TEXT>` asks the same question again, in other words or in another language, up to seven times. Every
+phrasing is searched on its own and has to be good enough on its own; the best match with any of them counts, and with
+`--json` the field `phrasing` says which one it was. A search takes as long as one for each. Words do not cross
+languages, so this is how a question reaches a note in another one without a model.
 
 A time in the question, such as `in March` or `two weeks ago`, is no filter: what is from then or from shortly after
 comes earlier.
@@ -310,12 +316,12 @@ The target is `{"item": "<reference>"}` or `{"source": "<id>"}`. An empty text s
 
 ### languages
 
-Shows and changes the languages of the store, whose words are found in all their forms. In Danish, Dutch, German,
-Norwegian and Swedish a compound is also found by its parts. A new store gets its languages from the command that
-creates it:
+Every passage is searched in the language it is written in, which its words tell. In ten languages a word is found in
+all its forms, and in Danish, Dutch, German, Norwegian and Swedish a compound also by its parts. In others, and where
+the language is not clear, words are found as they are written, and long ones with another ending as well.
 
 ```console
-$ memoryd --store notizen.db add notizen --languages de
+$ memoryd --store notizen.db add notizen
 added      garten.md  1 passage
 added      wohnung.md  1 passage
 ```
@@ -328,17 +334,25 @@ doc:wohnung.md#0  Wohnung  2026-03-01 09:00
   Der Mietvertrag läuft bis September. Die Kündigungsfrist beträgt drei Monate.
 ```
 
-`set` changes them and builds the text index again. Text, references, vectors and hints stay.
+```console
+$ memoryd --store notizen.db languages show
+auto  Automatic
+de    German     2 passages
+```
+
+`none` stands for passages in another language or in one that is not clear. A passage that tells nothing, such as a
+single name, counts as what comes before it in its document or conversation, and else as English.
+
+`set` restricts a store to some languages, for one in which the guess goes wrong. What does not tell its language is
+then in the first one. It builds the text index again; text, references, vectors and hints stay. Until it is done a
+search finds what it found before, and a write waits, but fails after ten seconds. `languages set auto` goes back, and
+`languages set none` does without stemming.
 
 ```console
 $ memoryd --store notizen.db languages set de en
-de  German
-en  English
+de  German   2 passages
+en  English  0 passages
 ```
-
-With 100,000 turns of about fifty words that took 7 seconds to German and 2 to English (measured once, not recorded).
-Until it is done a search finds what it found before, and a write waits, but fails after ten seconds.
-`languages set none` keeps words as they are written.
 
 `list` has every language there is. The name can be given instead of the code.
 
@@ -617,6 +631,11 @@ search by meaning, and let a model put the best hits into a better order. The mo
 cargo install --locked --git https://github.com/nicolaswehmeyer/memoryd memoryd-cli --features models
 ```
 
+`models download` is the only decision. Without a name it gets `compact`, 164 MB, which knows a hundred languages. From
+then on every store that a command creates has vectors. A store without any gets them with the next text if it has fewer
+than 2,000 passages; `embed` does it for a larger one, and the MCP server for any, in the background. `--words-only`, or
+the variable `MEMORYD_WORDS_ONLY`, leaves a store without vectors as it is.
+
 The default build has neither these commands nor any network code. In a build with the feature, `models download` is the
 only command that uses the network: it gets the files over HTTPS from huggingface.co and the hosts it redirects to, each
 at a fixed revision, and compares their checksums. Nothing of a store is sent. A proxy in the environment is used.
@@ -633,7 +652,7 @@ reranker      24 MB   cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, 
 
 For other languages than English there are three. `compact` is the one to choose for a new store: it finds nearly as
 much as `multilingual`, and on macOS and with musl it needs a good half of its memory. `static` needs less than a fifth
-of the memory of `multilingual`, is many times faster, and finds less.
+of the memory of `multilingual`, is many times faster, and finds less. `english` is never used unasked.
 [decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server lets go of a model that
 nobody has needed for five minutes, or for as long as `mcp --model-idle` says, and its memory goes back to the system.
 The models are kept in the cache folder of the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
@@ -652,7 +671,7 @@ $ memoryd search "paying again when the card was declined" --limit 1 --mode inje
 ```
 
 ```console
-$ memoryd embed
+$ memoryd embed --model english
 42 passages embedded with bge-small-en-v1.5@int8-ea104dac
 ```
 
@@ -704,7 +723,7 @@ The shapes are the types of the library, whose documentation describes every fie
 | `hints put` | one document | `{"changed"}` |
 | `hints pending` | one line per item | `PendingHint` |
 | `hints show` | one document | `{"text"}` |
-| `languages` | one line per language | `{"code", "name"}` |
+| `languages` | one line per language | `{"code", "name", "passages"}` |
 | `sources` | one line per source | `SourceInfo` |
 | `purge` | one document | `{"purged": true}` |
 | `stats`, `import`, `backup`, `export <FILE>`, `typeahead` | one document | `Stats` |

@@ -14,9 +14,10 @@ searched together.
 
 It is a memory layer you embed or run beside an agent: a Rust library, a command line tool with an MCP server, and
 packages for Python and Node.js. It stores text word for word, except for keys and tokens, which it replaces, and calls
-no language model when it writes. On the LoCoMo benchmark, a model that reads what memoryd returns with a small local
-embedding model reaches an accuracy of 0.786. Reading the memories of mem0 2.2.1, the same model reaches 0.780. That is
-a tie: the 95% interval of the difference is −0.014 to +0.027.
+no language model when it writes. Content can be in several languages at once; words alone do not cross them, so then
+use the [multilingual model](#languages). On the LoCoMo benchmark, a model that reads what memoryd returns with a small
+local embedding model reaches an accuracy of 0.786. Reading the memories of mem0 2.2.1, the same model reaches 0.780.
+That is a tie: the 95% interval of the difference is −0.014 to +0.027.
 
 | System | Accuracy on LoCoMo | Model calls to store | Median search |
 |---|---:|---:|---:|
@@ -121,32 +122,49 @@ The last command prints nothing, because no passage has enough of the question's
 "last week" resolves to, counted from the day it was said. The time of a document is that of its file, so yours will
 differ from the one shown.
 
-A new store takes its text for English. For another language say so with the command that creates it: every form of a
-word is then found, and in German, Dutch and the Scandinavian languages also a compound by its parts.
+Notes can be in any language, and in several in one store, without a setting:
 
 ```console
-$ echo '{"conversation": "chat", "role": "user", "text": "Der Mietvertrag läuft bis September."}' > chat-de.jsonl
-
-$ memoryd --store notizen.db import-chat chat-de.jsonl --languages de
+$ echo '{"conversation": "chat", "role": "user", "text": "Der Mietvertrag läuft bis September."}' | memoryd import-chat -
 added      chat  1 turn
 
-$ memoryd --store notizen.db search "Vertrag für die Miete" --context | tail -1
+$ memoryd search "Vertrag für die Miete" --context | tail -1
 user: Der Mietvertrag läuft bis September.
 ```
 
-`memoryd languages list` has the ten languages, `memoryd languages set de` changes a store that exists, and the variable
-`MEMORYD_LANGUAGES` sets them for every new store, also for that of the MCP server.
-
 By default a search matches words: "Where does Mira live now?" does not find "I moved to Quillhaven". A build with
-`--features models` also searches by meaning. The 35 MB model is downloaded once, by an explicit command:
+`--features models` also searches by meaning. One command gets a small model for a hundred languages, 164 MB, and is the
+only one that uses the network. From then on new stores have vectors without a further option:
 
 ```sh
 cargo install --locked --path crates/memoryd-cli --features models
-memoryd models download english
-memoryd embed
+memoryd models download
 ```
 
 See [docs/cli.md](docs/cli.md) for every command.
+
+## Languages
+
+memoryd tells the language of every passage by itself. In Danish, Dutch, English, French, German, Italian, Norwegian,
+Portuguese, Spanish and Swedish a question finds a word in all its forms, and in German, Dutch and the Scandinavian ones
+also inside a compound. In other languages it finds words as they are written, and long ones with another ending too.
+
+Words do not answer a German question from an English note. On 24 invented notes in English, German and Spanish in one
+store, this share of the questions has its answer among the first five hits:
+
+| | same language, other words | another language, no word in common | search, ms |
+|---|---:|---:|---:|
+| words | 0.29 | 0.00 | 0.2 |
+| words, the question also asked in the other languages | 1.00 | 1.00 | 0.7 |
+| words and the multilingual model `compact` | 1.00 | 1.00 | 1.2 |
+
+- **With several languages, use the multilingual model.** For context that nobody asked for, the strict search hardly
+  crosses languages with it: 2 of the 14 questions.
+- **Without a model, ask in several languages.** A search takes up to seven further phrasings of a question: `phrasings`
+  in the packages and in the MCP server, which tells the agent to translate, and `--phrasing` on the command line.
+
+The 21 questions were written for these few notes, and the phrasings by somebody who knew them. So the numbers show what
+is possible, and not how often it works. [All of them](docs/decisions.md#content-in-several-languages).
 
 ## In your code
 

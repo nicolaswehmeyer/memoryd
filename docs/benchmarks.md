@@ -333,6 +333,38 @@ of 5,000 passages a search takes up to half a millisecond longer. Storing takes 
 0.1.0 with a million passages of prose and 2.3 times in the worst case. The file is 11% larger with prose and 45% in the
 worst case. A store without such a language has neither cost.
 
+**The language of every passage.** Version 0.2.2 tells it by itself. The same prose, written once in English and once in
+German, and turn by turn in German, English and Spanish, p50 / p95 / p99 in milliseconds, compared with version 0.2.1 as
+it was told or, for the mixture, as it was by default:
+
+| passages | text | store | a noun | three nouns | eight nouns | storing, s | file, MiB |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 5,000 | English | 0.2.1, as English | 0.67 / 0.88 / 0.90 | 1.02 / 1.24 / 1.30 | 1.48 / 1.74 / 1.85 | 0.1 | 7 |
+|  |  | 0.2.2, automatic | 0.67 / 0.87 / 0.90 | 1.00 / 1.26 / 1.30 | 1.47 / 1.73 / 1.81 | 0.2 | 7 |
+| 5,000 | German | 0.2.1, as German | 0.58 / 0.72 / 0.76 | 0.91 / 1.06 / 1.08 | 1.33 / 1.67 / 1.79 | 0.4 | 8 |
+|  |  | 0.2.2, automatic | 0.59 / 0.73 / 0.77 | 0.93 / 1.07 / 1.14 | 1.37 / 1.73 / 1.83 | 0.4 | 10 |
+| 5,000 | German, English, Spanish | 0.2.1, as English | 0.21 / 0.59 / 0.64 | 0.64 / 0.78 / 0.82 | 0.59 / 0.99 / 1.07 | 0.2 | 8 |
+|  |  | 0.2.2, automatic | 0.42 / 0.66 / 0.71 | 0.90 / 1.00 / 1.04 | 1.30 / 1.65 / 1.70 | 0.3 | 7 |
+| 100,000 | English | 0.2.1, as English | 4.40 / 8.25 / 8.52 | 9.60 / 14.86 / 20.07 | 17.16 / 22.56 / 24.99 | 3.5 | 65 |
+|  |  | 0.2.2, automatic | 4.45 / 8.51 / 8.63 | 9.83 / 14.96 / 20.31 | 17.17 / 22.53 / 25.15 | 3.8 | 65 |
+| 100,000 | German | 0.2.1, as German | 1.55 / 3.16 / 3.57 | 3.72 / 5.86 / 6.51 | 6.91 / 9.63 / 11.14 | 8.6 | 81 |
+|  |  | 0.2.2, automatic | 1.56 / 3.17 / 3.46 | 3.79 / 5.85 / 6.61 | 7.02 / 9.79 / 11.24 | 9.5 | 83 |
+| 100,000 | German, English, Spanish | 0.2.1, as English | 0.84 / 2.07 / 3.25 | 1.49 / 4.18 / 5.23 | 2.57 / 5.56 / 6.82 | 4.1 | 66 |
+|  |  | 0.2.2, automatic | 1.35 / 2.21 / 3.31 | 2.56 / 4.98 / 6.06 | 4.95 / 7.39 / 8.73 | 6.7 | 70 |
+
+A store in English searches as fast as before, and its file has one page of 4 KiB more. Storing takes 5 to 15% longer,
+three to five microseconds for each passage, for reading its words once more. German text costs what it did when the
+store was told, and 10% more to store. In a mixture a search takes longer than in a store that took everything for
+English, because every word is looked up in three languages and compounds are found.
+
+What is found, on the development halves by words: nothing changes on LoCoMo, and with the default channels nothing on
+LongMemEval, question by question. With the lexical channel alone one question of LongMemEval has its evidence earlier.
+The questions in German, Spanish and French have the same numbers in a store that is told nothing as in one that is told
+its language: first / among five / injected 0.771 / 0.843 / 0.257, 0.900 / 0.950 / 0.600 and 0.850 / 0.900 / 0.500. By
+default, as English, version 0.2.1 had 0.600 / 0.757 / 0.114, 0.850 / 0.950 / 0.350 and 0.750 / 1.000 / 0.200 (measured
+once, not recorded). Its last 1.000 is among 16 notes and comes from words such as `de` and `la`, which it did not know
+as stop words. The results are in `bench/results/2026-12-25-version-0.2.2`.
+
 **Typeahead**, 20 hits, and what its index costs. The last two columns are the seconds to store the same text without
 the index and with it:
 
@@ -357,6 +389,7 @@ Several stores searched as one, and the local models, are compared in
 ```console
 $ cargo run --release -p memoryd-bench --features dense -- run --dense --half development
 $ cargo run --release -p memoryd-bench -- languages
+$ cargo run --release -p memoryd-bench --features models -- mixed --model compact --model multilingual --model static
 $ cargo run --release -p memoryd-bench -- federation --half development
 $ cargo run --release -p memoryd-bench --features dense -- federation --dense --half development
 $ cargo run --release -p memoryd-bench --features models -- models compact

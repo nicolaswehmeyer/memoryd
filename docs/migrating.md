@@ -393,6 +393,10 @@ Nothing in the store is lost or changes its reference, and vectors stay. What a 
 except that `inject` brings up more, see the [changelog](../CHANGELOG.md). In German, Dutch, Danish, Norwegian and
 Swedish it finds more.
 
+Version 0.2.2 does the same with stores of 0.2.0 and 0.2.1, to schema version 7, because it tells the language of every
+passage. A store that was set to English alone, which was the default, is then searched in all languages; `languages set
+en` restores that. Those versions refuse the file afterwards, and cannot read an export of version 0.2.2.
+
 `memoryd mcp --read-only` does not upgrade a store and ends with an error, because it promises not to write. From version
 0.2.1 `--no-upgrade` does the same for every command. A program can ask for it with `Options::upgrade(false)` in Rust,
 `upgrade: false` in Node.js and `Options(upgrade=False)` in Python.

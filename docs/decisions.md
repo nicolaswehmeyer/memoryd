@@ -717,7 +717,8 @@ optional package.
   after a forced collection and 486 without one, as another library in C.
 - **Threads** are bounded. An application gets half of the processors and at most four by default, the command line tool
   up to 16.
-- **One command downloads.** `models download` is asked for by name, from pinned revisions with checksums. A search or
+- **One command downloads.** `models download` gets `compact` unless another one is named, from pinned revisions with
+  checksums. From then on the command line tool uses it unasked, but never a model for English alone. A search or
   an import never starts a download, and a missing model is an error or a warning that names the command.
 - **The runtime is `rten`,** which is written in Rust, reads the published ONNX files and builds wherever the rest does.
   Passages per second and thread for `bge-small-en-v1.5`, measured on a busy machine and only good for comparing: `rten`
@@ -845,13 +846,59 @@ optional package.
   twice, so a growing log can be passed as a whole. Two identical turns in one log stay two turns. Turns without a time
   are always added.
 
+### Content in several languages
+
+- **Decision:** words are not translated. A question crosses languages with a multilingual model, or because it is asked
+  in several: `Query::phrasings` takes the same question up to seven more times. Each phrasing is searched on its own
+  and has to pass the gate on its own. A hit gets the best evidence, similarity and confidence of any, and nothing adds
+  up, so many weak matches make no good one. The time grows with the number of phrasings.
+- **Measured** on the 24 notes and 56 questions in `tests/fixtures/multilingual/mixed`, `mixed.txt` in the results. The
+  share with the answer among the first five for questions in the language of the note with other words (7) and in
+  another language without a word in common (14), the latter injected, the share of the 12 questions without an answer
+  for which something comes back when asked, and the time of a search with the vectors of the question, in milliseconds:
+
+  | | other words | other language | injected | for nothing | ms |
+  |---|---:|---:|---:|---:|---:|
+  | words | 0.286 | 0.000 | 0.000 | 0.333 | 0.2 |
+  | words, four phrasings | 1.000 | 1.000 | 0.929 | 0.417 | 0.6 |
+  | `compact` | 1.000 | 1.000 | 0.143 | 1.000 | 1.1 |
+  | `compact`, four phrasings | 1.000 | 1.000 | 0.929 | 1.000 | 4.1 |
+  | `multilingual` | 1.000 | 0.857 | 0.000 | 1.000 | 2.1 |
+  | `multilingual`, four phrasings | 1.000 | 1.000 | 1.000 | 1.000 | 8.2 |
+  | `static` | 0.857 | 0.929 | 0.000 | 1.000 | 0.3 |
+  | `static`, four phrasings | 1.000 | 1.000 | 0.929 | 1.000 | 1.0 |
+
+No way injects anything for a question without an answer. The 23 questions with the words, a compound, an identifier or
+a name of their note are all answered by words. The four phrasings are the question, its translations and one other
+wording, written by hand by somebody who knew the notes: they show what is possible, not how often it works.
+- **Alternatives:** the sum of the matches of all phrasings, which would let weak ones add up; one query with the words
+  of all of them, in which every phrasing makes the others look less complete.
+- **Limit:** context that nobody asked for has no model before it that translates, and vectors alone hardly pass the
+  strict gate. Hints in the other languages do.
+
 ### Languages
 
-- **Languages belong to the store**, because all processes must analyse text the same way. `Options::languages` is used
-  when the file is created, `set_languages` changes it later and builds the index again. With several languages every
-  distinct stem of a word is indexed. The command line tool stops when `--languages` names others than those of an
-  existing store, and with the variable `MEMORYD_LANGUAGES`, which is set once for many stores, it goes on with a note.
-  It never builds an index again unasked, because that takes seconds and changes what is found.
+- **Languages without a stemmer** find a word of more than four letters also by its start without the last two. Of 40
+  words with another ending than in ten Polish, Czech, Turkish and Finnish sentences each, that found 10, 9, 9 and 3 of
+  ten. An index of all pieces of three letters, which FTS5 offers, found 2, 0, 4 and 2 as whole words and takes 2.8
+  times the size of the text, where the index of words takes 0.5. Asked for 60% of the pieces it found 8, 9, 10 and 4,
+  with more wrong hits, for the same size. So there is none. Measured once, not recorded.
+
+- **Every passage has its language**, told by stop words, which count 2, or 1 with a capital, by letters that only some
+  languages have, and by endings. A language needs 2 points and 2 more than any other one, and a sentence in another
+  language than its passage needs 6. What is not clear follows the text before it in the same source, and else it is
+  English if nothing speaks against that, or not stemmed. The result is noted in the file. A wrong guess hides nothing:
+  the query looks for each word in all languages of the store, so a word always finds itself. Of 117,485 messages of
+  the English benchmarks about 390 were taken for something else, nearly all of them rightly (looked through once, not
+  recorded).
+- **Words in the index carry their language**, except English ones. So `casa` and `case` have nothing in common, and a
+  store in English is as large as before, but for one page of 4 KiB.
+- **The setting belongs to the store**, because all processes must analyse text the same way. `Options::languages` is
+  used when the file is created, `set_languages` changes it later and builds the index again. A list is a restriction. A
+  store that had English alone, the default until version 0.2.1, is set to `auto`. The command line tool stops when
+  `--languages` names others than those of an existing store, and with the variable `MEMORYD_LANGUAGES`, which is set
+  once for many stores, it goes on with a note. It never builds an index again unasked, because that takes seconds and
+  changes what is found.
 - **Ten languages** have a list of stop words: Danish, Dutch, English, French, German, Italian, Norwegian, Portuguese,
   Spanish, Swedish. Since version 0.2 the lists other than the English one have all articles, pronouns, prepositions,
   conjunctions, auxiliary and modal verbs and question words. A word such as `viel` or `soll` that no note has made half

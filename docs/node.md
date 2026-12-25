@@ -116,7 +116,7 @@ interface ColumnWeights {
   hints?: number
 }
 
-type Language = 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
+type Language = 'auto' | 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
 
 interface Stats {
   documents: number
@@ -132,12 +132,16 @@ interface Stats {
   vectorDimension?: number
   vectorMinSimilarity?: number
   languages: Array<Language>
+  detected: Array<{ language?: Language; passages: number }>
   typeahead: boolean
   passageSizes: Required<PassageSizes>
   schemaVersion: number
   fileBytes: number
 }
 ```
+
+`languages` is `['auto']` by default: every text is analysed in the language it is written in. `Query.phrasings` asks
+the same question again in other words or languages; the best match with any of them counts.
 
 What is left out has the default of the library. The values are not repeated here: those of `Tuning`, `Query.perSource`,
 `Fusion` and `ChannelWeights`, and how they were chosen, are in [benchmarks.md](benchmarks.md); the others are constants
@@ -386,6 +390,7 @@ are part of the text to embed. That is not recorded in the file, so open the sto
 interface Query {
   text: string
   vector?: Float32Array
+  phrasings?: Array<string | { text: string; vector?: Float32Array }>
   mode?: Mode
   budget?: number | null
   limit?: number
@@ -444,6 +449,7 @@ interface Hit {
   text: string
   truncated: boolean
   channels: Array<Channel>
+  phrasing?: number
   scores: Scores
 }
 
@@ -577,8 +583,7 @@ together. So does the score `fused`, which places the hits among those of the ot
 
 With `'shared'` words are counted over all stores together, and the order is about that of a single store with
 everything in it. **But then the order of the hits of one store depends on what the others contain, and whoever sees
-them can learn how common a word is there. Use it only for stores that all readers of the result may read.** They need
-the same languages.
+them can learn how common a word is there. Use it only for stores that all readers of the result may read.**
 
 ### Vectors
 
@@ -700,10 +705,10 @@ const hits = await store.searchReranked(query, reranker.score, 50)
 ```ts
 function models(): Array<{ name: Model; origin: string; bytes: number; vectorModel?: string }>
 function has(name: Model, folder?: string): Promise<boolean>
-function download(name: Model, folder?: string): Promise<void>
+function download(name?: Model, folder?: string): Promise<void>
 
 class LocalEmbedder {
-  constructor(name: Model, options?: { folder?: string; threads?: number; idle?: number | null })
+  constructor(name?: Model, options?: { folder?: string; threads?: number; idle?: number | null })
   static fromFiles(folder: string, recipe: Recipe, settings?: { threads?: number; idle?: number | null }): LocalEmbedder
   readonly model: string
   readonly minSimilarity: number | null

@@ -56,15 +56,14 @@ user: No, I stay with my sister.
 
 An assistant that knows a person has things nobody else may read. Two files keep them apart, and a search over both says
 which one a hit is from. The order of the hits of the shared store does not depend on what is in the private one; how
-many of them fit does, and so does their fused score. The languages are chosen when a store is created. In German a word
+many of them fit does, and so does their fused score. The language of every text is told by its words. In German a word
 also finds the compounds it is a part of, if the other part is a word of the store or the question too: `Miete` and
 `Vertrag` the `Mietvertrag`.
 
 ```python
-from memoryd import Federation, Hint, ItemOrigin, Options, Query, Store, Turn
+from memoryd import Federation, Hint, ItemOrigin, Query, Store, Turn
 
-german = Options(languages=["de"])
-with Store.open("family.db", german) as family, Store.open("mira.db", german) as mira:
+with Store.open("family.db") as family, Store.open("mira.db") as mira:
     family.put_turns("chat", [Turn("user", "Der Mietvertrag läuft bis September.", author="Olin", key="m-1")])
     mira.put_turns("chat", [Turn("user", "Ich will im Herbst ausziehen.", author="Mira", key="m-2")])
     # Words a program or a model found for this turn. They are searched and never shown.
@@ -89,17 +88,17 @@ family m-1 Der Mietvertrag läuft bis September.
 The same store from the command line and for an MCP client:
 
 ```sh
-memoryd --store family.db import-chat chat.jsonl --languages de
+memoryd --store family.db import-chat chat.jsonl
 memoryd --store family.db search "Vertrag für die Miete"
 memoryd --store family.db search "Kündigung" --also mira=mira.db
-claude mcp add --scope user --transport stdio family -- memoryd --store "$PWD/family.db" mcp --languages de
+claude mcp add --scope user --transport stdio family -- memoryd --store "$PWD/family.db" mcp
 ```
 
 Settings that make a difference for text that is not English:
 
 | Setting | For German notes and chats |
 |---|---|
-| `languages`, on the command line `--languages` | `["de"]`, or `["de", "en"]` when both occur. Without it words are stemmed as English and compounds are not found. |
+| `languages` | Nothing to set. A list such as `["de", "en"]` restricts a store in which the guess goes wrong. |
 | Hints | The largest gain there was for questions in other words, see [decisions.md](decisions.md#hints-are-a-column-of-the-index-and-never-part-of-a-result). |
 | Vectors | The model `compact`, or `static` where memory is scarce, in the background. Not `english`. |
 | `set_min_similarity` | Leave it to the model at first. With `multilingual` and short notes 0.85 instead of 0.875. |
@@ -107,6 +106,20 @@ Settings that make a difference for text that is not English:
 
 The same holds for the other languages with a stemmer; compounds are found in Danish, Dutch, German, Norwegian and
 Swedish. Measure on your own questions before you change a threshold: the values come from small invented notes.
+
+## Content in several languages
+
+One store can have notes in English, German and Spanish. Names, codes and identifiers find a note in any of them; other
+words only find notes in their own language. Two ways lead across:
+
+- **A multilingual model**, `compact` or `multilingual`, when somebody asks. In mode `inject` it hardly does: of 14
+  questions in another language than their note, `compact` brought up 2 and `multilingual` none.
+- **Phrasings**, where a model is in the loop anyway: it writes the question in the other languages, and
+  `Query("Wann muss ich zum Zahnarzt?", phrasings=["When is the dentist appointment?"])` finds the English note, in
+  both modes.
+
+Context that nobody asked for has no model before it that could translate. There [hints](cli.md#hints) in the other
+languages help, which are written when a note is stored.
 
 ## A support or sales assistant with a store for each customer
 

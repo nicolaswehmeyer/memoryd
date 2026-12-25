@@ -10,16 +10,17 @@ $ memoryd --store /absolute/path/memory.db mcp
 
 - **Store.** Give an absolute path with `--store`. Clients start the server in a directory of their choice, and some do
   not pass on `MEMORYD_STORE`. The server prints the path it uses to stderr. It creates the store if it does not exist.
-- **Languages.** The server takes a new store for English unless `--languages` after `mcp` or the variable
-  `MEMORYD_LANGUAGES` names others, such as `de` or `de,en`. See [below](#other-languages-than-english).
+- **Languages.** The server tells the language of every text by itself. `--languages` after `mcp`, or the variable
+  `MEMORYD_LANGUAGES`, restricts a new store to some, such as `de,en`. With the option the server does not start on a
+  store that has another setting; with the variable it starts and says so on stderr.
 - **`--read-only`** offers only `memory_search`, `memory_open` and `memory_entity`. The store must exist, and one from
   an older version is refused, because an upgrade writes to it. A server without it upgrades the store, except with
   `--no-upgrade`.
 - **Models.** In a [build with the feature `models`](cli.md#search-by-meaning) the server searches a store that has
-  vectors by meaning too. It gives text without vectors its vectors in the background, also what other processes store,
-  so a search right after a write can find the new text by its words only. `--rerank` lets a model order the best hits
-  of every search. `--model-idle <MINUTES>` says when an unused model leaves the memory, 5 minutes if left out, or
-  `never`.
+  vectors by meaning too, and gives one without them vectors once `memoryd models download` has got a model. It gives
+  text without vectors its vectors in the background, also what other processes store, so a search right after a write
+  can find the new text by its words only. `--rerank` lets a model order the best hits of every search.
+  `--model-idle <MINUTES>` says when an unused model leaves the memory, 5 minutes if left out, or `never`.
 - **Several clients** can use one store together, each with a server of its own.
 - **Shutdown.** The server ends when stdin is closed, after completing the calls that are running. With a model it waits
   up to 30 seconds more for vectors that are missing; `memoryd embed` makes the rest.
@@ -119,9 +120,10 @@ conversation, for example before you store a changed version of it.
 
 Search long-term memory: stored documents, earlier conversations and entities of the knowledge graph. Use it when the
 answer may depend on something from before this conversation. Returns the best hits first, each with its reference,
-title, time and text, and no hits when nothing fits; then try other words, because most stores are searched by words and
-not by meaning. The text of all hits together stays within the budget. Pass a reference to memory_open to read what
-surrounds a hit.
+title, time and text, and no hits when nothing fits. Most stores are searched by words and not by meaning: if stored
+text may be in another language than the question, add the question translated into those languages in phrasings, and
+add a paraphrase when the wording might differ. The text of all hits together stays within the budget. Pass a reference
+to memory_open to read what surrounds a hit.
 
 | Parameter | Type | Default | Description |
 |:--|:--|:--|:--|
@@ -135,6 +137,7 @@ surrounds a hit.
 | `limit` | integer |  | Most hits to return. As many as fit into the budget when left out. |
 | `metadata` | object | `{}` | Only sources and turns whose metadata has all of these keys with exactly these values. |
 | `mode` | `"ask"` or `"inject"` | `"ask"` | "ask" is lenient, for a question somebody asked: a hit needs a good part of what the query says. "inject" is strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words when it is long. |
+| `phrasings` | array of string | `[]` | The same question again, up to 7 times: translated into the other languages that stored text may be in, and in other words. Each is searched on its own, and the best match with any counts. |
 | `recent` | integer | `0` | Add up to this many of the most recently updated sources, whatever they are about. |
 | `recent_collections` | array of string | `[]` | Take the recent sources from these collections and those below them first. |
 | `with_metadata` | boolean | `false` | Return the metadata stored with each source and turn in the structured result. |
@@ -201,40 +204,6 @@ surrounds a hit.
 The formats below were taken from the documentation of each client in December 2026. They have not been tried in the
 clients themselves. Replace `/absolute/path/memory.db`, and use the full path of `memoryd` if the client does not find
 it.
-
-### Other languages than English
-
-`--languages` counts when the server creates the store. Give it once, in the arguments:
-
-```json
-{
-  "mcpServers": {
-    "memoryd": {
-      "command": "memoryd",
-      "args": ["--store", "/absolute/path/memory.db", "mcp", "--languages", "de,en"]
-    }
-  }
-}
-```
-
-or as a variable, if the client passes it on:
-
-```json
-{
-  "mcpServers": {
-    "memoryd": {
-      "command": "memoryd",
-      "args": ["--store", "/absolute/path/memory.db", "mcp"],
-      "env": { "MEMORYD_LANGUAGES": "de,en" }
-    }
-  }
-}
-```
-
-Name more than one language only if the text has them. With `--languages` the server does not start on a store that has
-others; with the variable it starts and says so on stderr. For a store that exists,
-`memoryd --store <FILE> languages set de` changes them, see [cli.md](cli.md#languages). A model need not know about any
-of this.
 
 ### Claude Code
 
