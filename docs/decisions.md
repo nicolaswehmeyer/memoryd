@@ -376,7 +376,8 @@ Numbers that explain a choice compare it with the search as it was then, so they
 - **Reason:** search by words brought up almost nothing in German, Spanish and French, and a lower gate for these languages
   looked like the answer. But the same gate separates well in English wherever texts are short. A long text has some of the
   words of any question by chance, a short one hardly. So the length decides and not the language.
-- **Measured** without vectors, some evidence brought back / unrelated questions left alone:
+- **Measured** without vectors, some evidence brought back / unrelated questions left alone. `inject-gates.txt` in the
+  results has more alternatives:
 
   | | LongMemEval | LoCoMo |
   |---|---|---|
@@ -385,7 +386,7 @@ Numbers that explain a choice compare it with the search as it was then, so they
   | 0.6 up to 90 words | 0.506 / 0.945 | 0.350 / 0.994 |
   | 0.6 and two terms for all | 0.519 / 0.865 | 0.328 / 0.994 |
 
-  With all changes of version 0.2 together, the share of the questions answered unasked by words rises from 0.086 to 0.300
+  With all changes of version 0.2 together, the share of the questions answered unasked by words rises from 0.086 to 0.257
   in German, 0.150 to 0.600 in Spanish and 0.150 to 0.500 in French. None of the 50 unanswerable ones brings anything up,
   before or after.
 
@@ -551,9 +552,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
   empty hint says that there is nothing to add, so that `pending_hints` does not hand out the item again.
 - **Vectors** are made without them unless a store is opened with `Options::embed_hints`. Then a passage whose hints
   change is pending again and keeps its old vector until there is a new one.
-- **Cost:** writing a hint writes the index entry of the whole passage again, with what was there overwritten: 1.3 ms for
-  each in a store of 5,000 passages, 1.8 ms with 100,000 and 2.8 ms with a million, 1,000 in a call. Next to a model that
-  thinks of them this is little; for a large store it is work for the background.
+- **Cost:** writing a hint writes the index entry of the whole passage again, with what was there overwritten: 1.4 ms
+  for each in a store of 5,000 passages, 2.8 ms with 100,000 and 4.4 ms with a million, a hundred in a call. Next to a
+  model that thinks of them this is little; for a large store it is work for the background.
 - **Alternatives:** a second index, which costs two queries for each word and needs its own rules for merging; hints in the
   text, which would show them; keywords in `metadata`, which is not searched.
 - **Measured** on the 100 German questions in `tests/fixtures/multilingual`, by words, as first hit / among five / injected
@@ -561,8 +562,8 @@ Numbers that explain a choice compare it with the search as it was then, so they
 
   | | first | among 5 | injected | for nothing |
   |---|---:|---:|---:|---:|
-  | no hints | 0.814 | 0.900 | 0.300 | 0.000 |
-  | written from the passages alone | 0.971 | 1.000 | 0.729 | 0.000 |
+  | no hints | 0.771 | 0.843 | 0.257 | 0.000 |
+  | written from the passages alone | 0.929 | 0.986 | 0.729 | 0.000 |
   | written with the questions in mind | 0.971 | 0.986 | 0.843 | 0.000 |
 
   The hints of the second row are up to eight keywords and two questions for each passage, by somebody who had not seen
@@ -593,7 +594,7 @@ Numbers that explain a choice compare it with the search as it was then, so they
   | one store | 0.831 / 0.832 / 0.700 / 0.809 | 0.800 / 0.694 / 0.577 / 0.780 |
   | separate | 0.819 / 0.839 / 0.705 / 0.807 | 0.801 / 0.703 / 0.576 / 0.785 |
   | shared | 0.831 / 0.832 / 0.700 / 0.809 | 0.800 / 0.694 / 0.577 / 0.780 |
-  | every best passage equal | 0.764 / 0.773 / 0.615 / 0.751 | 0.774 / 0.666 / 0.486 / 0.766 |
+  | every best passage equal, measured once with an earlier state and not recorded | 0.764 / 0.773 / 0.615 / 0.751 | 0.774 / 0.666 / 0.486 / 0.766 |
 
   With one session of ten in the second store, separate has 0.806 / 0.814 / 0.688 / 0.785 on LongMemEval, the largest loss
   that was measured. `memoryd-bench federation` repeats this, also with vectors.
@@ -621,9 +622,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
 - **Alternatives:** the starts of stems in the main index, which has no entry for `happier` that starts with `happie`; a
   prefix index for the main table, which every store would pay for; no prefix index, with which two letters took 13 ms in
   100,000 passages and 134 ms in a million.
-- **Cost**, measured with generated text: the file gets 17 to 27% larger, more with short texts, and storing takes about
-  twice as long, 0.1 to 0.2 ms more for each passage. With a million passages a word and the start of another take 2 ms
-  at the median and 22 ms in one of a hundred cases. `benchmarks.md` has the times.
+- **Cost**, measured with generated text: the file gets 17 to 27% larger, more with short texts, and storing takes 2.0
+  to 2.4 times as long. With a million passages a word and the start of another take 3 ms at the median and 32 ms in one
+  of a hundred cases. `benchmarks.md` has the times.
 
 ### A turn can have an id of the caller
 
@@ -653,8 +654,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
   match as listing it; keeping all lengths in memory.
 - **Limits:** phrases of several words, and words outside of ASCII after folding, still go the old way, because FTS5 splits
   some of them where this crate does not.
-- **Results are the same:** the order for 700 generated queries in each of three stores differs in no hit for 5,000
-  passages and in a few near ties for more, where the old way had lost digits. `benchmarks.md` has the times.
+- **Results are the same,** apart from ties. Of 1,600 generated queries 13 return hits with equal scores in another
+  order with 5,000 passages, and 1 with 100,000, where the old way had lost digits. The first hit is always the same.
+  This was measured once and is not recorded. `benchmarks.md` has the times.
 
 ## Details
 
@@ -667,9 +669,35 @@ optional package.
 
 - **Off by default.** The feature `models` brings about 85 more crates and doubles the program from 11 to 21 MB. The
   default build stays without network code, and a test compares what is compiled in.
-- **A model is loaded on first use and let go after five idle minutes,** or another time or never. On macOS the memory is
-  marked as reclaimable then: the system takes it back when it is needed, and until that happens the process still seems
-  to have most of it.
+- **A model is loaded on first use and let go after five idle minutes,** or another time or never.
+- **Its memory goes back to the system,** in the command line tool and the packages by themselves, and in a program with
+  the crate if it uses the `ReleasingAllocator`. Freeing a model is not enough: the allocator of macOS keeps blocks of
+  many megabytes for the next one that asks, and loading a model again asks for other sizes. It has no call that gives
+  them back: `malloc_zone_pressure_relief` returned nothing. So blocks from 64 KiB on are memory mappings of their own,
+  which end when they are freed. With glibc the crate also calls `malloc_trim`, whatever the allocator. The time to load
+  and to use a model does not change.
+
+  Footprint of the process in MiB, loaded → after letting go for the first time, and the most after letting go in 50 rounds
+  of loading and letting go. Before, it has 1 to 2. `memory.jsonl` in the results of version 0.2 has more.
+
+  | | `english` | `multilingual` | `compact` | `static` | `reranker` |
+  |---|---:|---:|---:|---:|---:|
+  | macOS, `ReleasingAllocator` | 71 → 13, 15 | 443 → 91, 91 | 252 → 48, 48 | 79 → 13, 14 | 48 → 11, 12 |
+  | macOS, allocator of the system | 113 → 113, 146 | 596 → 92, 737 | 457 → 457, 1390 | 137 → 137, 666 | 81 → 81, 109 |
+  | Linux with glibc, `ReleasingAllocator` | 71 → 9, 10 | 425 → 9, 10 | 481 → 9, 9 | 96 → 7, 8 | 49 → 8, 9 |
+  | Linux with glibc, allocator of the system | 82 → 29, 45 | 434 → 33, 61 | 364 → 30, 71 | 101 → 7, 8 | 62 → 27, 33 |
+  | Linux with musl, either | 65 → 5, 6 | 421 → 8, 11 | 223 → 10, 11 | 78 → 5, 5 | 44 → 5, 6 |
+
+  The MCP server of the command line tool had 4 MiB before the first question, 250 with `compact` and 46 after five idle
+  minutes, the second time 251 and 42. In Node.js and Python the packages come back to within 10 to 50 MiB of where they
+  were, and with `multilingual` to 90 the first time. These were measured once on macOS and are not recorded. Windows
+  was not measured. Its allocator gives blocks from about 1 MiB on back by itself, and a test of the crate checks that
+  it does.
+- **Alternatives for the memory:** a process of its own for the model, which ends when it is idle and leaves nothing. It
+  would save the last 10 to 50 MiB and needs a program to start, which a library does not have, a protocol, and a copy
+  of every text. Mapping the file of the model: `rten` copies the weights of an ONNX file anyway and packs them once
+  more, and the tokenizer of `multilingual` alone takes 335 MiB (measured once). The allocator mimalloc: 7 to 28 MiB
+  after a forced collection and 486 without one, as another library in C.
 - **Threads** are bounded. An application gets half of the processors and at most four by default, the command line tool
   up to 16.
 - **One command downloads.** `models download` is asked for by name, from pinned revisions with checksums. A search or
@@ -701,31 +729,34 @@ optional package.
 
   The first five are too close to call. `bge-small-en-v1.5` is small, widely used, and a plain BERT that one small
   runtime can run together with the other two.
-- **Two smaller multilingual models** came with version 0.2. Measured on an Apple M5 Ultra with four threads, memory with
-  the model loaded, and the merged search on the development halves and on the German questions of
+- **Two smaller multilingual models** came with version 0.2. Measured on an Apple M5 Ultra with four threads, the memory
+  of the process with the model loaded, and the merged search on the development halves and on the German questions of
   `tests/fixtures/multilingual`:
 
   | | `multilingual` | `compact` | `static` |
   |---|---:|---:|---:|
   | model | multilingual-e5-small | bekko-embedding-v1-a8m | bekko-static-embedding-v1, 256 dimensions |
-  | download, MB | 136 | 165 | 58 |
-  | memory, MB | 479 | 332 | 87 |
-  | short passages per second | 606 | 612 | 35,382 |
-  | a question, ms | 1.35 | 0.82 | 0.06 |
+  | download, MB | 135 | 164 | 57 |
+  | memory, MiB | 443 | 252 | 79 |
+  | short passages per second | 406 | 480 | 29,767 |
+  | a question, ms | 1.84 | 0.84 | 0.06 |
   | LongMemEval: sessions / share@10 / nDCG@10 / in 4000 | 0.903 / 0.855 / 0.726 / 0.838 | 0.895 / 0.860 / 0.717 / 0.840 | 0.882 / 0.861 / 0.713 / 0.842 |
   | LoCoMo, the same | 0.823 / 0.750 / 0.608 / 0.831 | 0.817 / 0.756 / 0.613 / 0.838 | 0.772 / 0.676 / 0.538 / 0.780 |
-  | German: first / among 5 | 0.886 / 0.971 | 0.886 / 0.957 | 0.829 / 0.971 |
+  | German: first / among 5 | 0.857 / 0.971 | 0.857 / 0.957 | 0.814 / 0.971 |
 
   Without vectors LongMemEval has 0.831 / 0.832 / 0.700 / 0.809, LoCoMo 0.800 / 0.694 / 0.577 / 0.780, and the German
-  questions 0.814 / 0.900. So `compact` finds as much as `multilingual` with less memory and is the one to choose for a new
-  store in several languages. `static` is for an application that must stay small: it helps with documents and long
-  texts, and harms the order of short turns of people who know each other. For English alone `english` needs 89 MB and is
-  the best of them on LongMemEval. Of the eight-bit versions of `compact` only the default one runs in `rten`, and 512
-  dimensions of `static` found no more than 256 on the notes.
-- **The thresholds for injection** are 0.875, 0.52 and 0.53. They keep 92 to 94% of the unrelated questions silent
-  on LongMemEval, 99% on LoCoMo, and all but at most one of the 50 unanswerable questions of the notes. For `multilingual`
-  0.85 is better in a store of short notes: it answers 0.700 of the German questions unasked instead of 0.429 and none of the
-  unanswerable ones, but on the long English texts of LongMemEval it speaks up for a quarter of the unrelated questions.
+  questions 0.771 / 0.843. So `compact` finds nearly as much as `multilingual` with less memory and is the one to choose
+  for a new store in several languages. `static` is for an application that must stay small: it helps with documents and
+  long texts, and harms the order of short turns of people who know each other. For English alone `english` needs 71 MiB
+  and is the best of them on LongMemEval. The file of `compact` is the one its authors recommend: its table of words,
+  three quarters of the file, has eight-bit numbers, and its network has full ones. Their versions with eight bits
+  everywhere do not run in `rten`, and 512 dimensions of `static` found no more than 256 on the notes; both were tried
+  once and not recorded.
+- **The thresholds for injection** of the last three are 0.875, 0.52 and 0.53. They keep 0.925 to 0.940 of the unrelated
+  questions silent on LongMemEval, 0.986 to 0.993 on LoCoMo, and all but at most one of the 50 unanswerable questions of
+  the notes. For `multilingual` 0.85 is better in a store of short notes: it answers 0.686 of the German questions
+  unasked instead of 0.400 and none of the unanswerable ones. On the long English texts of LongMemEval it speaks up for
+  a quarter of the unrelated questions (measured once, not recorded).
 - **The multilingual model** is `multilingual-e5-small`, for the same reason. On the German and Spanish notes in
   `tests/fixtures/languages`, 16 questions share no word with their answer. The search by words finds none of these
   answers among the first three, with the English model it is 7, with the multilingual one all 16. The 12 questions that

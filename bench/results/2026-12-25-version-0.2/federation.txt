@@ -30,11 +30,11 @@
 | stores | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any |
 |---|---:|---:|---:|---:|---:|
 | one | 0.920 | 0.875 | 0.725 | 0.850 | 0.456 |
-| every other session, separate numbers | 0.903 | 0.877 | 0.727 | 0.852 | 0.460 |
+| every other session, separate numbers | 0.907 | 0.877 | 0.726 | 0.853 | 0.460 |
 | every other session, shared numbers | 0.920 | 0.874 | 0.725 | 0.853 | 0.456 |
-| one session of ten, separate numbers | 0.907 | 0.877 | 0.722 | 0.851 | 0.439 |
+| one session of ten, separate numbers | 0.907 | 0.873 | 0.724 | 0.849 | 0.439 |
 | one session of ten, shared numbers | 0.920 | 0.873 | 0.724 | 0.847 | 0.456 |
-| one turn of three, separate numbers | 0.899 | 0.891 | 0.720 | 0.866 | 0.473 |
+| one turn of three, separate numbers | 0.899 | 0.891 | 0.724 | 0.866 | 0.473 |
 | one turn of three, shared numbers | 0.911 | 0.891 | 0.729 | 0.859 | 0.456 |
 
 ### locomo
@@ -42,9 +42,9 @@
 | stores | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any |
 |---|---:|---:|---:|---:|---:|
 | one | 0.825 | 0.760 | 0.610 | 0.852 | 0.333 |
-| every other session, separate numbers | 0.825 | 0.766 | 0.610 | 0.856 | 0.341 |
+| every other session, separate numbers | 0.831 | 0.767 | 0.611 | 0.857 | 0.341 |
 | every other session, shared numbers | 0.831 | 0.771 | 0.615 | 0.858 | 0.333 |
-| one session of ten, separate numbers | 0.828 | 0.754 | 0.604 | 0.847 | 0.335 |
+| one session of ten, separate numbers | 0.826 | 0.755 | 0.605 | 0.849 | 0.335 |
 | one session of ten, shared numbers | 0.826 | 0.759 | 0.610 | 0.851 | 0.333 |
-| one turn of three, separate numbers | 0.821 | 0.740 | 0.595 | 0.837 | 0.337 |
+| one turn of three, separate numbers | 0.821 | 0.741 | 0.595 | 0.840 | 0.337 |
 | one turn of three, shared numbers | 0.818 | 0.745 | 0.598 | 0.844 | 0.333 |

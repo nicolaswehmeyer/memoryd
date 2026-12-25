@@ -26,20 +26,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-| Model | Languages | Download | Memory | Short passages per second | A question |
-|---|---|---:|---:|---:|---:|
-| `English` | English | 35 MB | 89 MB | 394 | 1.7 ms |
-| `Multilingual` | about 100 | 136 MB | 479 MB | 606 | 1.4 ms |
-| `Compact` | about 100 | 165 MB | 332 MB | 612 | 0.8 ms |
-| `Static` | 40 | 58 MB | 87 MB | 35,382 | 0.06 ms |
+| Model | Languages | Download | Memory | after letting go | Short passages per second | A question |
+|---|---|---:|---:|---:|---:|---:|
+| `English` | English | 35 MB | 71 MiB | 15 MiB | 391 | 2.44 ms |
+| `Multilingual` | about 100 | 135 MB | 443 MiB | 91 MiB | 406 | 1.84 ms |
+| `Compact` | about 100 | 164 MB | 252 MiB | 48 MiB | 480 | 0.84 ms |
+| `Static` | 40 | 57 MB | 79 MiB | 14 MiB | 29,767 | 0.06 ms |
 
-Measured with four threads on an Apple M5 Ultra with passages of about 45 words; the memory is that of a process that does
-nothing else. `docs/decisions.md` in the repository compares what they find.
+Measured with four threads on an Apple M5 Ultra with passages of about 45 words, in a process that does nothing else and
+uses the `ReleasingAllocator`. The memory after letting go is the most in 50 rounds. On Linux with musl everything takes
+a little longer and `Static` several times as long. `docs/decisions.md` in the repository compares what the models find.
 
 - **For a desktop application:** `Compact`, or `Static` where memory is scarce, with `Settings::default()`: at most four
-  threads, and the model goes after five idle minutes. The system may count its memory as part of the process until it
-  needs it for something else.
-- **For a server:** `Compact` with `Settings::dedicated()`: up to 16 threads, and the model stays. For English alone `English`.
+  threads, and the model goes after five idle minutes.
+- **For a server:** `Compact` with `Settings::dedicated()`: up to 16 threads, and the model stays. For English alone
+  `English`.
+
+## Memory
+
+A model that was let go is freed, but most allocators keep blocks of this size for later. That of macOS keeps them all, and
+a process that loads a model again and again grows to several times its size. What a library allocates is up to the
+program, so say in your program that large blocks go back to the system when they are freed:
+
+```rust
+#[global_allocator]
+static ALLOCATOR: memoryd_models::ReleasingAllocator = memoryd_models::ReleasingAllocator;
+```
 
 The features `download` and `memoryd` are on by default. Without the first there is no network code, without the second no
 part of the library. Needs Rust 1.89 and a C compiler, the latter for the encryption of the download.

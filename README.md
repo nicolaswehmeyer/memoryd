@@ -59,8 +59,8 @@ setup of each system, all results, where memoryd loses, and the commands to repe
   was found in, and an older fact stays in the history when a newer one replaces it.
 - **It runs offline.** Keyword (BM25) search, "by words" in these documents, needs no model. The optional models for
   semantic (vector) search, "by meaning", and for reranking run on the CPU of the same machine.
-- **Keyword search stays fast in large stores.** With a million passages, a question of three words takes 34.7 ms, and
-  311 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 63.2 ms.
+- **Keyword search stays fast in large stores.** With a million passages, a question of three words takes 11.9 ms, and
+  306 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 40.1 ms.
 - **There is nothing to operate.** No server, no vector database, no queue. A store is one file, and several processes
   can use it at once.
 - **Deleting removes the text**, its index entries, its vectors and the facts found in it, and overwrites them in the
@@ -315,19 +315,19 @@ bge-small and 0.806 with the reranker, and mem0 reaches 0.776. On this sample no
 LongMemory and Basic Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not
 measured.
 
-**Speed** with a million passages of generated text, for a question of three words, on an Apple M5 Ultra with 30 cores
-and 96 GiB:
+**Speed** of version 0.2 with a million passages of generated text, for a question of three words, on an Apple M5 Ultra
+with 30 cores and 96 GiB:
 
 | Search | Median, ms | p95, ms | Median with the question embedded, ms |
 | --- | ---: | ---: | ---: |
-| plain FTS5 | 311 | 479 | no model |
-| memoryd, words only | 34.7 | 167 | no model |
-| memoryd with a vector | 47.9 | 182 | 63.2 |
-| memoryd with a vector and the reranker | 255 | 358 | 270 |
+| plain FTS5 | 306 | 479 | no model |
+| memoryd, words only | 11.9 | 60.3 | no model |
+| memoryd with a vector | 24.8 | 71.9 | 40.1 |
+| memoryd with a vector and the reranker | 215 | 243 | 230 |
 
 The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast:
-24,300 passages per second against 10,300 for documents and 9,100 for conversations, both without vectors. On the CPU,
-bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,204, or 3,164 with vectors. In
+24,200 passages per second against 10,200 for documents and 9,100 for conversations, both without vectors. On the CPU,
+bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,206, or 3,166 with vectors. In
 the small stores of the two benchmarks FTS5 also searches faster. See [docs/benchmarks.md](docs/benchmarks.md) for other
 sizes, the metrics and the tuning.
 

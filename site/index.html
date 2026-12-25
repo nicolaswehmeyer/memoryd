@@ -188,7 +188,7 @@
 <dt>It runs offline</dt>
 <dd>Keyword (BM25) search, “by words” on this page, needs no model. The optional models for semantic (vector) search, “by meaning”, and for reranking run on the CPU of the same machine.</dd>
 <dt>Keyword search stays fast in large stores</dt>
-<dd>With a million passages, a question of three words takes 34.7 ms, and 311 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 63.2 ms.</dd>
+<dd>With a million passages, a question of three words takes 11.9 ms, and 306 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 40.1 ms.</dd>
 <dt>There is nothing to operate</dt>
 <dd>No server, no vector database, no queue. A store is one file, and several processes can use it at once.</dd>
 <dt>The interfaces are familiar</dt>
@@ -636,7 +636,7 @@ m.close()</code></pre>
 <p>On LoCoMo a stricter judge gives 0.607 for memoryd with bge-small and 0.610 for mem0, again a tie. The settings of memoryd were chosen on half of these questions; there it is 0.019 behind mem0, and on the other half 0.033 ahead. On a sample of 98 questions of LongMemEval memoryd (<code>4906079</code>) reaches 0.704 with words only, 0.755 with bge-small and 0.806 with the reranker, and mem0 reaches 0.776. On this sample no difference from mem0 is significant. LongMemory and Basic Memory ran on 150 of the 500 histories of LongMemEval, qmd on none. Graphiti and Letta were not measured.</p>
 <div class="table" role="group" aria-labelledby="t-speed" tabindex="0">
   <table>
-    <caption><span id="t-speed">A question of three words, a million passages of generated text</span></caption>
+    <caption><span id="t-speed">Version 0.2, a question of three words, a million passages of generated text</span></caption>
     <thead>
       <tr>
         <th scope="col">System</th>
@@ -648,32 +648,32 @@ m.close()</code></pre>
     <tbody>
       <tr>
         <th scope="row">plain FTS5</th>
-        <td>311</td>
+        <td>306</td>
         <td>479</td>
         <td>no model</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd, words only</th>
-        <td>34.7</td>
-        <td>167</td>
+        <td>11.9</td>
+        <td>60.3</td>
         <td>no model</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd with a vector</th>
-        <td>47.9</td>
-        <td>182</td>
-        <td>63.2</td>
+        <td>24.8</td>
+        <td>71.9</td>
+        <td>40.1</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd with a vector and the reranker</th>
-        <td>255</td>
-        <td>358</td>
-        <td>270</td>
+        <td>215</td>
+        <td>243</td>
+        <td>230</td>
       </tr>
     </tbody>
   </table>
 </div>
-<p class="note">On an Apple M5 Ultra with 30 cores and 96 GiB. The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast: 24,300 passages per second against 10,300 for documents and 9,100 for conversations, both without vectors. On the CPU, bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,204, or 3,164 with vectors. In the small stores of the two benchmarks FTS5 also searches faster.</p>
+<p class="note">On an Apple M5 Ultra with 30 cores and 96 GiB. The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast: 24,200 passages per second against 10,200 for documents and 9,100 for conversations, both without vectors. On the CPU, bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,206, or 3,166 with vectors. In the small stores of the two benchmarks FTS5 also searches faster.</p>
 <p><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md">Benchmarks</a> has other sizes, the metrics and the tuning, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md">the comparison</a> every system and question type.</p>
   </div>
 </section>

@@ -1,0 +1,17 @@
+# Alternatives to the gate for injection
+
+By words, on the development halves, with a state between e1be3974fe and version 0.2. An empty cell: no gate of its own for
+short passages.
+
+| `inject_gate` | `inject_gate_short` | `short_passage` | `inject_min_terms` | LongMemEval: some evidence | nothing for an unrelated question | LoCoMo: some evidence | nothing for an unrelated question |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.75 |  |  | 1 | 0.367 | 0.983 | 0.243 | 1.000 |
+| 0.75 | 0.6 | 40 | 1 | 0.384 | 0.975 | 0.295 | 0.995 |
+| 0.75 | 0.6 | 60 | 1 | 0.456 | 0.962 | 0.333 | 0.994 |
+| 0.75 | 0.6 | 90 | 1 | 0.506 | 0.945 | 0.350 | 0.994 |
+| 0.75 | 0.6 | 120 | 1 | 0.515 | 0.920 | 0.350 | 0.994 |
+| 0.75 | 0.65 | 60 | 1 | 0.426 | 0.970 | 0.310 | 0.997 |
+| 0.6 |  |  | 2 | 0.519 | 0.865 | 0.328 | 0.994 |
+| 0.6 |  |  | 3 | 0.489 | 0.890 | 0.237 | 0.997 |
+| 0.5 |  |  | 3 | 0.591 | 0.785 | 0.285 | 0.994 |
+| 0.67 |  |  | 2 | 0.464 | 0.920 | 0.283 | 1.000 |
