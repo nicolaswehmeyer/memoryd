@@ -30,7 +30,7 @@ sha2 = "0.11"
 # The error enum.
 thiserror = "2.0"
 # Splits text the way each model was trained. `fancy-regex` is the regular expression engine without C code.
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 # Downloads the models over HTTPS.
 ureq = { version = "3.6", optional = true }
 
