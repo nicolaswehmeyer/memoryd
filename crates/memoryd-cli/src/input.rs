@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use memoryd::{Origin, Reference, Timestamp};
@@ -98,6 +98,15 @@ pub fn origin(text: &str) -> Origin {
         }
         _ => Origin::Source(text.to_owned()),
     }
+}
+
+/// `NAME=FILE` for another store.
+pub fn named_store(text: &str) -> Result<(String, PathBuf), String> {
+    let (name, path) = text
+        .split_once('=')
+        .filter(|(name, path)| !name.is_empty() && !path.is_empty())
+        .ok_or_else(|| format!("{text:?} is not of the form NAME=FILE"))?;
+    Ok((name.to_owned(), path.into()))
 }
 
 /// `KEY=VALUE`, where the value is JSON, or a text that needs no quotes when it is not.

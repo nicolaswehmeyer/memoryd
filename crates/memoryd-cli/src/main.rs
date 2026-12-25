@@ -6,6 +6,7 @@ mod add;
 mod chat;
 mod entity;
 mod failure;
+mod hints;
 mod input;
 mod mcp;
 #[cfg(feature = "models")]
@@ -56,6 +57,10 @@ enum Command {
     /// Store, read, merge and delete entities
     #[command(subcommand)]
     Entity(entity::Entity),
+    /// Attach words to items that a search finds them by and never shows
+    #[command(subcommand)]
+    Hints(hints::Hints),
+    Typeahead(store::Typeahead),
     Link(search::Link),
     Export(transfer::Export),
     Import(transfer::Import),
@@ -108,6 +113,8 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Observe(observe) => observe.run(&location, output),
         Command::Relation(relation) => relation.run(&location, output),
         Command::Entity(entity) => entity.run(&location, output),
+        Command::Hints(hints) => hints.run(&location, output),
+        Command::Typeahead(typeahead) => typeahead.run(&location, output),
         Command::Link(link) => link.run(&location, output),
         Command::Export(export) => export.run(&location, output),
         Command::Import(import) => import.run(&location, output),

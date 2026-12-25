@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use clap::builder::PossibleValue;
 use clap::{Args, Subcommand, ValueEnum};
-use memoryd::{Error, Hit, Query, Store};
+use memoryd::{Error, Federation, Hit, Mode, Query, Store};
 use memoryd_models::{LocalEmbedder, LocalReranker, Model, ModelFolder, Settings};
 use serde::Serialize;
 
@@ -95,23 +95,41 @@ pub struct Models {
 }
 
 impl Models {
-    pub fn search(
-        &self,
-        store: &Store,
-        mut query: Query,
-        rerank: bool,
-    ) -> memoryd::Result<Vec<Hit>> {
-        if let Some(name) = store.vector_model()?
+    /// Gives a query the vector of its text, if the store has vectors of a model that is there.
+    fn with_vector(&self, store: &Store, query: Query) -> memoryd::Result<Query> {
+        if query.mode != Mode::Typeahead
+            && let Some(name) = store.vector_model()?
             && let Some(embedder) = self.embedder_of(&name)?
             && !query.text.trim().is_empty()
         {
             let vector = embedder.embed_query(&query.text).map_err(failed)?;
-            query = query.vector(vector);
+            return Ok(query.vector(vector));
         }
+        Ok(query)
+    }
+
+    pub fn search(&self, store: &Store, query: Query, rerank: bool) -> memoryd::Result<Vec<Hit>> {
+        let query = self.with_vector(store, query)?;
         if rerank {
             store.search_reranked(query, self.reranker()?, RERANK_DEPTH)
         } else {
             store.search(query)
+        }
+    }
+
+    /// The same over several stores. The first one says which model makes the vector.
+    pub fn search_all(
+        &self,
+        first: &Store,
+        stores: &Federation<'_>,
+        query: Query,
+        rerank: bool,
+    ) -> memoryd::Result<Vec<Hit>> {
+        let query = self.with_vector(first, query)?;
+        if rerank {
+            stores.search_reranked(query, self.reranker()?, RERANK_DEPTH)
+        } else {
+            stores.search(query)
         }
     }
 

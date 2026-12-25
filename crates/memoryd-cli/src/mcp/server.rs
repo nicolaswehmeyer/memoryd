@@ -103,6 +103,8 @@ impl Server {
                 budget: Some(search.budget),
                 limit: search.limit,
                 recent: search.recent,
+                recent_collections: search.recent_collections,
+                metadata: search.with_metadata,
                 filter: Filter {
                     kinds: search.kinds,
                     collections: search.collections,
@@ -222,6 +224,9 @@ impl Server {
         let models = Arc::clone(&self.models);
         self.run(context, move |store| {
             let model = store.vector_model().map_err(explain)?;
+            let hints = add
+                .hints
+                .map(|text| memoryd::Hint::new(memoryd::Origin::Source(add.id.clone()), text));
             let (stored, item) = match (add.text, add.turns) {
                 (Some(text), None) => {
                     let document = Document {
@@ -244,6 +249,11 @@ impl Server {
                 _ => return Err("give either text or turns".to_owned()),
             };
             let stored = stored.map_err(explain)?;
+            if let Some(hint) = hints {
+                store
+                    .put_hints(&[hint])
+                    .map_err(|error| format!("stored without its hints: {}", explain(error)))?;
+            }
             models.keep_up(store, model.as_deref());
             let references: Vec<String> =
                 stored.references.iter().map(Reference::to_string).collect();

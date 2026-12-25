@@ -5,8 +5,8 @@ use std::fmt::Write;
 use anstyle::{AnsiColor, Style};
 use memoryd::{
     Context, Deleted, Document, Edge, EntityInfo, HistoryEntry, Hit, Item, Mention, Object,
-    Observed, Origin, Passage, Reference, RelationSpec, SourceInfo, Stats, Stored, StoredTurn,
-    Timestamp,
+    Observed, Origin, Passage, PendingHint, Reference, RelationSpec, SourceInfo, Stats, Stored,
+    StoredTurn, Timestamp,
 };
 
 const REFERENCE: Style = AnsiColor::Cyan.on_default();
@@ -14,7 +14,7 @@ const STRONG: Style = Style::new().bold();
 const FAINT: Style = Style::new().dimmed();
 
 pub fn stored(stored: &Stored, item: &str) -> String {
-    let same_text = stored.added == 0 && stored.removed == 0;
+    let same_text = stored.added == 0 && stored.changed == 0 && stored.removed == 0;
     let status = if stored.created {
         "added"
     } else if same_text && !stored.metadata_changed {
@@ -31,6 +31,7 @@ pub fn stored(stored: &Stored, item: &str) -> String {
     }];
     for (number, what) in [
         (if same_text { 0 } else { stored.unchanged }, "unchanged"),
+        (stored.changed, "changed"),
         (stored.removed, "removed"),
         (stored.redacted, "redacted"),
     ] {
@@ -87,6 +88,7 @@ pub fn deleted(deleted: &Deleted) -> String {
         ),
         (deleted.turns, "turn"),
         (deleted.vectors, "vector"),
+        (deleted.hints, "hint"),
         (deleted.observations, "fact"),
         (deleted.entities, "entity"),
     ]
@@ -135,6 +137,9 @@ fn hit(hit: &Hit) -> String {
             .or(hit.role.as_deref())
             .map(|who| paint(FAINT, who)),
         hit.collection.as_deref().map(|name| paint(FAINT, name)),
+        hit.store
+            .as_deref()
+            .map(|name| paint(FAINT, &format!("[{name}]"))),
         hit.time.map(|time| paint(FAINT, &minute(time))),
         hit.truncated.then(|| paint(FAINT, "(cut)")),
     ];
@@ -145,6 +150,15 @@ fn hit(hit: &Hit) -> String {
         let _ = writeln!(text, "  {}", paint(FAINT, &line));
     }
     text + &indent(&hit.text)
+}
+
+pub fn pending_hints(pending: &[PendingHint]) -> String {
+    let block = |item: &PendingHint| {
+        let title = item.title.as_deref().map(|title| paint(STRONG, title));
+        heading(&item.reference, [title]) + &indent(&item.text)
+    };
+    let blocks: Vec<String> = pending.iter().map(block).collect();
+    blocks.join("\n")
 }
 
 pub fn item(item: &Item) -> String {
@@ -353,11 +367,15 @@ pub fn stats(stats: &Stats) -> String {
         ("facts", stats.observations.to_string()),
         ("edges", stats.edges.to_string()),
         ("vectors", stats.vectors.to_string()),
+        ("hints", stats.hints.to_string()),
     ];
     if let (Some(model), Some(dimension)) = (&stats.vector_model, stats.vector_dimension) {
         rows.push(("vector model", format!("{model}, {dimension} dimensions")));
     }
     rows.push(("languages", languages.join(", ")));
+    if stats.typeahead {
+        rows.push(("typeahead", "on".to_owned()));
+    }
     rows.push(("schema", stats.schema_version.to_string()));
     rows.push(("size", format!("{} KiB", stats.file_bytes.div_ceil(1024))));
     table(
@@ -464,7 +482,7 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-fn count(number: usize, what: &str) -> String {
+pub fn count(number: usize, what: &str) -> String {
     match (number, what) {
         (1, _) => format!("1 {what}"),
         (_, "entity") => format!("{number} entities"),

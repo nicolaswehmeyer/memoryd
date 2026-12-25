@@ -57,6 +57,9 @@ impl From<Error> for Failure {
             Error::NotFound(_) => {
                 "; it was replaced or deleted, search again for a current reference"
             }
+            Error::InvalidInput { field, .. } if field == "query.mode" => {
+                "; `memoryd typeahead on` does that"
+            }
             Error::NotEmpty(_) => "; import into a new file with --store",
             Error::NotAStore(_) => "; choose another file with --store",
             Error::SourceKindMismatch { .. } => "; use another id, or delete that source first",

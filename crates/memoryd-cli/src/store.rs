@@ -1,6 +1,6 @@
 //! Finding, listing and measuring the store.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use memoryd::{Filter, Options, Reference, Store};
@@ -40,13 +40,7 @@ impl Location {
 
     /// Opens a store that has to exist, so that a mistyped path is an error and not an empty store.
     pub fn open(&self) -> Result<Store, Failure> {
-        if !self.path.exists() {
-            return Err(Failure::Failed(format!(
-                "no store at {}; name one with --store or MEMORYD_STORE, or create it with `memoryd add`",
-                self.path.display()
-            )));
-        }
-        self.open_or_create()
+        open_existing(&self.path)
     }
 
     pub fn open_or_create(&self) -> Result<Store, Failure> {
@@ -81,6 +75,16 @@ impl Location {
     pub fn absolute(&self) -> PathBuf {
         std::path::absolute(&self.path).unwrap_or_else(|_| self.path.clone())
     }
+}
+
+pub fn open_existing(path: &Path) -> Result<Store, Failure> {
+    if !path.exists() {
+        return Err(Failure::Failed(format!(
+            "no store at {}; name one with --store or MEMORYD_STORE, or create it with `memoryd add`",
+            path.display()
+        )));
+    }
+    Ok(Store::open(path, Options::default())?)
 }
 
 /// Closes the store after `result` was worked out with it. Its own error matters more than one from closing.
@@ -139,6 +143,25 @@ impl Sources {
 
 pub fn stats(location: &Location, output: Output) -> Result<(), Failure> {
     location.with(|store| output.one(&store.stats()?, render::stats))
+}
+
+/// Build or remove the index for `search --mode typeahead`
+///
+/// It makes the file about a quarter larger and is kept up to date by every write.
+#[derive(Args)]
+pub struct Typeahead {
+    /// on or off
+    #[arg(value_parser = ["on", "off"])]
+    state: String,
+}
+
+impl Typeahead {
+    pub fn run(&self, location: &Location, output: Output) -> Result<(), Failure> {
+        location.with(|store| {
+            store.set_typeahead(self.state == "on")?;
+            output.one(&store.stats()?, render::stats)
+        })
+    }
 }
 
 #[derive(Serialize)]

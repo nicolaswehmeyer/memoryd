@@ -20,7 +20,7 @@ fn models_are_listed_with_their_licence() {
     let listed = sandbox
         .run(&["--json", "--models", folder, "models", "list"])
         .json();
-    assert_eq!(listed.len(), 3);
+    assert_eq!(listed.len(), 5);
     for model in listed {
         assert_eq!(model["downloaded"], false);
         assert!(model["folder"].as_str().unwrap().starts_with(folder));

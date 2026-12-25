@@ -51,6 +51,12 @@ pub struct Search {
     /// Add up to this many of the most recently updated sources, whatever they are about.
     #[serde(default)]
     pub recent: usize,
+    /// Take the recent sources from these collections and those below them first.
+    #[serde(default)]
+    pub recent_collections: Vec<String>,
+    /// Return the metadata stored with each source and turn in the structured result.
+    #[serde(default)]
+    pub with_metadata: bool,
 }
 
 fn default_budget() -> usize {
@@ -82,6 +88,9 @@ pub struct Add {
     pub title: Option<String>,
     /// A label to filter by, for example the name of a project.
     pub collection: Option<String>,
+    /// Words by which this should be found later and which the text itself does not have: synonyms, topics, questions it
+    /// answers. They are searched and never shown. Replaces earlier hints of this id.
+    pub hints: Option<String>,
     /// When the document was last changed: a date or an RFC 3339 time. Now if left out. Turns have their own times.
     #[serde(default, deserialize_with = "time")]
     #[schemars(with = "Option<String>")]

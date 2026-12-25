@@ -1,11 +1,16 @@
+use std::path::PathBuf;
+
 use clap::Args;
-use memoryd::{Filter, ItemKind, Mode, Query, Reference, Rendering, SourceKind, Timestamp};
+use memoryd::{
+    Federation, Filter, ItemKind, Mode, Query, Reference, Rendering, SourceKind, Statistics,
+    Timestamp,
+};
 
 use crate::failure::Failure;
 use crate::input;
 use crate::output::Output;
 use crate::render;
-use crate::store::Location;
+use crate::store::{Location, open_existing};
 
 /// Search documents, conversations and the graph
 ///
@@ -15,8 +20,8 @@ pub struct Search {
     /// A question or keywords
     query: String,
     /// ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody
-    /// asked for
-    #[arg(long, default_value = "ask", value_parser = input::one_of::<Mode>(&["ask", "inject"]), hide_possible_values = true)]
+    /// asked for; typeahead: every word is the start of one, see `memoryd typeahead`
+    #[arg(long, default_value = "ask", value_parser = input::one_of::<Mode>(&["ask", "inject", "typeahead"]), hide_possible_values = true)]
     mode: Mode,
     /// Most characters of text to return, all hits together
     #[arg(long, value_name = "CHARS", default_value_t = Query::DEFAULT_BUDGET)]
@@ -58,6 +63,19 @@ pub struct Search {
     /// Add up to N of the most recently updated sources, whatever they are about
     #[arg(long, value_name = "N", default_value_t = 0, hide_default_value = true)]
     recent: usize,
+    /// Take these from this collection and those below it first; can be repeated
+    #[arg(long = "recent-collection", value_name = "NAME", requires = "recent")]
+    recent_collections: Vec<String>,
+    /// Add the metadata of source and turn to every hit; shown with --json
+    #[arg(long)]
+    with_metadata: bool,
+    /// Search this store as well, under a name for its hits; can be repeated. The hits of --store are called main
+    #[arg(long = "also", value_name = "NAME=FILE", value_parser = input::named_store)]
+    also: Vec<(String, PathBuf)>,
+    /// Count how rare a word is over all stores together. The order of the hits of one store then tells how common a word
+    /// is in the others
+    #[arg(long, requires = "also")]
+    shared_statistics: bool,
     /// Print one text for a prompt: hits by conversation and day, with speakers and the dates behind words like last week
     #[arg(long, conflicts_with = "recent")]
     context: bool,
@@ -68,26 +86,46 @@ pub struct Search {
 }
 
 impl Search {
-    pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
+    pub fn run(mut self, location: &Location, output: Output) -> Result<(), Failure> {
         #[cfg(feature = "models")]
         let rerank = self.rerank;
         #[cfg(not(feature = "models"))]
         let rerank = false;
         let context = self.context;
+        let mut others = Vec::new();
+        for (name, path) in std::mem::take(&mut self.also) {
+            others.push((name, open_existing(&path)?));
+        }
+        let statistics = if self.shared_statistics {
+            Statistics::Shared
+        } else {
+            Statistics::Separate
+        };
         let query = self.into_query();
         location.with(|store| {
+            let mut stores = Federation::new()
+                .store("main", store)
+                .statistics(statistics);
+            for (name, other) in &others {
+                stores = stores.store(name, other);
+            }
+            let search = |query| {
+                let models = location.models();
+                if others.is_empty() {
+                    models.search(store, query, rerank)
+                } else {
+                    models.search_all(store, &stores, query, rerank)
+                }
+            };
             if context {
                 let rendering = Rendering {
                     budget: query.budget,
                     ..Rendering::default()
                 };
-                let hits = location
-                    .models()
-                    .search(store, query.for_context(), rerank)?;
-                return output.one(&store.render(hits, &rendering)?, render::context);
+                let hits = search(query.for_context())?;
+                return output.one(&stores.render(hits, &rendering)?, render::context);
             }
-            let hits = location.models().search(store, query, rerank)?;
-            output.list(&hits, render::hits)
+            output.list(&search(query)?, render::hits)
         })
     }
 
@@ -100,6 +138,8 @@ impl Search {
             min_evidence: self.min_evidence,
             min_confidence: self.min_confidence,
             recent: self.recent,
+            recent_collections: self.recent_collections,
+            metadata: self.with_metadata,
             filter: Filter {
                 kinds: self.kinds,
                 collections: self.collections,

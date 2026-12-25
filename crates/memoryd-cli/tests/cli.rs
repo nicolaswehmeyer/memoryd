@@ -50,6 +50,7 @@ fn adding_a_directory_twice_changes_nothing() {
         fields(&first[0]),
         [
             "added",
+            "changed",
             "created",
             "metadata_changed",
             "observations_removed",
@@ -627,7 +628,7 @@ fn deleting_a_source_deletes_its_facts() {
     assert_eq!(
         sandbox.json(&["delete", "standup"]),
         [
-            json!({"passages": 2, "turns": 2, "vectors": 0, "observations": 2, "entities": 1, "purged": true})
+            json!({"passages": 2, "turns": 2, "vectors": 0, "hints": 0, "observations": 2, "entities": 1, "purged": true})
         ]
     );
     sandbox
@@ -908,4 +909,114 @@ fn a_search_prints_text_for_a_prompt() {
     assert_eq!(found["text"], text.trim_end());
     assert_eq!(found["hits"].as_array().unwrap().len(), 2);
     assert_eq!(sandbox.text(&["search", "zeppelin", "--context"]), "");
+}
+
+#[test]
+fn hints_find_what_the_words_do_not() {
+    let sandbox = Sandbox::new();
+    import_chat(&sandbox).json();
+    let pending = sandbox.json(&["hints", "pending", "--limit", "9"]);
+    assert_eq!(pending.len(), 3);
+    assert_eq!(pending[0]["reference"], "turn:standup#0");
+
+    assert!(sandbox.json(&["search", "plumber"]).is_empty());
+    let hints = r#"{"target":{"item":"turn:leak#0"},"text":"plumber, pipe"}
+{"target":{"source":"standup"},"text":"accounting"}"#;
+    let written = sandbox
+        .run_with(&["--json", "hints", "put", "-"], hints)
+        .json();
+    assert_eq!(written, [json!({"changed": 2})]);
+    let hits = sandbox.json(&["search", "plumber"]);
+    assert_eq!(references(&hits), ["turn:leak#0"]);
+    assert!(!hits[0].to_string().contains("plumber"));
+    assert_eq!(sandbox.json(&["search", "accounting"]).len(), 2);
+
+    let deleted = sandbox.json(&["hints", "delete", "standup", "turn:leak#0"]);
+    assert_eq!(deleted[0]["hints"], 2);
+    assert!(sandbox.json(&["search", "accounting"]).is_empty());
+}
+
+#[test]
+fn a_rewritten_log_replaces_the_stored_one() {
+    let sandbox = Sandbox::new();
+    let line = |key: &str, text: &str| {
+        json!({"conversation": "c", "role": "user", "key": key, "text": text}).to_string() + "\n"
+    };
+    let log = line("a", "The ferry leaves at nine.") + &line("b", "Noted.");
+    sandbox
+        .run_with(&["--json", "import-chat", "-"], &log)
+        .json();
+    let edited = line("a", "The ferry leaves at ten.");
+    let import = ["--json", "import-chat", "-", "--replace"];
+    let stored = sandbox.run_with(&import, &edited).json().remove(0);
+    assert_eq!(
+        (&stored["changed"], &stored["removed"]),
+        (&json!(1), &json!(1))
+    );
+    let hits = sandbox.json(&["search", "ferry"]);
+    assert_eq!(
+        (&hits[0]["key"], &hits[0]["reference"]),
+        (&json!("a"), &json!("turn:c#0"))
+    );
+}
+
+#[test]
+fn typeahead_needs_its_index() {
+    let sandbox = Sandbox::new();
+    import_chat(&sandbox).json();
+    let typed = ["search", "inv expo", "--mode", "typeahead"];
+    sandbox.run(&typed).fails(1, "memoryd typeahead on");
+    assert_eq!(sandbox.json(&["typeahead", "on"])[0]["typeahead"], true);
+    assert_eq!(references(&sandbox.json(&typed)), ["turn:standup#0"]);
+    sandbox.text(&["typeahead", "off"]);
+    sandbox.run(&typed).fails(1, "memoryd typeahead on");
+}
+
+#[test]
+fn several_stores_are_searched_together() {
+    let sandbox = Sandbox::new();
+    import_chat(&sandbox).json();
+    let private = sandbox.path("private.db");
+    let private = private.to_str().unwrap();
+    let secret = r#"{"conversation":"standup","role":"user","text":"The export bores me.","metadata":{"id":7}}"#;
+    let import = ["--json", "--store", private, "import-chat", "-"];
+    sandbox.run_with(&import, secret).json();
+
+    let also = format!("private={private}");
+    let search = ["search", "export", "--also", &also, "--with-metadata"];
+    let hits = sandbox.json(&search);
+    let stores: Vec<_> = hits
+        .iter()
+        .map(|hit| hit["store"].as_str().unwrap())
+        .collect();
+    assert!(
+        stores.contains(&"main") && stores.contains(&"private"),
+        "{stores:?}"
+    );
+    let secret = hits.iter().find(|hit| hit["store"] == "private").unwrap();
+    assert_eq!(secret["turn_metadata"]["id"], 7);
+    let text = sandbox.text(&[
+        "search",
+        "export",
+        "--also",
+        &also,
+        "--context",
+        "--shared-statistics",
+    ]);
+    assert!(text.contains("(private)"), "{text}");
+    let missing = ["search", "export", "--also", "x=nowhere.db"];
+    sandbox.run(&missing).fails(1, "no store at nowhere.db");
+}
+
+#[test]
+fn preferred_collections_come_first_among_the_recent() {
+    let sandbox = Sandbox::new();
+    import_chat(&sandbox).json();
+    let recent = |more: &[&str]| {
+        let mut arguments = vec!["search", "zebra", "--recent", "1"];
+        arguments.extend(more);
+        references(&sandbox.json(&arguments)).concat()
+    };
+    assert_eq!(recent(&[]), "turn:leak#0");
+    assert_eq!(recent(&["--recent-collection", "work"]), "turn:standup#1");
 }
