@@ -1,13 +1,18 @@
 //! The plain data of the API as JavaScript objects.
 
 pub mod graph;
+pub mod hint;
 pub mod item;
 pub mod options;
 pub mod search;
 pub mod source;
 pub mod vector;
+pub mod worker;
+
+use std::time::Duration;
 
 use memoryd::{Error, Result};
+use napi::bindgen_prelude::{Either, Null};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -34,6 +39,24 @@ fn set_whole<T: TryFrom<u64>>(
         *target = whole(field, value)?;
     }
     Ok(())
+}
+
+/// Like `set_whole`, for a number that `null` turns off.
+fn set_optional<T: TryFrom<u64>>(
+    target: &mut Option<T>,
+    field: &'static str,
+    value: Option<Either<f64, Null>>,
+) -> Result<()> {
+    match value {
+        None => {}
+        Some(Either::A(value)) => *target = Some(whole(field, value)?),
+        Some(Either::B(_)) => *target = None,
+    }
+    Ok(())
+}
+
+pub fn milliseconds(field: &'static str, value: f64) -> Result<Duration> {
+    whole(field, value).map(Duration::from_millis)
 }
 
 /// Replaces a default by the given value, if there is one.
@@ -68,7 +91,7 @@ fn names<T: Serialize>(values: &[T]) -> Vec<String> {
     values.iter().map(name).collect()
 }
 
-fn parse<T: DeserializeOwned>(field: &'static str, name: String) -> Result<T> {
+pub fn parse<T: DeserializeOwned>(field: &'static str, name: String) -> Result<T> {
     serde_json::from_value(Value::String(name)).map_err(|error| Error::InvalidInput {
         field: field.into(),
         reason: error.to_string(),

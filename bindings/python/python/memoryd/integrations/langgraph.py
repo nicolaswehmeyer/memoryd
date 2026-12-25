@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from typing import Any, Final
 from urllib.parse import unquote
 
@@ -28,7 +29,7 @@ from .._conditions import COMPARISONS
 from .._documents import UNLIMITED, delete, escape, search
 from .._errors import NotFoundError
 from .._native import Store
-from .._types import Document, Filter, Query, SourceInfo
+from .._types import Document, Filter, Hit, Query, SourceInfo
 from ._hits import score
 
 __all__ = ["MemorydStore"]
@@ -107,15 +108,21 @@ class MemorydStore(BaseStore):
         below = Filter(collection_prefixes=[_collection(op.namespace_prefix)])
         end = op.offset + op.limit
         matches = _condition(op.filter or {})
-
-        def accept(source: SourceInfo) -> bool:
-            return matches(source.metadata["value"])
-
         if op.query:
-            hits = search(self._store, Query(op.query, filter=below), end, accept)
-            return [SearchItem(**_fields_of(source), score=score(hit)) for hit, source in hits[op.offset :]]
-        sources = [source for source in self._store.sources(below, UNLIMITED) if accept(source)]
+            hits = search(
+                self._store, Query(op.query, filter=below), end, lambda hit: matches(hit.source_metadata["value"])
+            )
+            return self._found(hits[op.offset :])
+        sources = [source for source in self._store.sources(below, UNLIMITED) if matches(source.metadata["value"])]
         return [SearchItem(**_fields_of(source)) for source in sources[op.offset : end]]
+
+    def _found(self, hits: Iterable[Hit]) -> list[SearchItem]:
+        items = []
+        for hit in hits:
+            # A hit does not say when its document was created. Not found means that it was deleted since the search.
+            with suppress(NotFoundError):
+                items.append(SearchItem(**_fields_of(self._store.source(hit.source or "")), score=score(hit)))
+        return items
 
     def _list_namespaces(self, op: ListNamespacesOp) -> list[_Namespace]:
         collections = self._store.collections(Filter(collection_prefixes=[_ROOT]))

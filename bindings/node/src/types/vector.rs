@@ -27,7 +27,7 @@ impl TryFrom<PassageVector> for memoryd::PassageVector {
     }
 }
 
-/// A passage without a vector, with everything a caller may want to embed.
+/// A passage without a vector, or with one that is out of date, with everything a caller may want to embed.
 #[napi(object, object_from_js = false)]
 pub struct PendingVector {
     /// The passage or turn.
@@ -44,10 +44,12 @@ pub struct PendingVector {
     pub author: Option<String>,
     /// The passage.
     pub text: String,
+    /// The hints of the source and of the item, if the store was opened with `Options.embedHints` and there are any.
+    pub hints: Option<String>,
     /// The text to embed: the passage with what it does not say itself. A turn has its author in front, as in `Mira: I
     /// moved last week`, because questions name people and turns say "I". Any other passage has the title and the
-    /// headings above it, without those that are in the passage itself. Models that want an instruction in front of a
-    /// passage get it before this text.
+    /// headings above it, without those that are in the passage itself. `hints` follow on a line of their own. Models
+    /// that want an instruction in front of a passage get it before this text.
     pub text_to_embed: String,
 }
 
@@ -62,6 +64,7 @@ impl From<memoryd::PendingVector> for PendingVector {
             role: pending.role,
             author: pending.author,
             text: pending.text,
+            hints: pending.hints,
         }
     }
 }

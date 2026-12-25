@@ -94,6 +94,9 @@ pub struct Turn {
     /// Any JSON data to keep with the turn, for example the id of a tool call. Not searched.
     #[napi(ts_type = "unknown")]
     pub metadata: Option<Json>,
+    /// An id the caller has for the turn, unique within the conversation. A turn that is stored again under its key is
+    /// recognised by it, also when its text has changed. Not searched, and not redacted.
+    pub key: Option<String>,
 }
 
 impl TryFrom<Turn> for memoryd::Turn {
@@ -104,12 +107,14 @@ impl TryFrom<Turn> for memoryd::Turn {
             author: turn.author,
             time: turn.time.map(TryInto::try_into).transpose()?,
             metadata: turn.metadata.map_or(Value::Null, |metadata| metadata.0),
+            key: turn.key,
             ..Self::new(turn.role, turn.text)
         })
     }
 }
 
-/// What a call to `putDocument` or `putTurns` did. Items are passages of a document or turns of a conversation.
+/// What a call to `putDocument`, `putTurns` or `replaceTurns` did. Items are passages of a document or turns of a
+/// conversation.
 #[napi(object, object_from_js = false)]
 pub struct Stored {
     /// The source id.
@@ -120,11 +125,13 @@ pub struct Stored {
     pub references: Vec<String>,
     /// Items written.
     pub added: f64,
+    /// Turns that were stored under the same key with another text, author, role or time. They keep their reference.
+    pub changed: f64,
     /// Items that were already stored exactly like this. Says nothing about the source itself, see `metadataChanged`.
     pub unchanged: f64,
-    /// Passages of the previous version of a document that are gone.
+    /// Passages of the previous version of a document that are gone, or turns that `replaceTurns` removed.
     pub removed: f64,
-    /// Observations that were derived from removed passages and are gone with them.
+    /// Observations that were derived from text that is gone, and are gone with it.
     pub observations_removed: f64,
     /// True when the source existed and its title, collection or metadata is another one now, or a document got another
     /// time from the caller.
@@ -140,6 +147,7 @@ impl From<memoryd::Stored> for Stored {
             created: stored.created,
             references: strings(stored.references),
             added: stored.added as f64,
+            changed: stored.changed as f64,
             unchanged: stored.unchanged as f64,
             removed: stored.removed as f64,
             observations_removed: stored.observations_removed as f64,
@@ -158,6 +166,8 @@ pub struct Deleted {
     pub turns: f64,
     /// Vectors.
     pub vectors: f64,
+    /// Hints.
+    pub hints: f64,
     /// Observations.
     pub observations: f64,
     /// Entities, including those that only existed because of a removed observation.
@@ -174,6 +184,7 @@ impl From<memoryd::Deleted> for Deleted {
             passages: deleted.passages as f64,
             turns: deleted.turns as f64,
             vectors: deleted.vectors as f64,
+            hints: deleted.hints as f64,
             observations: deleted.observations as f64,
             entities: deleted.entities as f64,
             purged: deleted.purged,
@@ -255,6 +266,8 @@ pub struct Stats {
     pub edges: f64,
     /// Passages with a vector.
     pub vectors: f64,
+    /// Passages, turns and sources with hints, those included for which there is nothing to say.
+    pub hints: f64,
     /// The model the vectors come from.
     pub vector_model: Option<String>,
     /// The dimension of the vectors.
@@ -264,6 +277,8 @@ pub struct Stats {
     /// Languages of the text index.
     #[napi(ts_type = "Array<Language>")]
     pub languages: Vec<String>,
+    /// Whether there is an index for mode `'typeahead'`.
+    pub typeahead: bool,
     /// Sizes text is split into.
     #[napi(ts_type = "Required<PassageSizes>")]
     pub passage_sizes: PassageSizes,
@@ -284,10 +299,12 @@ impl From<memoryd::Stats> for Stats {
             observations: stats.observations as f64,
             edges: stats.edges as f64,
             vectors: stats.vectors as f64,
+            hints: stats.hints as f64,
             vector_model: stats.vector_model,
             vector_dimension: stats.vector_dimension.map(|dimension| dimension as f64),
             vector_min_similarity: stats.vector_min_similarity,
             languages: names(&stats.languages),
+            typeahead: stats.typeahead,
             passage_sizes: stats.passage_sizes.into(),
             schema_version: stats.schema_version,
             file_bytes: stats.file_bytes as f64,

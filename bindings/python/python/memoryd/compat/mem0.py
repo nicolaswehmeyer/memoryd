@@ -424,6 +424,7 @@ class _InThread:
 
     def __init__(self, memory: AsyncMemory, embedder: AsyncEmbedder, loop: asyncio.AbstractEventLoop) -> None:
         self.model = embedder.model
+        self.min_similarity = getattr(embedder, "min_similarity", None)
         self._memory = memory
         self._embedder = embedder
         self._loop = loop
@@ -507,8 +508,8 @@ class _Selection:
     scope: dict[str, str]
     metadata: dict[str, str]
     """The conditions that the store can check itself."""
-    accept: Callable[[SourceInfo], bool]
-    """All conditions except for the scope."""
+    accept: Callable[[_Payload, str | None], bool]
+    """All conditions except for the scope, for the metadata and the collection of a document."""
 
     @classmethod
     def of(cls, filters: Mapping[str, Any] | None, show_expired: bool) -> _Selection:
@@ -523,11 +524,10 @@ class _Selection:
         matches = _compile(filters)
         today = datetime.now(timezone.utc).date().isoformat()
 
-        def accept(info: SourceInfo) -> bool:
-            record = info.metadata
+        def accept(record: _Payload, collection: str | None) -> bool:
             if not show_expired and (record.get("expiration_date") or today) < today:
                 return False
-            return matches({**record, **_scope_of(info.collection)})
+            return matches({**record, **_scope_of(collection)})
 
         # Only texts are equal in the store and in Python alike: 1 and 1.0 are not.
         metadata = {key: value for key, value in filters.items() if isinstance(value, str) and value != "*"}
@@ -575,7 +575,7 @@ class _Engine:
     def search(self, search: _Search, vector: Any) -> dict[str, Any]:
         selection = search.selection
         filter = self._filter("items", selection.scope, selection.metadata)
-        hits: list[tuple[Hit, SourceInfo]] = []
+        hits: list[Hit] = []
         if filter is not None:
             query = Query(
                 search.query,
@@ -584,9 +584,11 @@ class _Engine:
                 min_evidence=search.threshold,
                 min_similarity=search.threshold,
             )
-            hits = _documents.search(self.store, query, search.top_k, selection.accept)
+            hits = _documents.search(
+                self.store, query, search.top_k, lambda hit: selection.accept(hit.source_metadata, hit.collection)
+            )
         results = []
-        for hit, info in hits:
+        for hit in hits:
             scores = hit.scores
             details = {
                 "fused": scores.fused,
@@ -594,13 +596,14 @@ class _Engine:
                 "similarity": scores.similarity,
                 "confidence": scores.confidence,
             }
-            result = self._result(info, max(scores.evidence or 0.0, scores.similarity or 0.0), details, search.explain)
+            score = max(scores.evidence or 0.0, scores.similarity or 0.0)
+            result = self._result(hit.source or "", score, details, search.explain)
             if result is not None:
                 results.append(result)
         if results or vector is not None or search.threshold > _THRESHOLD:
             return {"results": results}
         nothing = {"fused": 0.0, "evidence": None, "similarity": None, "confidence": None}
-        recent = (self._result(info, 0.0, nothing, search.explain) for info in self._select(selection)[: search.top_k])
+        recent = (self._result(info.id, 0.0, nothing, search.explain) for info in self._select(selection)[: search.top_k])
         return {"results": [result for result in recent if result is not None]}
 
     def get(self, memory_id: str) -> dict[str, Any] | None:
@@ -722,7 +725,7 @@ class _Engine:
         """The selected memories, most recently changed first."""
         filter = self._filter("items", selection.scope, selection.metadata)
         sources = [] if filter is None else self.store.sources(filter, _documents.UNLIMITED)
-        return [info for info in sources if selection.accept(info)]
+        return [info for info in sources if selection.accept(info.metadata, info.collection)]
 
     def _filter(self, kind: str, scope: _Payload, metadata: _Payload | None = None) -> Filter | None:
         """Lets through what has all the ids of a scope, or ``None`` if there is nothing."""
@@ -738,9 +741,9 @@ class _Engine:
         return replace(below, collections=matching, collection_prefixes=()) if matching else None
 
     def _result(
-        self, info: SourceInfo, score: float, details: dict[str, Any], explain: bool
+        self, memory_id: str, score: float, details: dict[str, Any], explain: bool
     ) -> dict[str, Any] | None:
-        document = self._document(info.id)
+        document = self._document(memory_id)
         if document is None:
             return None
         result = {**_item(document), "score": score}

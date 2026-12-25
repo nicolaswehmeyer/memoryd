@@ -26,6 +26,7 @@ test('a document is stored, found, opened and deleted', async (t) => {
     created: true,
     references: ['doc:notes/retries.md#0'],
     added: 1,
+    changed: 0,
     unchanged: 0,
     removed: 0,
     observationsRemoved: 0,
@@ -63,7 +64,7 @@ test('a document is stored, found, opened and deleted', async (t) => {
   })
 
   const deleted = await store.deleteSource('notes/retries.md')
-  assert.deepEqual(deleted, { passages: 1, turns: 0, vectors: 0, observations: 0, entities: 0, purged: true })
+  assert.deepEqual(deleted, { passages: 1, turns: 0, vectors: 0, hints: 0, observations: 0, entities: 0, purged: true })
   assert.deepEqual(await store.search({ text: 'payments' }), [])
 })
 
@@ -439,6 +440,9 @@ test('an export can be imported into a new store', async (t) => {
   const { store, directory } = await open(t)
   await store.putDocument({ id: 'a', text: 'The heron nests in March.', time: MARCH })
   await store.putVectors('model', [{ reference: 'doc:a#0', vector: new Float32Array([1, 0]) }])
+  await store.putTurns('chat', [{ role: 'user', text: 'Two herons.', time: MARCH, key: 'message-1' }])
+  const targets = [{ kind: 'source', id: 'a' }, { kind: 'item', reference: 'turn:chat#0' }]
+  await store.putHints(targets.map((target) => ({ target, text: `bird of ${target.kind}` })))
   const file = join(directory, 'export.jsonl')
   await store.export(file)
   const lines = readFileSync(file, 'utf8').trim().split('\n')
@@ -449,6 +453,65 @@ test('an export can be imported into a new store', async (t) => {
   const copy = closing(t, await Store.import(join(directory, 'copy.db'), file))
   assert.deepEqual(await copy.source('a'), await store.source('a'))
   assert.equal((await copy.stats()).vectors, 1)
+  assert.deepEqual(await copy.turn('chat', 'message-1'), await store.turn('chat', 'message-1'))
+  for (const target of targets) assert.equal(await copy.hint(target), `bird of ${target.kind}`)
+  const again = join(directory, 'again.jsonl')
+  await copy.export(again)
+  assert.equal(readFileSync(again, 'utf8'), readFileSync(file, 'utf8'))
+})
+
+test('a turn is recognised by its key', async (t) => {
+  const { store } = await open(t)
+  const said = (key, text) => ({ role: 'user', text, key })
+  const first = await store.putTurns('chat', [said('a', 'Tuesday works.'), said('b', 'Bring the maps.')])
+  assert.equal(first.added, 2)
+  const edited = await store.putTurns('chat', [said('a', 'Friday works.')])
+  assert.deepEqual([edited.added, edited.changed, edited.references], [0, 1, first.references.slice(0, 1)])
+  const turn = await store.turn('chat', 'a')
+  assert.deepEqual([turn.text, turn.key, turn.reference], ['Friday works.', 'a', first.references[0]])
+  assert.equal((await store.search('Friday'))[0].key, 'a')
+
+  const replaced = await store.replaceTurns({ id: 'chat', title: 'Plans' }, [said('a', 'Sunday works.')])
+  assert.deepEqual([replaced.changed, replaced.removed, replaced.metadataChanged], [1, 1, true])
+  assert.deepEqual((await store.turns('chat')).map(({ text }) => text), ['Sunday works.'])
+})
+
+test('hits come with metadata only on request', async (t) => {
+  const { store } = await open(t)
+  await store.putDocument({ id: 'a', text: 'One heron.', metadata: { tags: ['bird'] } })
+  await store.putDocument({ id: 'b', text: 'Another heron.' })
+  await store.putTurns({ id: 'chat', metadata: { channel: 7 } }, [{ role: 'user', text: 'A heron!', metadata: ['x'] }])
+  const of = (hits) => Object.fromEntries(hits.map((hit) => [hit.source, [hit.sourceMetadata, hit.turnMetadata]]))
+  const nothing = [undefined, undefined]
+  assert.deepEqual(of(await store.search('heron')), { a: nothing, b: nothing, chat: nothing })
+  const hits = await store.search({ text: 'heron', metadata: true })
+  const expected = { a: [{ tags: ['bird'] }, undefined], b: nothing, chat: [{ channel: 7 }, ['x']] }
+  assert.deepEqual(of(hits), expected)
+  assert.deepEqual(of((await store.render(hits)).hits), expected)
+})
+
+test('recent sources can come from some collections first', async (t) => {
+  const { store } = await open(t)
+  for (const [day, collection] of ['mira/planner', 'olin', 'tess'].entries()) {
+    const time = new Date(MARCH.getTime() + day * DAY)
+    await store.putDocument({ id: collection, text: 'x', collection, time })
+  }
+  const recent = async (recentCollections) =>
+    (await store.search({ text: 'nothing', recent: 2, recentCollections })).map((hit) => hit.source)
+  assert.deepEqual(await recent(), ['tess', 'olin'])
+  assert.deepEqual(await recent(['mira']), ['mira/planner', 'tess'])
+})
+
+test('typing finds words by their start, with an index for it', async (t) => {
+  const { store } = await open(t)
+  await store.putDocument({ id: 'a', title: 'Harbour fair', text: 'It starts on Saturday.' })
+  const query = { text: 'harb fai', mode: 'typeahead' }
+  await assert.rejects(store.search(query), { code: 'INVALID_INPUT' })
+  await store.setTypeahead(true)
+  assert.equal((await store.stats()).typeahead, true)
+  assert.deepEqual((await store.search(query)).map((hit) => hit.source), ['a'])
+  await store.setTypeahead(false)
+  await assert.rejects(store.search(query), { code: 'INVALID_INPUT', })
 })
 
 test('a backup is a complete copy of a store in use', async (t) => {
@@ -492,7 +555,9 @@ test('stats and languages', async (t) => {
     observations: 0,
     edges: 0,
     vectors: 0,
+    hints: 0,
     languages: ['en'],
+    typeahead: false,
   })
   await store.setLanguages(['de', 'en'])
   assert.deepEqual((await store.stats()).languages, ['de', 'en'])
@@ -516,6 +581,17 @@ test('the Sync form of every method does the same', (t) => {
   assert.equal(store.searchSync('herons').length, 1)
   assert.equal(store.searchSync({ text: 'herons' }).length, 1)
   assert.equal(store.openItemSync('doc:a#0').kind, 'document')
+
+  assert.equal(store.replaceTurnsSync('chat', [{ role: 'user', text: 'Hello.', key: 'k' }]).unchanged, 1)
+  const [{ reference }] = store.turnsSync('chat')
+  assert.equal(store.turnSync('chat', 'k').reference, reference)
+  store.setTypeaheadSync(true)
+  assert.equal(store.searchSync({ text: 'coun her', mode: 'typeahead' }).length, 1)
+  const target = { kind: 'source', id: 'a' }
+  assert.equal(store.putHintsSync([{ target, text: 'bird census' }]), 1)
+  assert.equal(store.hintSync(target), 'bird census')
+  assert.equal(store.pendingHintsSync({}, 10).length, 2)
+  assert.equal(store.deleteHintsSync([target]).hints, 1)
 
   assert.equal(store.pendingVectorsSync(10).length, 2)
   store.putVectorsSync('model', [{ reference: 'doc:a#0', vector: new Float32Array([1]) }])
@@ -551,7 +627,7 @@ test('the Sync form of every method does the same', (t) => {
   assert.equal(copy.statsSync().documents, 1)
   copy.closeSync()
   assert.equal(store.deleteSourceSync('a').passages, 1)
-  assert.equal(store.deleteTurnSync('turn:chat#0').turns, 1)
+  assert.equal(store.deleteTurnSync(reference).turns, 1)
   store.closeSync()
   assert.throws(() => store.statsSync(), { code: 'CLOSED' })
 })

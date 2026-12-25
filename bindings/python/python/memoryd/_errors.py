@@ -13,15 +13,19 @@ class MemorydError(Exception):
 class NotFoundError(MemorydError, LookupError):
     """The source, passage, turn or entity does not exist, or no longer exists."""
 
-    kind: Literal["source", "item", "part", "entity", "observation"]
-    """What was asked for: a document or conversation, a passage or turn, a piece of one, an entity, or an
-    observation."""
+    kind: Literal["source", "item", "part", "key", "entity", "observation"]
+    """What was asked for: a document or conversation, a passage or turn, a piece of one, a turn by its key, an entity, or
+    an observation."""
     id: str | None = None
     """The id of the source or entity."""
     reference: str | None = None
     """The reference of the passage or turn."""
     part: int | None = None
     """The piece asked for."""
+    conversation: str | None = None
+    """The conversation without a turn of this key."""
+    key: str | None = None
+    """The key of the turn."""
     subject: str | None = None
     """The subject of the observation."""
     relation: str | None = None

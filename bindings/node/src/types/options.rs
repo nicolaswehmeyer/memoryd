@@ -1,11 +1,10 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use memoryd::{Error, Language, Redaction, Result};
 use napi::bindgen_prelude::{Either, Null};
 use napi_derive::napi;
 
-use super::{parse, set, set_whole, whole};
+use super::{milliseconds, parse, set, set_optional, set_whole};
 use crate::redactor::{JsRedactor, RedactFunction};
 
 /// How a store is opened. What is left out has the default of the library.
@@ -28,6 +27,10 @@ pub struct Options {
     pub redaction: Option<Either<String, RedactFunction>>,
     /// How long a call waits for another process that is writing, in milliseconds.
     pub busy_timeout: Option<f64>,
+    /// Whether hints are part of the text to embed. `pendingVectors` then hands them out, and a passage whose hints
+    /// change is pending again. Not recorded in the file, so everybody who writes hints or vectors has to open the
+    /// store the same way. Off by default.
+    pub embed_hints: Option<bool>,
     /// Sizes, weights and thresholds. Experimental.
     pub tuning: Option<Tuning>,
 }
@@ -54,11 +57,10 @@ impl TryFrom<Options> for memoryd::Options {
             },
             Some(Either::B(function)) => Redaction::Custom(Arc::new(JsRedactor(function))),
         };
-        let mut milliseconds = 0;
-        set_whole(&mut milliseconds, "busy_timeout", options.busy_timeout)?;
-        if options.busy_timeout.is_some() {
-            converted.busy_timeout = Duration::from_millis(milliseconds);
+        if let Some(timeout) = options.busy_timeout {
+            converted.busy_timeout = milliseconds("busy_timeout", timeout)?;
         }
+        set(&mut converted.embed_hints, options.embed_hints);
         if let Some(tuning) = options.tuning {
             converted.tuning = tuning.try_into()?;
         }
@@ -106,8 +108,16 @@ pub struct Tuning {
     /// off.
     #[napi(ts_type = "number | null")]
     pub min_prefix_chars: Option<Either<f64, Null>>,
+    /// In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+    /// Swedish, a word with at least this many characters is also found as the first or the last part of a longer one,
+    /// and a compound of the query as two words. `null` turns it off.
+    #[napi(ts_type = "number | null")]
+    pub min_part_chars: Option<Either<f64, Null>>,
     /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
     pub prefix_weight: Option<f64>,
+    /// The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
+    /// which says more about the word it starts or ends with.
+    pub part_weight: Option<f64>,
     /// The evidence in a store with fewer passages is worked out as if it had this many.
     pub min_collection: Option<f64>,
     /// The evidence a query can ask for: as much as this many of its rarest terms.
@@ -116,6 +126,11 @@ pub struct Tuning {
     pub ask_gate: Option<f64>,
     /// The same threshold for mode `'inject'`.
     pub inject_gate: Option<f64>,
+    /// The threshold for a short passage that has at least two terms of the query. A long one has some of the words of
+    /// any question by chance, a short one hardly.
+    pub inject_gate_short: Option<f64>,
+    /// How many words a passage has at most to be a short one.
+    pub short_passage: Option<f64>,
     /// How many different terms of the query a passage must contain in mode `'inject'`.
     pub inject_min_terms: Option<f64>,
     /// Cosine similarity from which a vector alone is enough in mode `'ask'`, where `Query.minSimilarity` does not say.
@@ -162,14 +177,18 @@ impl TryFrom<Tuning> for memoryd::Tuning {
             tuning.max_query_terms,
         )?;
         set_whole(&mut t.max_matches, "tuning.max_matches", tuning.max_matches)?;
-        match tuning.min_prefix_chars {
-            None => {}
-            Some(Either::A(value)) => {
-                t.min_prefix_chars = Some(whole("tuning.min_prefix_chars", value)?);
-            }
-            Some(Either::B(_)) => t.min_prefix_chars = None,
-        }
+        set_optional(
+            &mut t.min_prefix_chars,
+            "tuning.min_prefix_chars",
+            tuning.min_prefix_chars,
+        )?;
+        set_optional(
+            &mut t.min_part_chars,
+            "tuning.min_part_chars",
+            tuning.min_part_chars,
+        )?;
         set(&mut t.prefix_weight, tuning.prefix_weight);
+        set(&mut t.part_weight, tuning.part_weight);
         set_whole(
             &mut t.evidence_terms,
             "tuning.evidence_terms",
@@ -187,6 +206,12 @@ impl TryFrom<Tuning> for memoryd::Tuning {
         )?;
         set(&mut t.ask_gate, tuning.ask_gate);
         set(&mut t.inject_gate, tuning.inject_gate);
+        set(&mut t.inject_gate_short, tuning.inject_gate_short);
+        set_whole(
+            &mut t.short_passage,
+            "tuning.short_passage",
+            tuning.short_passage,
+        )?;
         t.ask_similarity = tuning.ask_similarity;
         t.inject_similarity = tuning.inject_similarity;
         set(&mut t.other_speakers, tuning.other_speakers);
@@ -260,6 +285,8 @@ pub struct ColumnWeights {
     pub exact: Option<f64>,
     /// The author of the turn. Only the order depends on it.
     pub author: Option<f64>,
+    /// The hints of the caller.
+    pub hints: Option<f64>,
 }
 
 impl From<ColumnWeights> for memoryd::ColumnWeights {
@@ -270,6 +297,7 @@ impl From<ColumnWeights> for memoryd::ColumnWeights {
         set(&mut w.body, weights.body);
         set(&mut w.exact, weights.exact);
         set(&mut w.author, weights.author);
+        set(&mut w.hints, weights.hints);
         w
     }
 }

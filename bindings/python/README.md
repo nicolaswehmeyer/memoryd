@@ -71,7 +71,7 @@ It prints:
 doc:notes/retries.md#0 | Retry policy | Payments are retried three times with a growing delay.
 turn:standup-12#0 | Mira lives in Quillhaven now.
 entity:Mira | Mira lives_in Quillhaven (2026-03-02)
-Deleted(passages=1, turns=1, vectors=0, observations=1, entities=1, purged=True)
+Deleted(passages=1, turns=1, vectors=0, hints=0, observations=1, entities=1, purged=True)
 []
 ```
 
@@ -79,6 +79,24 @@ Deleted(passages=1, turns=1, vectors=0, observations=1, entities=1, purged=True)
 
 A search matches words. It also finds what means the same when you bring an embedding model: `store.embed_pending` gives
 everything a vector, and a query takes one as `Query.vector`. The package has no model and calls none on its own.
+
+An `EmbeddingWorker` does that in the background, so that storing text never waits for the model. The separate package
+[memoryd-models](https://github.com/nicolaswehmeyer/memoryd/tree/main/bindings/python-models) has small models that run
+on the same machine:
+
+```python
+from memoryd import EmbeddingWorker, Query, Store
+from memoryd_models import LocalEmbedder, download
+
+download("multilingual")
+model = LocalEmbedder("multilingual")
+with Store.open("memory.db") as store, EmbeddingWorker.start(store, model):
+    question = "Where does Mira live?"
+    hits = store.search(Query(question, vector=model.embed_query(question)))
+```
+
+`Federation({"shared": shared, "private": private})` searches several open stores as one. A `Hint` is text that helps to
+find an item and is never part of a hit. A `Turn` can have a `key` of yours, under which it is found and replaced.
 
 Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label it
 as such.

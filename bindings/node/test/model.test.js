@@ -39,6 +39,20 @@ test('pending passages are embedded in batches', async (t) => {
   assert.ok((await store.search({ text: question, vector: letters.embedQuery(question) })).length > 0)
 })
 
+test('the similarity an embedder knows is recorded in a store without one', async (t) => {
+  for (const [minSimilarity, before, after] of [[0.7, null, 0.7], [0.7, 0.4, 0.4], [undefined, null, undefined]]) {
+    const { store } = await open(t)
+    await store.putDocument({ id: 'a', text: 'One heron.' })
+    if (before !== null) {
+      await store.putVectors('letters@1', [{ reference: 'doc:a#0', vector: new Float32Array([1, 2]) }])
+      await store.setMinSimilarity(before)
+      await store.putDocument({ id: 'b', text: 'Two herons.' })
+    }
+    await store.embedPending(Object.assign(new Letters(), { minSimilarity }))
+    assert.equal((await store.stats()).vectorMinSimilarity, after)
+  }
+})
+
 test('a reranker decides the order of the best passages', async (t) => {
   const { store } = await open(t)
   const documents = ['One heron.', 'Two herons there.', 'A heron at the lake.'].map((text, id) => ({ id: `${id}`, text }))

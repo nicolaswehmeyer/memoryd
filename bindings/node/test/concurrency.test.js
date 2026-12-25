@@ -43,3 +43,21 @@ test('a worker thread has its own error class', async (t) => {
     assert.deepEqual(message, [true, 'NOT_FOUND'])
   }
 })
+
+test('a thread can end in the middle of a step of an embedding worker', async (t) => {
+  const { directory } = await open(t)
+  const script = `
+    const { parentPort, workerData } = require('node:worker_threads')
+    const { EmbeddingWorker, Store } = require(workerData.package)
+    const store = Store.openSync(workerData.path)
+    store.putDocumentSync({ id: 'a', text: 'One heron.' })
+    const embedPassages = () => new Promise(() => parentPort.postMessage('called'))
+    EmbeddingWorker.start(store, { model: 'm', embedPassages, embedQuery: () => {} })
+    setInterval(() => {}, 1000)
+  `
+  const workerData = { package: join(__dirname, '..'), path: join(directory, 'memory.db') }
+  const worker = new Worker(script, { eval: true, workerData })
+  defer(t, () => worker.terminate())
+  await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject))
+  assert.equal(await worker.terminate(), 1)
+})

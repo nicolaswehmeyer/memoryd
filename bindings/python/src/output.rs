@@ -3,8 +3,9 @@
 use memoryd::{
     Channel, CollectionInfo, Context, Deleted, Document, Edge, EntityInfo, EntityItem,
     HistoryEntry, Hit, Item, ItemKind, Language, Mention, Object, Observation, Observed, Origin,
-    Passage, PassageItem, PassageSizes, PendingVector, Reference, RelationKind, RelationSpec,
-    Scores, SourceInfo, SourceKind, Stats, Stored, StoredTurn, Timestamp, TurnItem,
+    Passage, PassageItem, PassageSizes, PendingHint, PendingVector, Reference, RelationKind,
+    RelationSpec, Scores, SourceInfo, SourceKind, Stats, Stored, StoredTurn, Timestamp, TurnItem,
+    WorkerStatus,
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyNotImplementedError;
@@ -44,7 +45,14 @@ macro_rules! plain {
         }
     )*};
 }
-plain!((), String, bool, f64, usize, u64, u32);
+plain!(String, bool, f64, usize, u64, u32);
+
+/// What a call without a result returns.
+impl ToPython for () {
+    fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
+        Ok(py.None().into_bound(py))
+    }
+}
 
 /// Enumerations are strings in Python as they are in JSON.
 macro_rules! named {
@@ -71,18 +79,18 @@ macro_rules! dataclass {
 dataclass! {
     Context { text, hits, confidence }
     CollectionInfo { name, sources }
-    Stored { source, created, references, added, unchanged, removed, observations_removed,
-        metadata_changed, redacted }
-    Deleted { passages, turns, vectors, observations, entities, purged }
+    Stored { source, created, references, added, changed, unchanged, removed,
+        observations_removed, metadata_changed, redacted }
+    Deleted { passages, turns, vectors, hints, observations, entities, purged }
     SourceInfo { id, kind, title, collection, created, updated, metadata }
     Stats {
-        documents, conversations, turns, passages, entities, observations, edges, vectors, vector_model,
-        vector_dimension, vector_min_similarity, languages, passage_sizes, schema_version, file_bytes
+        documents, conversations, turns, passages, entities, observations, edges, vectors, hints, vector_model,
+        vector_dimension, vector_min_similarity, languages, typeahead, passage_sizes, schema_version, file_bytes
     }
     Scores { fused, evidence, similarity, confidence, reranked }
     Hit {
-        reference, merged, kind, source, title, heading, collection, time, role, author, text, truncated,
-        channels, scores
+        reference, merged, kind, source, title, heading, collection, store, time, role, author, key,
+        source_metadata, turn_metadata, text, truncated, channels, scores
     }
     EntityInfo { id, kind, name, aliases, attrs, merged }
     Observed { added, unchanged, entities_created, redacted }
@@ -97,6 +105,8 @@ dataclass! {
     RelationSpec { name, kind, half_life_days }
     Document { id, text, title, collection, time, metadata }
     PassageSizes { tail, target_min, target_max, max }
+    PendingHint { reference, title, heading, role, author, text }
+    WorkerStatus { embedded, is_idle, last_error }
 }
 
 impl<T: ToPython> ToPython for Option<T> {
@@ -132,8 +142,13 @@ impl ToPython for Reference {
 
 impl ToPython for Value {
     fn to_python<'py>(&self, py: Python<'py>) -> Converted<'py> {
-        py.import("json")?
-            .call_method1("loads", (self.to_string(),))
+        match self {
+            // Most items have no metadata.
+            Self::Null => ().to_python(py),
+            _ => py
+                .import("json")?
+                .call_method1("loads", (self.to_string(),)),
+        }
     }
 }
 
@@ -169,6 +184,7 @@ impl ToPython for StoredTurn {
                 ("time", &self.turn.time),
                 ("text", &self.turn.text),
                 ("metadata", &self.turn.metadata),
+                ("key", &self.turn.key),
             ],
         )
     }
@@ -187,6 +203,7 @@ impl ToPython for PendingVector {
                 ("role", &self.role),
                 ("author", &self.author),
                 ("text", &self.text),
+                ("hints", &self.hints),
                 ("text_to_embed", &self.text_to_embed()),
             ],
         )

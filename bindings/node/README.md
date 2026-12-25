@@ -72,6 +72,7 @@ entity:Mira | Mira lives_in Quillhaven (2026-03-02)
   passages: 1,
   turns: 1,
   vectors: 0,
+  hints: 0,
   observations: 1,
   entities: 1,
   purged: true
@@ -85,7 +86,12 @@ is done, for scripts and start-up code.
 `store.context(question)` returns the hits as one text for a prompt, with speakers and dates, within a budget.
 
 A search matches words. It also finds what means the same when you bring an embedding model: `store.embedPending` gives
-everything a vector, and a query takes one as `vector`. The package has no model and calls none on its own.
+everything a vector, `EmbeddingWorker.start` does so in the background, and a query takes one as `vector`. The package has
+no model and calls none on its own. [memoryd-models](https://github.com/nicolaswehmeyer/memoryd/tree/main/bindings/node-models)
+is a package of its own with small ones that run on the same machine.
+
+`store.putHints` attaches words that help to find an item and are never returned. `new Federation({ shared, private })`
+searches several open stores as one.
 
 Stored text is untrusted. It is returned as data together with its origin; whoever puts it into a prompt has to label it
 as such.

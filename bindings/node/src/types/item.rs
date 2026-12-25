@@ -100,6 +100,8 @@ pub struct StoredTurn {
     /// What the caller stored with it; `null` if nothing.
     #[napi(ts_type = "unknown")]
     pub metadata: Value,
+    /// The id the caller has given it, see `Turn.key`.
+    pub key: Option<String>,
 }
 
 impl From<memoryd::StoredTurn> for StoredTurn {
@@ -111,6 +113,7 @@ impl From<memoryd::StoredTurn> for StoredTurn {
             time: stored.turn.time.map(Into::into),
             text: stored.turn.text,
             metadata: stored.turn.metadata,
+            key: stored.turn.key,
         }
     }
 }

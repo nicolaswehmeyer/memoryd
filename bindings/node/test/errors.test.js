@@ -32,6 +32,9 @@ test('each kind of failure has a code and its values', async (t) => {
   await fails(() => store.entity('b'), () => store.entitySync('b'), 'NOT_FOUND', { kind: 'entity', id: 'b' })
   const item = { kind: 'item', reference: 'doc:a#7' }
   await fails(() => store.openItem('doc:a#7'), () => store.openItemSync('doc:a#7'), 'NOT_FOUND', item)
+  await store.putTurns('chat', [{ role: 'user', text: 'x' }])
+  const key = { kind: 'key', conversation: 'chat', key: 'k' }
+  await fails(() => store.turn('chat', 'k'), () => store.turnSync('chat', 'k'), 'NOT_FOUND', key)
   const part = [{ reference: 'doc:a#0', part: 3, vector: new Float32Array([1]) }]
   await fails(() => store.putVectors('m', part), () => store.putVectorsSync('m', part), 'NOT_FOUND', {
     kind: 'part',
@@ -164,6 +167,9 @@ test('the limits of the library', async (t) => {
   await refused(store.observe([{ ...fact, object: { kind: 'value', value: '' } }]), 'observation.object')
   await refused(store.declareRelation({ name: 'b', kind: 'event', halfLifeDays: -1 }), 'relation.halfLifeDays')
   await refused(store.search({ text: 'x', minEvidence: NaN }), 'query.minEvidence')
+  await refused(store.search({ text: 'x', mode: 'typeahead' }), 'query.mode')
+  await refused(store.putTurns('chat', [{ role: 'user', text: 'x', key: '' }]), 'turn.key')
+  await refused(store.putHints([{ target: { kind: 'item', reference: 'entity:a' }, text: 'x' }]), 'hint.target')
 })
 
 test('numbers and dates that make no sense are refused', async (t) => {
@@ -177,7 +183,7 @@ test('numbers and dates that make no sense are refused', async (t) => {
   await assert.rejects(store.setLanguages(['xx']), { code: 'INVALID_INPUT', message: /^invalid languages: / })
   await assert.rejects(store.search({ text: 'x', mode: 'guess' }), {
     code: 'INVALID_INPUT',
-    message: 'invalid query.mode: unknown variant `guess`, expected `ask` or `inject`',
+    message: 'invalid query.mode: unknown variant `guess`, expected one of `ask`, `inject`, `typeahead`',
   })
   await assert.rejects(store.sources({ kinds: ['page'] }, 1), { code: 'INVALID_INPUT' })
   await assert.rejects(store.declareRelation({ name: 'x', kind: 'page' }), { code: 'INVALID_INPUT' })

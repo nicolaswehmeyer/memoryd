@@ -21,6 +21,7 @@ _DEFAULTS = defaults()
 _TUNING = _DEFAULTS["tuning"]
 _QUERY = _DEFAULTS["query"]
 _WEIGHTS = _DEFAULTS["channel_weights"]
+_WORKER = _DEFAULTS["worker"]
 
 Language: TypeAlias = Literal["da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
 """ISO 639-1 code of a language with a stemmer and stop words. Text in other languages is found by whole words."""
@@ -31,12 +32,20 @@ SourceKind: TypeAlias = Literal["document", "conversation"]
 ItemKind: TypeAlias = Literal["document", "turn", "entity"]
 """The kinds of items a search can return."""
 
-Mode: TypeAlias = Literal["ask", "inject"]
+Mode: TypeAlias = Literal["ask", "inject", "typeahead"]
 """How sure a search has to be before it returns something.
 
 ``"ask"`` is lenient: the agent or the user asked, and a good part of what the query says is enough. ``"inject"`` is
 strict, for context nobody asked for: words in common that make up most of the query, or of its rarest words when
 it is long.
+
+``"typeahead"`` is for somebody who is typing. Every word of the query is the start of a word, and a hit has them all, in
+its text, its title or its author. A single letter at the end is ignored. Words are compared as they are written, without
+stems and hints. Titles come first, then passages with more of the words in full, and newer ones before older ones. A
+title is shown with the start of its document or the last turn of its conversation. Only the matches stored last are
+looked at, a few hundred of them, so that a store of any size answers at once. Vectors, channels, fusion and thresholds
+have no effect; filters, limits and :attr:`Query.recent` do. Set :attr:`Query.per_source` to 1 for one hit per source. It
+needs an index that a store has only on request, see :meth:`Store.set_typeahead`.
 """
 
 Channel: TypeAlias = Literal["lexical", "dense", "graph", "recency", "dates", "neighbours"]
@@ -50,11 +59,28 @@ A ``"state"`` holds until something else is observed: where somebody lives, the 
 happens again and again, and every observation counts and fades with the half-life.
 """
 
+Statistics: TypeAlias = Literal["separate", "shared"]
+"""What a search over several stores may learn from one for the ranking of another.
+
+``"separate"``: every store is ranked by its own numbers, as if it were searched alone, and the lists are merged by how
+well the best passage of each matches. Which hits a store has, their order among each other, and their evidence and
+confidence do not depend on the other stores. So a public store does not tell how common a word is in a private one.
+
+``"shared"``: how rare a word is and how long a passage is on average are counted over all stores together, as if they
+were one. The order is about that of a single store with everything in it. But the order of the hits of one store then
+depends on what the others contain: whoever sees them can learn how common a word is there. Only for stores that all
+readers of the result may read. They need the same languages.
+"""
+
 
 class Embedder(Protocol):
-    """An embedding model of the caller, for :meth:`Store.embed_pending`.
+    """An embedding model of the caller, for :meth:`Store.embed_pending` and an :class:`EmbeddingWorker`.
 
     A vector is a one-dimensional buffer of 32-bit floats, for example a NumPy array or ``array.array("f")``.
+
+    An embedder can also have an attribute ``min_similarity``, a number or ``None``: the similarity that questions about
+    something else stay below, see :meth:`Store.set_min_similarity`. It is recorded in a store that has none yet, together
+    with the first vectors.
     """
 
     @property
@@ -110,6 +136,8 @@ class ColumnWeights:
     """Identifiers as typed: paths, symbols, version numbers, error codes."""
     author: float = _TUNING["columns"]["author"]
     """The author of the turn. Only the order depends on it: the name of its author is no evidence for a turn."""
+    hints: float = _TUNING["columns"]["hints"]
+    """The hints of the caller, see :class:`Hint`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,9 +174,16 @@ class Tuning:
     min_prefix_chars: int | None = _TUNING["min_prefix_chars"]
     """A stem with at least this many characters also matches longer words that start with it. ``None`` turns prefixes
     off."""
+    min_part_chars: int | None = _TUNING["min_part_chars"]
+    """In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+    Swedish, a word with at least this many characters is also found as the first or the last part of a longer one, and a
+    compound of the query as two words. ``None`` turns it off."""
     prefix_weight: float = _TUNING["prefix_weight"]
     """What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to
     1."""
+    part_weight: float = _TUNING["part_weight"]
+    """The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
+    which says more about the word it starts or ends with."""
     min_collection: int = _TUNING["min_collection"]
     """The evidence in a store with fewer passages is worked out as if it had this many."""
     evidence_terms: int = _TUNING["evidence_terms"]
@@ -157,6 +192,11 @@ class Tuning:
     """Evidence from 0 to 1 a hit needs in mode ``"ask"``, see :attr:`Scores.evidence`."""
     inject_gate: float = _TUNING["inject_gate"]
     """The same threshold for mode ``"inject"``."""
+    inject_gate_short: float = _TUNING["inject_gate_short"]
+    """The threshold for a short passage that has at least two terms of the query. A long one has some of the words of any
+    question by chance, a short one hardly."""
+    short_passage: int = _TUNING["short_passage"]
+    """How many words a passage has at most to be a short one."""
     inject_min_terms: int = _TUNING["inject_min_terms"]
     """How many different terms of the query a passage must contain in mode ``"inject"``."""
     ask_similarity: float | None = _TUNING["ask_similarity"]
@@ -196,6 +236,10 @@ class Options:
     and what it writes is passed to it as well."""
     busy_timeout: float = _DEFAULTS["busy_timeout"]
     """How long a call waits for another process that is writing, in seconds."""
+    embed_hints: bool = False
+    """Whether hints are part of the text to embed. :meth:`Store.pending_vectors` then hands them out, and a passage whose
+    hints change is pending again. Not recorded in the file, so everybody who writes hints or vectors has to open the
+    store the same way."""
     tuning: Tuning = Tuning()
     """Sizes, weights and thresholds. Experimental."""
 
@@ -251,11 +295,14 @@ class Turn:
     """When it was written. Without it, the time of the call."""
     metadata: Any = None
     """Any JSON data to keep with the turn, for example the id of a tool call. Not searched."""
+    key: str | None = None
+    """An id the caller has for the turn, unique within the conversation. A turn that is stored again under its key is
+    recognised by it, also when its text has changed. Not searched, and not redacted."""
 
 
 @dataclass(frozen=True, slots=True)
 class Stored:
-    """What a call to ``put_document`` or ``put_turns`` did.
+    """What a call to ``put_document``, ``put_turns`` or ``replace_turns`` did.
 
     Items are passages of a document or turns of a conversation.
     """
@@ -269,13 +316,16 @@ class Stored:
     """The items of this call in order: every passage of the document, or every turn passed in."""
     added: int
     """Items written."""
+    changed: int
+    """Turns that were stored under the same :attr:`Turn.key` with another text, author, role or time. They keep their
+    reference."""
     unchanged: int
     """Items that were already stored exactly like this. Says nothing about the source itself, see
     ``metadata_changed``."""
     removed: int
-    """Passages of the previous version of a document that are gone."""
+    """Passages of the previous version of a document that are gone, or turns that ``replace_turns`` removed."""
     observations_removed: int
-    """Observations that were derived from removed passages and are gone with them."""
+    """Observations that were derived from text that is gone, and are gone with it."""
     metadata_changed: bool
     """True when the source existed and its title, collection or metadata is another one now, or a document got another
     time from the caller."""
@@ -294,6 +344,8 @@ class Deleted:
     """Turns of conversations."""
     vectors: int
     """Vectors."""
+    hints: int
+    """Hints, see :class:`Hint`."""
     observations: int
     """Observations."""
     entities: int
@@ -357,6 +409,8 @@ class Stats:
     """Edges derived from the observations."""
     vectors: int
     """Passages with a vector."""
+    hints: int
+    """Passages, turns and sources with hints, those included for which there is nothing to say."""
     vector_model: str | None
     """The model the vectors come from."""
     vector_dimension: int | None
@@ -365,6 +419,8 @@ class Stats:
     """The value of :meth:`Store.set_min_similarity`."""
     languages: list[Language]
     """Languages of the text index."""
+    typeahead: bool
+    """Whether there is an index for the mode ``"typeahead"``."""
     passage_sizes: PassageSizes
     """Sizes text is split into."""
     schema_version: int
@@ -497,6 +553,12 @@ class Query:
     recent: int = 0
     """Adds up to this many of the most recently updated sources after the hits, whatever they are about. A document is
     shown with its start, a conversation with its last turn."""
+    recent_collections: Sequence[str] = ()
+    """Collections whose sources come first among the ``recent`` ones, each with those below it as in
+    :attr:`Filter.collection_prefixes`. Others fill up what is left. Empty for no preference."""
+    metadata: bool = False
+    """Whether hits come with the metadata of their source and of their turn. Off by default, because it can be larger than
+    the text and does not count for the budget."""
     channels: Channels = Channels()
     """Which channels take part."""
     fusion: Fusion = WeightedFusion()
@@ -577,12 +639,20 @@ class Hit:
     """Headings above the passage, joined by `` > ``."""
     collection: str | None
     """Collection of the source."""
+    store: str | None
+    """The name of the store it is from, in a search over several, see :class:`Federation`."""
     time: datetime | None
     """Time of the turn, last change of the document, or the latest fact shown about the entity."""
     role: str | None
     """Role, for a turn."""
     author: str | None
     """Author, for a turn that has one."""
+    key: str | None
+    """The id the caller has given the turn, see :attr:`Turn.key`."""
+    source_metadata: Any
+    """The metadata of the source, if :attr:`Query.metadata` asks for it; ``None`` without any."""
+    turn_metadata: Any
+    """The metadata of the turn itself, if :attr:`Query.metadata` asks for it; ``None`` for everything else."""
     text: str
     """The passage without surrounding white space; for an entity the facts the query is about, one per line. Pieces
     of a long turn that do not touch are separated by a line with ``[…]``."""
@@ -640,7 +710,7 @@ class PassageVector:
 
 @dataclass(frozen=True, slots=True)
 class PendingVector:
-    """A passage without a vector, with everything a caller may want to embed."""
+    """A passage without a vector, or with one that is out of date, with everything a caller may want to embed."""
 
     _: KW_ONLY
     reference: str
@@ -657,11 +727,40 @@ class PendingVector:
     """Author, for a turn that has one."""
     text: str
     """The passage."""
+    hints: str | None
+    """The hints of the source and of the item, if the store was opened with :attr:`Options.embed_hints` and there are
+    any."""
     text_to_embed: str
     """The text to embed: the passage with what it does not say itself. A turn has its author in front, as in ``Mira:
     I moved last week``, because questions name people and turns say "I". Any other passage has the title and the
-    headings above it, without those that are in the passage itself. Models that want an instruction in front of a
-    passage get it before this text."""
+    headings above it, without those that are in the passage itself. ``hints`` follow on a line of their own. Models that
+    want an instruction in front of a passage get it before this text."""
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerOptions:
+    """When an :class:`EmbeddingWorker` works."""
+
+    _: KW_ONLY
+    delay: float = _WORKER["delay"]
+    """How long it waits after a write for more of them, in seconds, so that a few turns in a row are embedded
+    together."""
+    interval: float = _WORKER["interval"]
+    """How often it looks for text that another process has stored, and the first pause after a failure, which then
+    doubles up to a minute, in seconds. Less than 0.01 counts as that."""
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerStatus:
+    """What an :class:`EmbeddingWorker` has done."""
+
+    _: KW_ONLY
+    embedded: int
+    """Passages that got a vector."""
+    is_idle: bool
+    """Whether nothing was pending when it last looked, and nothing was written since."""
+    last_error: str | None
+    """Why the last attempt failed; ``None`` when it did not. The worker tries again by itself."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -737,7 +836,44 @@ class SourceOrigin:
 
 
 Origin: TypeAlias = ItemOrigin | SourceOrigin
-"""Where a fact was found. The fact is removed together with it."""
+"""Where a fact was found. The fact is removed together with it. Also names what a :class:`Hint` belongs to."""
+
+
+@dataclass(frozen=True, slots=True)
+class Hint:
+    """Words that help to find an item: synonyms, keywords, or the questions it answers, written by the application or by
+    a model.
+
+    They are searched like the text, in a column with a weight of its own, see :attr:`ColumnWeights.hints`, and count as
+    evidence. No call returns them as part of a hit, an item or a context; :meth:`Store.hint` and an export do. They do
+    not count for the length of a text.
+    """
+
+    target: Origin
+    """A passage, a turn, or a source as a whole. What is said about a source counts for every passage of it, like its
+    title."""
+    text: str
+    """Any text; only its words matter. Redacted like other text. An empty one says that there is nothing to add, so that
+    :meth:`Store.pending_hints` does not list the item again."""
+
+
+@dataclass(frozen=True, slots=True)
+class PendingHint:
+    """A passage or a turn without hints of its own."""
+
+    _: KW_ONLY
+    reference: str
+    """The passage or turn."""
+    title: str | None
+    """Title of the source."""
+    heading: str
+    """Headings above the passage, joined by `` > ``; empty if there are none."""
+    role: str | None
+    """Role, for a turn."""
+    author: str | None
+    """Author, for a turn that has one."""
+    text: str
+    """The passage, or the whole turn."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -904,6 +1040,8 @@ class StoredTurn:
     """The complete text."""
     metadata: Any
     """What the caller stored with it."""
+    key: str | None
+    """The id the caller has given it, if any."""
 
 
 @dataclass(frozen=True, slots=True)

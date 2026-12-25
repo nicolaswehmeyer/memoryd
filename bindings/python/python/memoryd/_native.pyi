@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
 from typing import Any, Self, final
 
@@ -15,6 +15,7 @@ from ._types import (
     Entity,
     EntityInfo,
     Filter,
+    Hint,
     HistoryEntry,
     Hit,
     Item,
@@ -24,18 +25,23 @@ from ._types import (
     Observation,
     Observed,
     Options,
+    Origin,
     PassageSizes,
     PassageVector,
+    PendingHint,
     PendingVector,
     Query,
     RelationSpec,
     Rendering,
     Reranker,
     SourceInfo,
+    Statistics,
     Stats,
     Stored,
     StoredTurn,
     Turn,
+    WorkerOptions,
+    WorkerStatus,
 )
 
 
@@ -113,6 +119,13 @@ class Store:
         Builds the text index again if they differ.
         """
 
+    def set_typeahead(self, on: bool) -> None:
+        """Builds or removes the index that the mode ``"typeahead"`` needs.
+
+        It stays part of the file and up to date with every write. ``docs/decisions.md`` in the repository has what it
+        adds to the size of a store and to the time to store.
+        """
+
     def purge(self) -> bool:
         """Empties the write-ahead log, so that text deleted before is in none of the store's files.
 
@@ -154,9 +167,24 @@ class Store:
 
         A string stands for a conversation with that id. A turn with a time that is already stored with the same
         role, author and text is recognised and not added again, so a growing log can be passed as a whole each
-        time. Turns without a time are always added.
+        time. A turn with a :attr:`Turn.key` is recognised by that: when its content is another one, it is replaced and
+        keeps its reference, and the text, the vector, the hints and the observations it had are gone. Turns without a
+        time and without a key are always added.
 
         The author is searched along with the text, but the name alone does not make a turn a hit.
+        """
+
+    def replace_turns(self, conversation: str | Conversation, turns: Iterable[Turn]) -> Stored:
+        """Makes a conversation consist of exactly these turns, creating it if needed.
+
+        For a log that is kept elsewhere and was edited, shortened or rewritten there. Compares the turns in their
+        order with the stored ones, by :attr:`Turn.key` where they have one and else by role, author, text and time, if
+        one is given. What is the same keeps its reference, its vector, its hints and the observations made from it. A
+        turn whose key is known gets its new content under the same reference; when the text is another one, what was
+        derived from the old one goes. Stored turns that are not given are deleted.
+
+        References say in which order turns came. So when a new turn stands before stored ones, those behind it are
+        stored again under new references. A log that only grows, shrinks or changes in place never comes to that.
         """
 
     def delete_source(self, id: str) -> Deleted:
@@ -176,6 +204,9 @@ class Store:
 
     def turns(self, conversation: str) -> list[StoredTurn]:
         """Every turn of a conversation in order."""
+
+    def turn(self, conversation: str, key: str) -> StoredTurn:
+        """The turn that was stored with this :attr:`Turn.key`."""
 
     def document(self, id: str) -> Document:
         """A whole document as it is stored, with ``time`` set to its last change.
@@ -237,6 +268,29 @@ class Store:
     def open_item(self, reference: str) -> Item:
         """The item with this reference and its neighbours."""
 
+    def put_hints(self, hints: Iterable[Hint]) -> int:
+        """Attaches text that is searched and never returned to passages, turns or sources, all or none.
+
+        Replaces the hints a target has. Returns how many were not stored like this already.
+
+        References and passages stay as they are. The hints of a passage or a turn go with its text: when the document
+        is stored again with another text in this place, when the turn is replaced, or when it is deleted. Those of a
+        source stay until the source is deleted. An entity has :attr:`Entity.aliases` instead.
+        """
+
+    def delete_hints(self, targets: Iterable[Origin]) -> Deleted:
+        """Removes the hints of these targets, which are pending again then. Targets without hints are left alone."""
+
+    def hint(self, target: Origin) -> str | None:
+        """The hints of a passage, a turn or a source; ``None`` when it has none."""
+
+    def pending_hints(self, filter: Filter, limit: int) -> list[PendingHint]:
+        """Passages and turns without hints of their own that pass the filter, those of the oldest sources first.
+
+        For a caller who writes hints in the background: ask for a few, store something for each, and go on until there
+        are none.
+        """
+
     def put_vectors(self, model: str, vectors: Iterable[PassageVector]) -> None:
         """Stores vectors for passages, replacing the ones they have.
 
@@ -250,15 +304,21 @@ class Store:
         """
 
     def pending_vectors(self, limit: int) -> list[PendingVector]:
-        """Passages that have no vector yet, oldest first."""
+        """Passages that have no vector yet, oldest first.
+
+        A passage is also listed when it has one and what was embedded has changed since: the author of a turn, or its
+        hints with :attr:`Options.embed_hints`.
+        """
 
     def embed_pending(self, embedder: Embedder) -> int:
         """Gives every passage without a vector one, and returns how many there were.
 
         The embedder gets the texts of :attr:`PendingVector.text_to_embed` in batches. It runs outside of any
-        transaction, so other reads and writes go on, and what was done before an error stays. What the embedder
-        raises is passed on unchanged. Raises :class:`ModelError` when it returns another number of vectors than it
-        got texts.
+        transaction, so other reads and writes go on, and what was done before an error stays. A passage that changes
+        while the embedder reads it is embedded again. What the embedder raises is passed on unchanged. Raises
+        :class:`ModelError` when it returns another number of vectors than it got texts.
+
+        An :class:`EmbeddingWorker` does this in the background.
         """
 
     def vector_model(self) -> str | None:
@@ -335,3 +395,87 @@ class Store:
 
         Text that names it stays; delete its source to remove that.
         """
+
+
+@final
+class Federation:
+    """Several open stores that are searched as one.
+
+    ``stores`` has them by the name their hits have in :attr:`Hit.store`. Between equally good hits the store that comes
+    first wins. ``statistics`` says what the stores may learn from each other, see :data:`Statistics`.
+
+    Each store stays a file of its own and is only read; the caller closes it. The limits of a :class:`Query` count for
+    the whole result: the budget is spent in the order of the merged list, whichever store a hit is from. The filter and
+    the thresholds apply in every store, with the similarity each has set for its model, see
+    :meth:`Store.set_min_similarity`. :attr:`Query.per_source` counts per store, because the same id can stand for two
+    parts of a conversation, and the turns beside a hit are looked for in its own store.
+
+    Can be shared between threads. A search raises :class:`ClosedError` when one of the stores is closed; a store that is
+    closed during a search waits for its end.
+    """
+
+    def __new__(cls, stores: Mapping[str, Store], *, statistics: Statistics | None = None) -> Self: ...
+
+    def search(self, query: str | Query) -> list[Hit]:
+        """Searches every store and merges the hits into one list, the best first. See :meth:`Store.search`.
+
+        Raises what :meth:`Store.search` raises, from whichever store has it; there is no partial result. Raises
+        :class:`InvalidInputError` when a store is there twice, and for the statistics ``"shared"`` between stores with
+        different languages, and :class:`ModelMismatchError` when the query has a vector and the stores have vectors of
+        different models.
+        """
+
+    def search_reranked(self, query: str | Query, reranker: Reranker, depth: int) -> list[Hit]:
+        """Like :meth:`search`, with a model that puts the best passages of all stores into a new order. See
+        :meth:`Store.search_reranked`.
+        """
+
+    def context(self, query: str | Query) -> Context:
+        """Searches and writes the hits as text for a prompt, see :meth:`Store.context`.
+
+        What is from different stores stands below different headings, which name the store.
+        """
+
+    def render(self, hits: Iterable[Hit], rendering: Rendering | None = None) -> Context:
+        """Writes hits as text for a prompt, see :meth:`Store.render`."""
+
+
+@final
+class EmbeddingWorker:
+    """A thread that gives new text its vectors.
+
+    Storing text only writes it. The worker notices a write of the same :class:`Store`, and after a while those of other
+    processes, and embeds what is pending in small steps. Until then the text is found by its words. When the model fails,
+    it tries again later.
+
+    :meth:`start` creates one. It ends after the step it is in when it is stopped, when the block it is the context
+    manager of ends, when nothing refers to it any more, when the store is closed, and when the interpreter exits.
+    """
+
+    @staticmethod
+    def start(store: Store, embedder: Embedder, options: WorkerOptions | None = None) -> EmbeddingWorker:
+        """Starts with what is pending now.
+
+        The embedder is called in a thread of its own. Two workers on one store do some work twice and no harm.
+        """
+
+    def status(self) -> WorkerStatus:
+        """What it has done so far."""
+
+    def wait_until_idle(self, patience: float) -> bool:
+        """Waits until everything that is stored now has a vector.
+
+        Returns false after ``patience``, in seconds, or as soon as the worker is stopped or has ended.
+        """
+
+    def stop(self) -> WorkerStatus:
+        """Ends the thread after the step it is in, waits for that, and returns what it has done.
+
+        Whoever waits for the worker stops waiting. Stopping twice does nothing more.
+
+        An embedder that stops its own worker does not wait. It must not wait for another thread that stops the worker
+        either: the two would wait for each other forever.
+        """
+
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *_exception: object) -> None: ...

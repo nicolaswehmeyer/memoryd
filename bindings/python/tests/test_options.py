@@ -95,7 +95,7 @@ def test_a_similarity_for_the_whole_store_decides_when_a_vector_is_enough(path: 
 def test_every_option_is_accepted(path: Path) -> None:
     tuning = Tuning(
         passages=PassageSizes(tail=1, target_min=2, target_max=3, max=4),
-        columns=ColumnWeights(title=1, heading=1, body=1, exact=1, author=1),
+        columns=ColumnWeights(title=1, heading=1, body=1, exact=1, author=1, hints=1),
         saturation=1,
         length_penalty=0.5,
         length_prior=10,
@@ -104,11 +104,15 @@ def test_every_option_is_accepted(path: Path) -> None:
         max_query_terms=5,
         max_matches=1000,
         min_prefix_chars=3,
+        min_part_chars=5,
         prefix_weight=1,
+        part_weight=1,
         min_collection=10,
         evidence_terms=2,
         ask_gate=0,
         inject_gate=0,
+        inject_gate_short=0,
+        short_passage=20,
         inject_min_terms=1,
         ask_similarity=0,
         inject_similarity=0,
@@ -117,5 +121,7 @@ def test_every_option_is_accepted(path: Path) -> None:
         candidates_per_source=5,
         graph_edges=2,
     )
-    with Store.open(str(path), Options(languages=["no", "sv"], busy_timeout=0.5, tuning=tuning)) as store:
+    with Store.open(
+        str(path), Options(languages=["no", "sv"], busy_timeout=0.5, embed_hints=True, tuning=tuning)
+    ) as store:
         assert store.stats().languages == ["no", "sv"]

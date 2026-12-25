@@ -128,27 +128,22 @@ class Memory {
             topK,
             selection.accept,
           )
-    const result = async ({ id }, score, details) => {
+    const result = async (id, score, details) => {
+      // One that was deleted since the search is left out.
       const document = await found(store.document(id))
       if (document === undefined) return undefined
       return { ...item(document), score, ...(explain && { score_details: details }) }
     }
     const results = await Promise.all(
-      hits.map(({ hit, source }) => {
-        const { fused, evidence, similarity, confidence } = hit.scores
-        return result(source, Math.max(evidence ?? 0, similarity ?? 0), {
-          fused,
-          evidence,
-          similarity,
-          confidence,
-        })
-      }),
+      hits.map(({ source, scores: { fused, evidence, similarity, confidence } }) =>
+        result(source, Math.max(evidence ?? 0, similarity ?? 0), { fused, evidence, similarity, confidence }),
+      ),
     )
     if (results.some(defined) || vector !== undefined || threshold > THRESHOLD) {
       return { results: results.filter(defined) }
     }
     const recent = (await this.#select(selection)).slice(0, topK)
-    return { results: (await Promise.all(recent.map((source) => result(source, 0, { fused: 0 })))).filter(defined) }
+    return { results: (await Promise.all(recent.map(({ id }) => result(id, 0, { fused: 0 })))).filter(defined) }
   }
 
   async get(memoryId) {

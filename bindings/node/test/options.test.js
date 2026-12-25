@@ -82,7 +82,7 @@ test('the tuning reaches the library', async (t) => {
 
   const all = {
     passages: { tail: 1, targetMin: 2, targetMax: 3, max: 4 },
-    columns: { title: 1, heading: 1, body: 1, exact: 1, author: 1 },
+    columns: { title: 1, heading: 1, body: 1, exact: 1, author: 1, hints: 1 },
     saturation: 1,
     lengthPenalty: 0.5,
     lengthPrior: 10,
@@ -91,11 +91,15 @@ test('the tuning reaches the library', async (t) => {
     maxQueryTerms: 5,
     maxMatches: 1000,
     minPrefixChars: 3,
+    minPartChars: 3,
     prefixWeight: 1,
+    partWeight: 1,
     minCollection: 10,
     evidenceTerms: 2,
     askGate: 0,
     injectGate: 0,
+    injectGateShort: 0,
+    shortPassage: 10,
     injectMinTerms: 1,
     askSimilarity: 0,
     injectSimilarity: 0,
@@ -118,6 +122,16 @@ test('prefixes can be turned off', async (t) => {
     return (await store.search({ text: 'heron' })).length
   }
   assert.equal(await found(5), 1)
+  assert.equal(await found(null), 0)
+})
+
+test('parts of compounds are found, and can be turned off', async (t) => {
+  const found = async (minPartChars) => {
+    const { store } = await open(t, { languages: ['de'], tuning: { minPartChars } })
+    await store.putDocument({ id: 'a', text: 'Der Kellerschlüssel hängt am Haken.' })
+    return (await store.search('Schlüssel')).length
+  }
+  assert.equal(await found(4), 1)
   assert.equal(await found(null), 0)
 })
 

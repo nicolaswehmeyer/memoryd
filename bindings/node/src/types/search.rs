@@ -3,7 +3,7 @@ use napi::bindgen_prelude::{Either, Null};
 use napi_derive::napi;
 use serde_json::{Map, Value};
 
-use super::{all, name, names, parse, set, set_whole, strings, whole};
+use super::{all, name, names, parse, set, set_optional, set_whole, strings, whole};
 use crate::value::{Date, Json, Vector};
 
 /// Which channels take part; all by default.
@@ -187,6 +187,12 @@ pub struct Query {
     /// Adds up to this many of the most recently updated sources after the hits, whatever they are about; none by
     /// default. A document is shown with its start, a conversation with its last turn.
     pub recent: Option<f64>,
+    /// Collections whose sources come first among the `recent` ones, each with those below it as in
+    /// `Filter.collectionPrefixes`. Others fill up what is left. Empty for no preference.
+    pub recent_collections: Option<Vec<String>>,
+    /// Whether hits come with the metadata of their source and of their turn. Off by default, because it can be larger
+    /// than the text and does not count for the budget.
+    pub metadata: Option<bool>,
     /// Which channels take part.
     pub channels: Option<Channels>,
     /// How their rankings become one.
@@ -221,11 +227,7 @@ impl TryFrom<Query> for memoryd::Query {
         if let Some(mode) = query.mode {
             q.mode = parse("query.mode", mode)?;
         }
-        match query.budget {
-            None => {}
-            Some(Either::A(budget)) => q.budget = Some(whole("query.budget", budget)?),
-            Some(Either::B(_)) => q.budget = None,
-        }
+        set_optional(&mut q.budget, "query.budget", query.budget)?;
         if let Some(limit) = query.limit {
             q.limit = Some(whole("query.limit", limit)?);
         }
@@ -234,6 +236,8 @@ impl TryFrom<Query> for memoryd::Query {
             q.filter = filter.try_into()?;
         }
         set_whole(&mut q.recent, "query.recent", query.recent)?;
+        set(&mut q.recent_collections, query.recent_collections);
+        set(&mut q.metadata, query.metadata);
         set(&mut q.channels, query.channels.map(Into::into));
         set(&mut q.fusion, query.fusion.map(Into::into));
         q.min_evidence = query.min_evidence;
@@ -249,9 +253,9 @@ impl TryFrom<Query> for memoryd::Query {
 pub struct Scores {
     /// The fused score that orders the passages. Only comparable within one search.
     pub fused: f64,
-    /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with the
-    /// weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so also
-    /// for a turn that was found beside another hit.
+    /// How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with
+    /// the weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so
+    /// also for a turn that was found beside another hit.
     pub evidence: Option<f64>,
     /// Cosine similarity, if it is among the nearest passages.
     pub similarity: Option<f64>,
@@ -286,6 +290,8 @@ pub struct Hit {
     pub heading: Option<String>,
     /// Collection of the source.
     pub collection: Option<String>,
+    /// The name of the store it is from, in a search over several, see `Federation`.
+    pub store: Option<String>,
     /// Time of the turn, last change of the document, or the latest fact shown about the entity.
     #[napi(ts_type = "Date")]
     pub time: Option<Date>,
@@ -293,6 +299,14 @@ pub struct Hit {
     pub role: Option<String>,
     /// Author, for a turn that has one.
     pub author: Option<String>,
+    /// The id the caller has given the turn, see `Turn.key`.
+    pub key: Option<String>,
+    /// The metadata of the source, if `Query.metadata` asks for it; missing without any.
+    #[napi(ts_type = "unknown")]
+    pub source_metadata: Option<Value>,
+    /// The metadata of the turn itself, if `Query.metadata` asks for it; missing without any and for everything else.
+    #[napi(ts_type = "unknown")]
+    pub turn_metadata: Option<Value>,
     /// The passage without surrounding white space; for an entity the facts the query is about, one per line. Pieces of
     /// a long turn that do not touch are separated by a line with `[…]`.
     pub text: String,
@@ -315,9 +329,13 @@ impl From<memoryd::Hit> for Hit {
             title: hit.title,
             heading: hit.heading,
             collection: hit.collection,
+            store: hit.store,
             time: hit.time.map(Into::into),
             role: hit.role,
             author: hit.author,
+            key: hit.key,
+            source_metadata: Some(hit.source_metadata).filter(|metadata| !metadata.is_null()),
+            turn_metadata: Some(hit.turn_metadata).filter(|metadata| !metadata.is_null()),
             text: hit.text,
             truncated: hit.truncated,
             channels: names(&hit.channels),
@@ -330,6 +348,40 @@ impl From<memoryd::Hit> for Hit {
             },
         }
     }
+}
+
+/// The hits of the caller, as `render` takes them. Their fields have the same names in the JSON of the library, apart
+/// from the case.
+pub fn hits(hits: Vec<Json>) -> Result<Vec<memoryd::Hit>> {
+    let convert = |Json(mut hit): Json| {
+        if let Value::Object(fields) = &mut hit {
+            for (given, name) in [
+                ("sourceMetadata", "source_metadata"),
+                ("turnMetadata", "turn_metadata"),
+            ] {
+                if let Some(metadata) = fields.remove(given) {
+                    fields.insert(name.to_owned(), metadata);
+                }
+            }
+        }
+        serde_json::from_value(hit).map_err(|error| Error::InvalidInput {
+            field: "hits".into(),
+            reason: error.to_string(),
+        })
+    };
+    hits.into_iter().map(convert).collect()
+}
+
+/// A string stands for a query with that text.
+pub fn query(query: Either<String, Query>) -> Result<memoryd::Query> {
+    match query {
+        Either::A(text) => Ok(text.into()),
+        Either::B(query) => query.try_into(),
+    }
+}
+
+pub fn rendering(rendering: Option<Rendering>) -> Result<memoryd::Rendering> {
+    rendering.map_or_else(|| Ok(memoryd::Rendering::default()), TryInto::try_into)
 }
 
 /// How `render` writes a `Context`. What is left out has the default of the library.
@@ -348,11 +400,7 @@ impl TryFrom<Rendering> for memoryd::Rendering {
 
     fn try_from(rendering: Rendering) -> Result<Self> {
         let mut r = Self::default();
-        match rendering.budget {
-            None => {}
-            Some(Either::A(budget)) => r.budget = Some(whole("rendering.budget", budget)?),
-            Some(Either::B(_)) => r.budget = None,
-        }
+        set_optional(&mut r.budget, "rendering.budget", rendering.budget)?;
         set(&mut r.references, rendering.references);
         Ok(r)
     }

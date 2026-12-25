@@ -7,13 +7,19 @@ use crate::input::{FromPython, Vec32};
 
 pub struct PyEmbedder {
     model: String,
+    min_similarity: Option<f64>,
     embedder: Py<PyAny>,
 }
 
 impl FromPython for PyEmbedder {
     fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        let similarity = value.getattr_opt("min_similarity")?;
         Ok(Self {
             model: value.getattr("model")?.extract()?,
+            min_similarity: similarity
+                .map(|value| value.extract())
+                .transpose()?
+                .flatten(),
             embedder: value.clone().unbind(),
         })
     }
@@ -46,6 +52,10 @@ impl Embedder for PyEmbedder {
             Vec32::from_python(&returned, "query.vector")
         })?;
         Ok(vector.0)
+    }
+
+    fn min_similarity(&self) -> Option<f64> {
+        self.min_similarity
     }
 }
 

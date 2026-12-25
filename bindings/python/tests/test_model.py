@@ -53,6 +53,25 @@ def test_an_embedder_can_return_an_array_with_a_row_for_each_text(store: Store) 
     assert store.stats().vector_dimension == 3
 
 
+def test_a_known_similarity_is_recorded_with_the_first_vectors(store: Store) -> None:
+    class Measured(Letters):
+        min_similarity: float | None = 0.8
+
+    measured = Measured()
+    store.put_document(Document("a", "One heron."))
+    store.embed_pending(measured)
+    assert store.stats().vector_min_similarity == 0.8
+    # What the caller has set counts more than what the model says.
+    store.set_min_similarity(0.6)
+    store.put_document(Document("b", "Two herons."))
+    store.embed_pending(measured)
+    assert store.stats().vector_min_similarity == 0.6
+    store.clear_vectors()
+    measured.min_similarity = None
+    store.embed_pending(measured)
+    assert store.stats().vector_min_similarity is None
+
+
 def test_a_reranker_decides_the_order_of_the_best_passages(store: Store) -> None:
     texts = ["One heron.", "Two herons there.", "A heron at the lake."]
     store.put_documents(Document(str(number), text) for number, text in enumerate(texts))

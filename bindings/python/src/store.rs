@@ -1,9 +1,10 @@
 use std::io::{BufReader, BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use memoryd::{
-    Conversation, Document, Entity, Filter, Hit, Language, NeighborQuery, Observation, Options,
-    PassageSizes, PassageVector, Query, Reference, RelationSpec, Rendering, Turn,
+    Conversation, Document, Entity, Filter, Hint, Hit, Language, NeighborQuery, Observation,
+    Options, Origin, PassageSizes, PassageVector, Query, Reference, RelationSpec, Rendering, Turn,
 };
 use pyo3::prelude::*;
 
@@ -14,7 +15,7 @@ use crate::model::{PyEmbedder, PyReranker};
 use crate::output::ToPython;
 
 /// An argument converted by [`FromPython`].
-struct Arg<T>(T);
+pub struct Arg<T>(pub T);
 
 impl<'py, T: FromPython> FromPyObject<'_, 'py> for Arg<T> {
     type Error = PyErr;
@@ -25,7 +26,7 @@ impl<'py, T: FromPython> FromPyObject<'_, 'py> for Arg<T> {
 }
 
 /// Runs a call of the library while other Python threads continue.
-fn detached<T: Send>(
+pub fn detached<T: Send>(
     py: Python<'_>,
     call: impl FnOnce() -> memoryd::Result<T> + Send,
 ) -> PyResult<T> {
@@ -48,7 +49,7 @@ fn detached<T: Send>(
 ///
 /// :meth:`open` and :meth:`import_` create one. Use it as a context manager or call :meth:`close`.
 #[pyclass(frozen, module = "memoryd")]
-pub struct Store(memoryd::Store);
+pub struct Store(pub Arc<memoryd::Store>);
 
 impl Store {
     fn call<'py, T: ToPython + Send>(
@@ -60,7 +61,7 @@ impl Store {
     }
 }
 
-type Returned<'py> = PyResult<Bound<'py, PyAny>>;
+pub type Returned<'py> = PyResult<Bound<'py, PyAny>>;
 
 #[pymethods]
 impl Store {
@@ -73,7 +74,7 @@ impl Store {
     #[pyo3(signature = (path, options = None))]
     fn open(py: Python<'_>, path: PathBuf, options: Option<Arg<Options>>) -> PyResult<Self> {
         let options = options.map(|options| options.0).unwrap_or_default();
-        detached(py, || memoryd::Store::open(path, options)).map(Self)
+        detached(py, || memoryd::Store::open(path, options)).map(|store| Self(Arc::new(store)))
     }
 
     /// Creates a store at ``path`` from an export, read from a binary file object.
@@ -91,7 +92,8 @@ impl Store {
     ) -> PyResult<Self> {
         let options = options.map(|options| options.0).unwrap_or_default();
         let reader = BufReader::new(PyFile(file));
-        detached(py, || memoryd::Store::import(path, reader, options)).map(Self)
+        detached(py, || memoryd::Store::import(path, reader, options))
+            .map(|store| Self(Arc::new(store)))
     }
 
     /// Writes everything as JSON Lines to a binary file object, from one consistent snapshot.
@@ -145,6 +147,14 @@ impl Store {
         self.call(py, |store| store.set_languages(&languages))
     }
 
+    /// Builds or removes the index that the mode ``"typeahead"`` needs.
+    ///
+    /// It stays part of the file and up to date with every write. ``docs/decisions.md`` in the repository has what it
+    /// adds to the size of a store and to the time to store.
+    fn set_typeahead<'py>(&self, py: Python<'py>, on: bool) -> Returned<'py> {
+        self.call(py, |store| store.set_typeahead(on))
+    }
+
     /// Empties the write-ahead log, so that text deleted before is in none of the store's files.
     ///
     /// Needed only after a deletion with ``purged`` false. Waits up to ``Options.busy_timeout`` for readers and
@@ -190,7 +200,9 @@ impl Store {
     ///
     /// A string stands for a conversation with that id. A turn with a time that is already stored with the same
     /// role, author and text is recognised and not added again, so a growing log can be passed as a whole each
-    /// time. Turns without a time are always added.
+    /// time. A turn with a :attr:`Turn.key` is recognised by that: when its content is another one, it is replaced and
+    /// keeps its reference, and the text, the vector, the hints and the observations it had are gone. Turns without a
+    /// time and without a key are always added.
     ///
     /// The author is searched along with the text, but the name alone does not make a turn a hit.
     fn put_turns<'py>(
@@ -200,6 +212,25 @@ impl Store {
         turns: Arg<Vec<Turn>>,
     ) -> Returned<'py> {
         self.call(py, |store| store.put_turns(conversation.0, &turns.0))
+    }
+
+    /// Makes a conversation consist of exactly these turns, creating it if needed.
+    ///
+    /// For a log that is kept elsewhere and was edited, shortened or rewritten there. Compares the turns in their
+    /// order with the stored ones, by :attr:`Turn.key` where they have one and else by role, author, text and time, if
+    /// one is given. What is the same keeps its reference, its vector, its hints and the observations made from it. A
+    /// turn whose key is known gets its new content under the same reference; when the text is another one, what was
+    /// derived from the old one goes. Stored turns that are not given are deleted.
+    ///
+    /// References say in which order turns came. So when a new turn stands before stored ones, those behind it are
+    /// stored again under new references. A log that only grows, shrinks or changes in place never comes to that.
+    fn replace_turns<'py>(
+        &self,
+        py: Python<'py>,
+        conversation: Arg<Conversation>,
+        turns: Arg<Vec<Turn>>,
+    ) -> Returned<'py> {
+        self.call(py, |store| store.replace_turns(conversation.0, &turns.0))
     }
 
     /// Deletes a document or conversation and everything derived from it.
@@ -222,6 +253,11 @@ impl Store {
     /// Every turn of a conversation in order.
     fn turns<'py>(&self, py: Python<'py>, conversation: &str) -> Returned<'py> {
         self.call(py, |store| store.turns(conversation))
+    }
+
+    /// The turn that was stored with this :attr:`Turn.key`.
+    fn turn<'py>(&self, py: Python<'py>, conversation: &str, key: &str) -> Returned<'py> {
+        self.call(py, |store| store.turn(conversation, key))
     }
 
     /// A whole document as it is stored, with ``time`` set to its last change.
@@ -317,6 +353,41 @@ impl Store {
         self.call(py, |store| store.open_item(&reference.0))
     }
 
+    /// Attaches text that is searched and never returned to passages, turns or sources, all or none.
+    ///
+    /// Replaces the hints a target has. Returns how many were not stored like this already.
+    ///
+    /// References and passages stay as they are. The hints of a passage or a turn go with its text: when the document
+    /// is stored again with another text in this place, when the turn is replaced, or when it is deleted. Those of a
+    /// source stay until the source is deleted. An entity has :attr:`Entity.aliases` instead.
+    fn put_hints<'py>(&self, py: Python<'py>, hints: Arg<Vec<Hint>>) -> Returned<'py> {
+        self.call(py, |store| store.put_hints(&hints.0))
+    }
+
+    /// Removes the hints of these targets, which are pending again then. Targets without hints are left alone.
+    fn delete_hints<'py>(&self, py: Python<'py>, targets: Arg<Vec<Origin>>) -> Returned<'py> {
+        self.call(py, |store| store.delete_hints(&targets.0))
+    }
+
+    /// The hints of a passage, a turn or a source; ``None`` when it has none.
+    fn hint<'py>(&self, py: Python<'py>, target: Arg<Origin>) -> Returned<'py> {
+        self.call(py, |store| store.hint(&target.0))
+    }
+
+    /// Passages and turns without hints of their own that pass the filter, those of the oldest sources first.
+    ///
+    /// For a caller who writes hints in the background: ask for a few, store something for each, and go on until there
+    /// are none.
+    fn pending_hints<'py>(
+        &self,
+        py: Python<'py>,
+        filter: Arg<Filter>,
+        limit: &Bound<'py, PyAny>,
+    ) -> Returned<'py> {
+        let limit = usize::from_python(limit, "limit")?;
+        self.call(py, |store| store.pending_hints(&filter.0, limit))
+    }
+
     /// Stores vectors for passages, replacing the ones they have.
     ///
     /// The first call decides model and dimension; :meth:`clear_vectors` allows others again. All vectors are kept
@@ -336,6 +407,9 @@ impl Store {
     }
 
     /// Passages that have no vector yet, oldest first.
+    ///
+    /// A passage is also listed when it has one and what was embedded has changed since: the author of a turn, or its
+    /// hints with :attr:`Options.embed_hints`.
     fn pending_vectors<'py>(&self, py: Python<'py>, limit: &Bound<'py, PyAny>) -> Returned<'py> {
         let limit = usize::from_python(limit, "limit")?;
         self.call(py, |store| store.pending_vectors(limit))
@@ -344,9 +418,11 @@ impl Store {
     /// Gives every passage without a vector one, and returns how many there were.
     ///
     /// The embedder gets the texts of :attr:`PendingVector.text_to_embed` in batches. It runs outside of any
-    /// transaction, so other reads and writes go on, and what was done before an error stays. What the embedder
-    /// raises is passed on unchanged. Raises :class:`ModelError` when it returns another number of vectors than it
-    /// got texts.
+    /// transaction, so other reads and writes go on, and what was done before an error stays. A passage that changes
+    /// while the embedder reads it is embedded again. What the embedder raises is passed on unchanged. Raises
+    /// :class:`ModelError` when it returns another number of vectors than it got texts.
+    ///
+    /// An :class:`EmbeddingWorker` does this in the background.
     fn embed_pending<'py>(&self, py: Python<'py>, embedder: Arg<PyEmbedder>) -> Returned<'py> {
         self.call(py, |store| store.embed_pending(&embedder.0))
     }

@@ -15,8 +15,16 @@ export type ItemKind = 'document' | 'turn' | 'entity'
  * How sure a search has to be before it returns something. `'ask'` is lenient: the agent or the user asked, and a good
  * part of what the query says is enough. `'inject'` is strict, for context nobody asked for: words in common that
  * make up most of the query, or of its rarest words when it is long.
+ *
+ * `'typeahead'` is for somebody who is typing. Every word of the query is the start of a word, and a hit has them all,
+ * in its text, its title or its author. A single letter at the end is ignored. Words are compared as they are written,
+ * without stems and hints. Titles come first, then passages with more of the words in full, and newer ones before older
+ * ones. A title is shown with the start of its document or the last turn of its conversation. Only the matches stored
+ * last are looked at, a few hundred of them, so that a store of any size answers at once. Vectors, channels, fusion and
+ * thresholds have no effect; filters, limits and `Query.recent` do. Set `Query.perSource` to 1 for one hit per source.
+ * It needs an index that a store has only on request, see `Store.setTypeahead`.
  */
-export type Mode = 'ask' | 'inject'
+export type Mode = 'ask' | 'inject' | 'typeahead'
 
 /**
  * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update, a
@@ -31,7 +39,22 @@ export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates' | 'nei
  */
 export type RelationKind = 'state' | 'event'
 
-/** An embedding model of the caller, for `embedPending`. Its methods can be asynchronous. */
+/**
+ * What a search over several stores may learn from one for the ranking of another.
+ *
+ * With `'separate'`, the default, every store is ranked by its own numbers, as if it were searched alone, and the lists
+ * are merged by how well the best passage of each matches. Which hits a store has, their order among each other, and
+ * their evidence and confidence do not depend on the other stores. So a public store does not tell how common a word is
+ * in a private one.
+ *
+ * With `'shared'`, how rare a word is and how long a passage is on average are counted over all stores together, as if
+ * they were one. The order is about that of a single store with everything in it. But the order of the hits of one
+ * store then depends on what the others contain: whoever sees them can learn how common a word is there. Only for
+ * stores that all readers of the result may read. They need the same languages.
+ */
+export type Statistics = 'separate' | 'shared'
+
+/** An embedding model of the caller, for `embedPending` and `EmbeddingWorker`. Its methods can be asynchronous. */
 export interface Embedder {
   /** Its name, with everything that changes its vectors, such as a revision. A store takes vectors of one model. */
   readonly model: string
@@ -39,6 +62,11 @@ export interface Embedder {
   embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
   /** The vector of a question. Some models want another instruction in front of it than in front of a passage. */
   embedQuery(text: string): Float32Array | Promise<Float32Array>
+  /**
+   * The similarity that questions about something else stay below, see `Store.setMinSimilarity`. When it is known, it
+   * is recorded together with the first vectors in a store that has none yet.
+   */
+  readonly minSimilarity?: number | null | undefined
 }
 
 /**
@@ -52,8 +80,8 @@ export type Reranker = (query: string, passages: Array<string>) => Array<number>
 export type ErrorCode =
   /**
    * The source, passage, turn or entity does not exist, or no longer exists. `details`: `kind`, which is `'source'` or
-   * `'entity'` with `id`, `'item'` with `reference`, `'part'` with `reference` and `part`, or
-   * `'observation'` with `subject` and `relation`.
+   * `'entity'` with `id`, `'item'` with `reference`, `'part'` with `reference` and `part`, `'key'` with `conversation`
+   * and `key`, or `'observation'` with `subject` and `relation`.
    */
   | 'NOT_FOUND'
   /** An argument was rejected before anything was written. `details`: `field`, `reason`. */
@@ -112,4 +140,7 @@ export declare function forContext(query: string | Query): Query
 
 /** Closes the store at the end of an `await using` block with `close`, or of a `using` block with `closeSync`. */
 export interface Store extends AsyncDisposable, Disposable {}
+
+/** Ends the worker at the end of an `await using` block with `stop`. */
+export interface EmbeddingWorker extends AsyncDisposable {}
 

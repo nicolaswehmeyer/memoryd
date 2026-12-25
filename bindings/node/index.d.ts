@@ -15,8 +15,16 @@ export type ItemKind = 'document' | 'turn' | 'entity'
  * How sure a search has to be before it returns something. `'ask'` is lenient: the agent or the user asked, and a good
  * part of what the query says is enough. `'inject'` is strict, for context nobody asked for: words in common that
  * make up most of the query, or of its rarest words when it is long.
+ *
+ * `'typeahead'` is for somebody who is typing. Every word of the query is the start of a word, and a hit has them all,
+ * in its text, its title or its author. A single letter at the end is ignored. Words are compared as they are written,
+ * without stems and hints. Titles come first, then passages with more of the words in full, and newer ones before older
+ * ones. A title is shown with the start of its document or the last turn of its conversation. Only the matches stored
+ * last are looked at, a few hundred of them, so that a store of any size answers at once. Vectors, channels, fusion and
+ * thresholds have no effect; filters, limits and `Query.recent` do. Set `Query.perSource` to 1 for one hit per source.
+ * It needs an index that a store has only on request, see `Store.setTypeahead`.
  */
-export type Mode = 'ask' | 'inject'
+export type Mode = 'ask' | 'inject' | 'typeahead'
 
 /**
  * The ways a hit can be found: common words, similar vectors, a fact about an entity in the query, a recent update, a
@@ -31,7 +39,22 @@ export type Channel = 'lexical' | 'dense' | 'graph' | 'recency' | 'dates' | 'nei
  */
 export type RelationKind = 'state' | 'event'
 
-/** An embedding model of the caller, for `embedPending`. Its methods can be asynchronous. */
+/**
+ * What a search over several stores may learn from one for the ranking of another.
+ *
+ * With `'separate'`, the default, every store is ranked by its own numbers, as if it were searched alone, and the lists
+ * are merged by how well the best passage of each matches. Which hits a store has, their order among each other, and
+ * their evidence and confidence do not depend on the other stores. So a public store does not tell how common a word is
+ * in a private one.
+ *
+ * With `'shared'`, how rare a word is and how long a passage is on average are counted over all stores together, as if
+ * they were one. The order is about that of a single store with everything in it. But the order of the hits of one
+ * store then depends on what the others contain: whoever sees them can learn how common a word is there. Only for
+ * stores that all readers of the result may read. They need the same languages.
+ */
+export type Statistics = 'separate' | 'shared'
+
+/** An embedding model of the caller, for `embedPending` and `EmbeddingWorker`. Its methods can be asynchronous. */
 export interface Embedder {
   /** Its name, with everything that changes its vectors, such as a revision. A store takes vectors of one model. */
   readonly model: string
@@ -39,6 +62,11 @@ export interface Embedder {
   embedPassages(texts: Array<string>): Array<Float32Array> | Promise<Array<Float32Array>>
   /** The vector of a question. Some models want another instruction in front of it than in front of a passage. */
   embedQuery(text: string): Float32Array | Promise<Float32Array>
+  /**
+   * The similarity that questions about something else stay below, see `Store.setMinSimilarity`. When it is known, it
+   * is recorded together with the first vectors in a store that has none yet.
+   */
+  readonly minSimilarity?: number | null | undefined
 }
 
 /**
@@ -52,8 +80,8 @@ export type Reranker = (query: string, passages: Array<string>) => Array<number>
 export type ErrorCode =
   /**
    * The source, passage, turn or entity does not exist, or no longer exists. `details`: `kind`, which is `'source'` or
-   * `'entity'` with `id`, `'item'` with `reference`, `'part'` with `reference` and `part`, or
-   * `'observation'` with `subject` and `relation`.
+   * `'entity'` with `id`, `'item'` with `reference`, `'part'` with `reference` and `part`, `'key'` with `conversation`
+   * and `key`, or `'observation'` with `subject` and `relation`.
    */
   | 'NOT_FOUND'
   /** An argument was rejected before anything was written. `details`: `field`, `reason`. */
@@ -113,6 +141,9 @@ export declare function forContext(query: string | Query): Query
 /** Closes the store at the end of an `await using` block with `close`, or of a `using` block with `closeSync`. */
 export interface Store extends AsyncDisposable, Disposable {}
 
+/** Ends the worker at the end of an `await using` block with `stop`. */
+export interface EmbeddingWorker extends AsyncDisposable {}
+
 
 /**
  * Which binding artifact the generated loader actually loaded: `'native'` for
@@ -121,6 +152,84 @@ export interface Store extends AsyncDisposable, Disposable {}
  * can point the loader at a WASI artifact this package does not build itself.
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
+
+/**
+ * Gives new text its vectors in the background, so that storing text never waits for a model.
+ *
+ * Storing text only writes it. The worker notices a write of the same `Store`, and after a while those of other
+ * processes, and embeds what is pending in small steps. Until then the text is found by its words. When the model
+ * fails, it tries again later.
+ *
+ * It ends with `stop` and when the store is closed. It does not keep the process running.
+ */
+export declare class EmbeddingWorker {
+  /**
+   * Starts with what is pending now. The embedder is used as by `Store.embedPending`.
+   *
+   * Two workers on one store do some work twice and no harm. What the embedder throws is in
+   * `WorkerStatus.lastError`.
+   */
+  static start(store: Store, embedder: Embedder, options?: WorkerOptions | undefined | null): EmbeddingWorker
+  /** What it has done so far. */
+  status(): WorkerStatus
+  /**
+   * Waits until everything that is stored now has a vector. Becomes false after `patience`, in milliseconds, or as
+   * soon as the worker is stopped or has ended.
+   */
+  waitUntilIdle(patience: number): Promise<boolean>
+  /**
+   * Ends the worker after the step it is in, for which this waits, and returns what it has done. Whoever waits for
+   * the worker stops waiting. Stopping twice does nothing.
+   *
+   * Inside the embedder of this worker it only asks for the end, because the step cannot wait for itself.
+   */
+  stop(): Promise<WorkerStatus>
+}
+
+/**
+ * Several open stores that are searched as one.
+ *
+ * Each store stays a file of its own and is only read. Every hit says in `Hit.store` which one it is from. The limits
+ * of a `Query` count for the whole result: the budget is spent in the order of the merged list, whichever store a hit
+ * is from. The filter and the thresholds apply in every store, with the similarity each has set for its model.
+ * `Query.perSource` counts per store, because the same id can stand for two parts of a conversation, and the turns
+ * beside a hit are looked for in its own store.
+ *
+ * The stores are closed on their own. A call after one of them was closed fails with `CLOSED`.
+ */
+export declare class Federation {
+  /**
+   * Open stores by the names their hits have. Between equally good hits the store that stands first wins; names that
+   * are whole numbers stand before the others, as in every object.
+   */
+  constructor(stores: Record<string, Store>, statistics?: Statistics)
+  /**
+   * Searches every store and merges the hits into one list, the best first. See `Store.search`.
+   *
+   * Fails like `Store.search` when one store does; there is no partial result. Fails with `INVALID_INPUT` when two
+   * names stand for the same store, and for `'shared'` statistics between stores with different languages, and with
+   * `MODEL_MISMATCH` when the query has a vector and the stores have vectors of different models.
+   */
+  search(query: string | Query): Promise<Array<Hit>>
+  /** Like `search`, but blocks the event loop. */
+  searchSync(query: string | Query): Array<Hit>
+  /**
+   * Like `search`, with a model that puts the best passages of all stores into a new order. See
+   * `Store.searchReranked`. There is no `Sync` form, because the reranker needs the event loop.
+   */
+  searchReranked(query: string | Query, reranker: Reranker, depth: number): Promise<Array<Hit>>
+  /**
+   * Searches and writes the hits as text for a prompt, see `Store.context`. What is from different stores stands
+   * below different headings, which name the store.
+   */
+  context(query: string | Query): Promise<Context>
+  /** Like `context`, but blocks the event loop. */
+  contextSync(query: string | Query): Context
+  /** Writes hits as text for a prompt, see `Store.render`. */
+  render(hits: Array<Hit>, rendering?: Rendering | undefined | null): Promise<Context>
+  /** Like `render`, but blocks the event loop. */
+  renderSync(hits: Array<Hit>, rendering?: Rendering | undefined | null): Context
+}
 
 /**
  * A memory in one file.
@@ -160,7 +269,8 @@ export declare class Store {
   static importSync(path: string, file: string, options?: Options | undefined | null): Store
   /**
    * Closes the store and reports what goes wrong. Waits for the calls that were made before, each of which ends with
-   * its real result; any other call fails with `CLOSED` from now on. Closing twice does nothing.
+   * its real result; any other call fails with `CLOSED` from now on. An `EmbeddingWorker` of the store ends after
+   * the step it is in. Closing twice does nothing.
    *
    * When no other process has the store open, everything is in the single database file afterwards.
    *
@@ -169,8 +279,9 @@ export declare class Store {
    */
   close(): Promise<void>
   /**
-   * Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls are running, because some
-   * of them may need the event loop to finish. A function that the store has called is part of such a call.
+   * Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls or an `EmbeddingWorker`
+   * are running, because some of them may need the event loop to finish. A function that the store has called is
+   * part of such a call.
    */
   closeSync(): void
   /** Counts and sizes. */
@@ -181,6 +292,14 @@ export declare class Store {
   setLanguages(languages: Array<Language>): Promise<void>
   /** Like `setLanguages`, but blocks the event loop. */
   setLanguagesSync(languages: Array<Language>): void
+  /**
+   * Builds or removes the index that mode `'typeahead'` needs. It stays part of the file and up to date with every
+   * write. [docs/decisions.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/decisions.md) has what it
+   * adds to the size of a store and to the time to store.
+   */
+  setTypeahead(on: boolean): Promise<void>
+  /** Like `setTypeahead`, but blocks the event loop. */
+  setTypeaheadSync(on: boolean): void
   /**
    * Changes the sizes text is split into from now on. What is left out gets its default. Stored passages stay as
    * they are; storing a document again splits it anew.
@@ -235,13 +354,30 @@ export declare class Store {
    * Adds turns to the end of a conversation, creating it if needed. A string stands for a conversation with that id.
    *
    * A turn with a time that is already stored with the same role, author and text is recognised and not added again,
-   * so a growing log can be passed as a whole each time. Turns without a time are always added.
+   * so a growing log can be passed as a whole each time. A turn with a `key` is recognised by that: when its content
+   * is another one, it is replaced and keeps its reference, and the text, the vector, the hints and the observations
+   * it had are gone. Turns without a time and without a key are always added.
    *
    * The author is searched along with the text, but the name alone does not make a turn a hit.
    */
   putTurns(conversation: string | Conversation, turns: Array<Turn>): Promise<Stored>
   /** Like `putTurns`, but blocks the event loop. */
   putTurnsSync(conversation: string | Conversation, turns: Array<Turn>): Stored
+  /**
+   * Makes a conversation consist of exactly these turns, creating it if needed. For a log that is kept elsewhere and
+   * was edited, shortened or rewritten there. A string stands for a conversation with that id.
+   *
+   * Compares the turns in their order with the stored ones, by `key` where they have one and else by role, author,
+   * text and time, if one is given. What is the same keeps its reference, its vector, its hints and the observations
+   * made from it. A turn whose key is known gets its new content under the same reference; when the text is another
+   * one, what was derived from the old one goes. Stored turns that are not given are deleted.
+   *
+   * References say in which order turns came. So when a new turn stands before stored ones, those behind it are
+   * stored again under new references. A log that only grows, shrinks or changes in place never comes to that.
+   */
+  replaceTurns(conversation: string | Conversation, turns: Array<Turn>): Promise<Stored>
+  /** Like `replaceTurns`, but blocks the event loop. */
+  replaceTurnsSync(conversation: string | Conversation, turns: Array<Turn>): Stored
   /**
    * Deletes a document or conversation and everything derived from it: text, index entries, vectors, the
    * observations made from it and the entities that only existed because of them.
@@ -265,6 +401,13 @@ export declare class Store {
   turns(conversation: string): Promise<Array<StoredTurn>>
   /** Like `turns`, but blocks the event loop. */
   turnsSync(conversation: string): Array<StoredTurn>
+  /**
+   * The turn that was stored with this `key`. Fails with `NOT_FOUND` when the conversation does not exist or no turn
+   * has the key.
+   */
+  turn(conversation: string, key: string): Promise<StoredTurn>
+  /** Like `turn`, but blocks the event loop. */
+  turnSync(conversation: string, key: string): StoredTurn
   /** The document or conversation with this id. */
   source(id: string): Promise<SourceInfo>
   /** Like `source`, but blocks the event loop. */
@@ -280,6 +423,36 @@ export declare class Store {
   sources(filter: Filter, limit: number): Promise<Array<SourceInfo>>
   /** Like `sources`, but blocks the event loop. */
   sourcesSync(filter: Filter, limit: number): Array<SourceInfo>
+  /**
+   * Attaches text that is searched and never returned to passages, turns or sources, all or none. Replaces the hints
+   * a target has. Returns how many were not stored like this already.
+   *
+   * References and passages stay as they are. The hints of a passage or a turn go with its text: when the document
+   * is stored again with another text in this place, when the turn is replaced, or when it is deleted. Those of a
+   * source stay until the source is deleted.
+   *
+   * Fails with `NOT_FOUND` when a target does not exist, and with `INVALID_INPUT` for an entity, which has `aliases`
+   * instead.
+   */
+  putHints(hints: Array<Hint>): Promise<number>
+  /** Like `putHints`, but blocks the event loop. */
+  putHintsSync(hints: Array<Hint>): number
+  /** Removes the hints of these targets, which are pending again then. Targets without hints are left alone. */
+  deleteHints(targets: Array<Origin>): Promise<Deleted>
+  /** Like `deleteHints`, but blocks the event loop. */
+  deleteHintsSync(targets: Array<Origin>): Deleted
+  /** The hints of a passage, a turn or a source; `null` when it has none. */
+  hint(target: Origin): Promise<string | null>
+  /** Like `hint`, but blocks the event loop. */
+  hintSync(target: Origin): string | null
+  /**
+   * Passages and turns without hints of their own that pass the filter, those of the oldest sources first. For a
+   * caller who writes hints in the background: ask for a few, store something for each, and go on until there are
+   * none.
+   */
+  pendingHints(filter: Filter, limit: number): Promise<Array<PendingHint>>
+  /** Like `pendingHints`, but blocks the event loop. */
+  pendingHintsSync(filter: Filter, limit: number): Array<PendingHint>
   /**
    * Searches documents, conversations and the graph together.
    *
@@ -355,12 +528,16 @@ export declare class Store {
    * Gives every passage without a vector one, and returns how many there were.
    *
    * The embedder gets the texts of `PendingVector.textToEmbed` in batches. It runs outside of any transaction, so
-   * other reads and writes go on, and what was done before an error stays. What the embedder throws is passed on
-   * unchanged. Fails with `MODEL` when it returns something else than one `Float32Array` for each text. There is no
-   * `Sync` form, because the embedder needs the event loop.
+   * other reads and writes go on, and what was done before an error stays. A passage that changes while the model
+   * reads it is embedded again. What the embedder throws is passed on unchanged. Fails with `MODEL` when it returns
+   * something else than one `Float32Array` for each text. There is no `Sync` form, because the embedder needs the
+   * event loop.
    */
   embedPending(embedder: Embedder): Promise<number>
-  /** Passages that have no vector yet, oldest first. */
+  /**
+   * Passages that have no vector yet, oldest first. A passage is also listed when it has one and what was embedded
+   * has changed since: the author of a turn, or its hints with `Options.embedHints`.
+   */
   pendingVectors(limit: number): Promise<Array<PendingVector>>
   /** Like `pendingVectors`, but blocks the event loop. */
   pendingVectorsSync(limit: number): Array<PendingVector>
@@ -508,6 +685,8 @@ export interface ColumnWeights {
   exact?: number
   /** The author of the turn. Only the order depends on it. */
   author?: number
+  /** The hints of the caller. */
+  hints?: number
 }
 
 /**
@@ -546,6 +725,8 @@ export interface Deleted {
   turns: number
   /** Vectors. */
   vectors: number
+  /** Hints. */
+  hints: number
   /** Observations. */
   observations: number
   /** Entities, including those that only existed because of a removed observation. */
@@ -681,6 +862,26 @@ export type Fusion =
   | { kind: 'rrf'; k?: number; weights?: ChannelWeights }
   | { kind: 'weighted'; weights?: ChannelWeights }
 
+/**
+ * Words that help to find an item: synonyms, keywords, or the questions it answers, written by the application or by a
+ * model.
+ *
+ * They are searched like the text, in a column with a weight of its own, and count as evidence. No call returns them
+ * as part of a hit, an item or a context; `Store.hint` and an export do. They do not count for the length of a text.
+ */
+export interface Hint {
+  /**
+   * A passage, a turn, or a source as a whole. What is said about a source counts for every passage of it, like its
+   * title.
+   */
+  target: Origin
+  /**
+   * Any text; only its words matter. Redacted like other text. An empty one says that there is nothing to add, so
+   * that `pendingHints` does not list the item again.
+   */
+  text: string
+}
+
 /** One state a relation went through, or for events one object it was observed with. */
 export interface HistoryEntry {
   /** The fact. */
@@ -710,12 +911,20 @@ export interface Hit {
   heading?: string
   /** Collection of the source. */
   collection?: string
+  /** The name of the store it is from, in a search over several, see `Federation`. */
+  store?: string
   /** Time of the turn, last change of the document, or the latest fact shown about the entity. */
   time?: Date
   /** Role, for a turn. */
   role?: string
   /** Author, for a turn that has one. */
   author?: string
+  /** The id the caller has given the turn, see `Turn.key`. */
+  key?: string
+  /** The metadata of the source, if `Query.metadata` asks for it; missing without any. */
+  sourceMetadata?: unknown
+  /** The metadata of the turn itself, if `Query.metadata` asks for it; missing without any and for everything else. */
+  turnMetadata?: unknown
   /**
    * The passage without surrounding white space; for an entity the facts the query is about, one per line. Pieces of
    * a long turn that do not touch are separated by a line with `[…]`.
@@ -815,6 +1024,12 @@ export interface Options {
   redaction?: 'default' | 'off' | ((text: string) => string)
   /** How long a call waits for another process that is writing, in milliseconds. */
   busyTimeout?: number
+  /**
+   * Whether hints are part of the text to embed. `pendingVectors` then hands them out, and a passage whose hints
+   * change is pending again. Not recorded in the file, so everybody who writes hints or vectors has to open the
+   * store the same way. Off by default.
+   */
+  embedHints?: boolean
   /** Sizes, weights and thresholds. Experimental. */
   tuning?: Tuning
 }
@@ -865,7 +1080,23 @@ export interface PassageVector {
   vector: Float32Array
 }
 
-/** A passage without a vector, with everything a caller may want to embed. */
+/** A passage or a turn without hints of its own. */
+export interface PendingHint {
+  /** The passage or turn. */
+  reference: string
+  /** Title of the source. */
+  title?: string
+  /** Headings above the passage, joined by ` > `; empty if there are none. */
+  heading: string
+  /** Role, for a turn. */
+  role?: string
+  /** Author, for a turn that has one. */
+  author?: string
+  /** The passage, or the whole turn. */
+  text: string
+}
+
+/** A passage without a vector, or with one that is out of date, with everything a caller may want to embed. */
 export interface PendingVector {
   /** The passage or turn. */
   reference: string
@@ -881,11 +1112,13 @@ export interface PendingVector {
   author?: string
   /** The passage. */
   text: string
+  /** The hints of the source and of the item, if the store was opened with `Options.embedHints` and there are any. */
+  hints?: string
   /**
    * The text to embed: the passage with what it does not say itself. A turn has its author in front, as in `Mira: I
    * moved last week`, because questions name people and turns say "I". Any other passage has the title and the
-   * headings above it, without those that are in the passage itself. Models that want an instruction in front of a
-   * passage get it before this text.
+   * headings above it, without those that are in the passage itself. `hints` follow on a line of their own. Models
+   * that want an instruction in front of a passage get it before this text.
    */
   textToEmbed: string
 }
@@ -918,6 +1151,16 @@ export interface Query {
    * default. A document is shown with its start, a conversation with its last turn.
    */
   recent?: number
+  /**
+   * Collections whose sources come first among the `recent` ones, each with those below it as in
+   * `Filter.collectionPrefixes`. Others fill up what is left. Empty for no preference.
+   */
+  recentCollections?: Array<string>
+  /**
+   * Whether hits come with the metadata of their source and of their turn. Off by default, because it can be larger
+   * than the text and does not count for the budget.
+   */
+  metadata?: boolean
   /** Which channels take part. */
   channels?: Channels
   /** How their rankings become one. */
@@ -979,9 +1222,9 @@ export interface Scores {
   /** The fused score that orders the passages. Only comparable within one search. */
   fused: number
   /**
-   * How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with the
-   * weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so also
-   * for a turn that was found beside another hit.
+   * How much of the query the passage contains, from 0 to 1: the weight of the query's words it has, compared with
+   * the weight of the query's rarest words. Missing when no word matched, or only the name of the turn's author, so
+   * also for a turn that was found beside another hit.
    */
   evidence?: number
   /** Cosine similarity, if it is among the nearest passages. */
@@ -1034,6 +1277,8 @@ export interface Stats {
   edges: number
   /** Passages with a vector. */
   vectors: number
+  /** Passages, turns and sources with hints, those included for which there is nothing to say. */
+  hints: number
   /** The model the vectors come from. */
   vectorModel?: string
   /** The dimension of the vectors. */
@@ -1042,6 +1287,8 @@ export interface Stats {
   vectorMinSimilarity?: number
   /** Languages of the text index. */
   languages: Array<Language>
+  /** Whether there is an index for mode `'typeahead'`. */
+  typeahead: boolean
   /** Sizes text is split into. */
   passageSizes: Required<PassageSizes>
   /** Schema version of the file. */
@@ -1050,7 +1297,10 @@ export interface Stats {
   fileBytes: number
 }
 
-/** What a call to `putDocument` or `putTurns` did. Items are passages of a document or turns of a conversation. */
+/**
+ * What a call to `putDocument`, `putTurns` or `replaceTurns` did. Items are passages of a document or turns of a
+ * conversation.
+ */
 export interface Stored {
   /** The source id. */
   source: string
@@ -1060,11 +1310,13 @@ export interface Stored {
   references: Array<string>
   /** Items written. */
   added: number
+  /** Turns that were stored under the same key with another text, author, role or time. They keep their reference. */
+  changed: number
   /** Items that were already stored exactly like this. Says nothing about the source itself, see `metadataChanged`. */
   unchanged: number
-  /** Passages of the previous version of a document that are gone. */
+  /** Passages of the previous version of a document that are gone, or turns that `replaceTurns` removed. */
   removed: number
-  /** Observations that were derived from removed passages and are gone with them. */
+  /** Observations that were derived from text that is gone, and are gone with it. */
   observationsRemoved: number
   /**
    * True when the source existed and its title, collection or metadata is another one now, or a document got another
@@ -1089,6 +1341,8 @@ export interface StoredTurn {
   text: string
   /** What the caller stored with it; `null` if nothing. */
   metadata: unknown
+  /** The id the caller has given it, see `Turn.key`. */
+  key?: string
 }
 
 /**
@@ -1132,8 +1386,19 @@ export interface Tuning {
    * off.
    */
   minPrefixChars?: number | null
+  /**
+   * In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+   * Swedish, a word with at least this many characters is also found as the first or the last part of a longer one,
+   * and a compound of the query as two words. `null` turns it off.
+   */
+  minPartChars?: number | null
   /** What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1. */
   prefixWeight?: number
+  /**
+   * The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
+   * which says more about the word it starts or ends with.
+   */
+  partWeight?: number
   /** The evidence in a store with fewer passages is worked out as if it had this many. */
   minCollection?: number
   /** The evidence a query can ask for: as much as this many of its rarest terms. */
@@ -1142,6 +1407,13 @@ export interface Tuning {
   askGate?: number
   /** The same threshold for mode `'inject'`. */
   injectGate?: number
+  /**
+   * The threshold for a short passage that has at least two terms of the query. A long one has some of the words of
+   * any question by chance, a short one hardly.
+   */
+  injectGateShort?: number
+  /** How many words a passage has at most to be a short one. */
+  shortPassage?: number
   /** How many different terms of the query a passage must contain in mode `'inject'`. */
   injectMinTerms?: number
   /**
@@ -1182,4 +1454,33 @@ export interface Turn {
   text: string
   /** Any JSON data to keep with the turn, for example the id of a tool call. Not searched. */
   metadata?: unknown
+  /**
+   * An id the caller has for the turn, unique within the conversation. A turn that is stored again under its key is
+   * recognised by it, also when its text has changed. Not searched, and not redacted.
+   */
+  key?: string
+}
+
+/** When an `EmbeddingWorker` works. What is left out has the default of the library. */
+export interface WorkerOptions {
+  /**
+   * How long it waits after a write for more of them, in milliseconds, so that a few turns in a row are embedded
+   * together. 200 by default.
+   */
+  delay?: number
+  /**
+   * How often it looks for text that another process has stored, in milliseconds, and the first pause after a
+   * failure, which then doubles up to a minute. 5000 by default. Less than 10 counts as that much.
+   */
+  interval?: number
+}
+
+/** What an `EmbeddingWorker` has done. */
+export interface WorkerStatus {
+  /** Passages that got a vector. */
+  embedded: number
+  /** Whether nothing was pending when it last looked, and nothing was written since. */
+  isIdle: boolean
+  /** Why the last attempt failed; missing when it did not. The worker tries again by itself. */
+  lastError?: string
 }

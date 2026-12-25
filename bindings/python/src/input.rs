@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use memoryd::{
     Channel, ChannelWeights, Channels, ColumnWeights, Conversation, Document, Entity, Error,
-    Filter, Fusion, Hit, ItemKind, Language, Mode, NeighborQuery, Object, Observation, Options,
-    Origin, PassageSizes, PassageVector, Query, Redaction, Reference, RelationKind, RelationSpec,
-    Rendering, Timestamp, Tuning, Turn,
+    Filter, Fusion, Hint, Hit, ItemKind, Language, Mode, NeighborQuery, Object, Observation,
+    Options, Origin, PassageSizes, PassageVector, Query, Redaction, Reference, RelationKind,
+    RelationSpec, Rendering, Statistics, Timestamp, Tuning, Turn, WorkerOptions,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
@@ -97,7 +97,7 @@ macro_rules! named {
         }
     )*};
 }
-named!(Channel, ItemKind, Language, Mode, RelationKind);
+named!(Channel, ItemKind, Language, Mode, RelationKind, Statistics);
 
 impl<T: FromPython> FromPython for Option<T> {
     fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
@@ -119,6 +119,14 @@ impl<T: FromPython> FromPython for Vec<T> {
             .try_iter()?
             .map(|item| T::from_python(&item?, name))
             .collect()
+    }
+}
+
+/// A number of seconds.
+impl FromPython for Duration {
+    fn from_python(value: &Bound<'_, PyAny>, name: &'static str) -> PyResult<Self> {
+        Self::try_from_secs_f64(value.extract()?)
+            .map_err(|error| invalid(value.py(), name, error.to_string()))
     }
 }
 
@@ -186,13 +194,21 @@ impl FromPython for Vec32 {
 impl FromPython for Options {
     fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
         expect(value, "Options")?;
-        let timeout = Duration::try_from_secs_f64(get(value, "busy_timeout")?)
-            .map_err(|error| invalid(value.py(), "busy_timeout", error.to_string()))?;
         Ok(Self::default()
             .languages(get::<Vec<Language>>(value, "languages")?)
             .redaction(get(value, "redaction")?)
-            .busy_timeout(timeout)
+            .busy_timeout(get(value, "busy_timeout")?)
+            .embed_hints(get(value, "embed_hints")?)
             .tuning(get(value, "tuning")?))
+    }
+}
+
+impl FromPython for WorkerOptions {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "WorkerOptions")?;
+        Ok(Self::default()
+            .delay(get(value, "delay")?)
+            .interval(get(value, "interval")?))
     }
 }
 
@@ -227,11 +243,15 @@ impl FromPython for Tuning {
         tuning.max_query_terms = get(value, "tuning.max_query_terms")?;
         tuning.max_matches = get(value, "tuning.max_matches")?;
         tuning.min_prefix_chars = get(value, "tuning.min_prefix_chars")?;
+        tuning.min_part_chars = get(value, "tuning.min_part_chars")?;
         tuning.prefix_weight = get(value, "tuning.prefix_weight")?;
+        tuning.part_weight = get(value, "tuning.part_weight")?;
         tuning.min_collection = get(value, "tuning.min_collection")?;
         tuning.evidence_terms = get(value, "tuning.evidence_terms")?;
         tuning.ask_gate = get(value, "tuning.ask_gate")?;
         tuning.inject_gate = get(value, "tuning.inject_gate")?;
+        tuning.inject_gate_short = get(value, "tuning.inject_gate_short")?;
+        tuning.short_passage = get(value, "tuning.short_passage")?;
         tuning.inject_min_terms = get(value, "tuning.inject_min_terms")?;
         tuning.ask_similarity = get(value, "tuning.ask_similarity")?;
         tuning.inject_similarity = get(value, "tuning.inject_similarity")?;
@@ -264,6 +284,7 @@ impl FromPython for ColumnWeights {
             body: get(value, "tuning.columns.body")?,
             exact: get(value, "tuning.columns.exact")?,
             author: get(value, "tuning.columns.author")?,
+            hints: get(value, "tuning.columns.hints")?,
         })
     }
 }
@@ -308,6 +329,7 @@ impl FromPython for Turn {
         turn.author = get(value, "turn.author")?;
         turn.time = get(value, "turn.time")?;
         turn.metadata = get(value, "turn.metadata")?;
+        turn.key = get(value, "turn.key")?;
         Ok(turn)
     }
 }
@@ -383,6 +405,8 @@ impl FromPython for Query {
         query.per_source = get(value, "query.per_source")?;
         query.filter = get(value, "query.filter")?;
         query.recent = get(value, "query.recent")?;
+        query.recent_collections = get(value, "query.recent_collections")?;
+        query.metadata = get(value, "query.metadata")?;
         query.channels = get(value, "query.channels")?;
         query.fusion = get(value, "query.fusion")?;
         query.min_evidence = get(value, "query.min_evidence")?;
@@ -430,12 +454,20 @@ impl FromPython for Object {
 impl FromPython for Origin {
     fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
         if is(value, "ItemOrigin")? {
-            get(value, "observation.source.reference").map(Self::Item)
+            get(value, "reference").map(Self::Item)
         } else if is(value, "SourceOrigin")? {
-            get(value, "observation.source.id").map(Self::Source)
+            get(value, "id").map(Self::Source)
         } else {
             Err(wrong_type(value, "ItemOrigin or SourceOrigin"))
         }
+    }
+}
+
+impl FromPython for Hint {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        expect(value, "Hint")?;
+        let text = get::<String>(value, "hint.text")?;
+        Ok(Self::new(get(value, "hint.target")?, text))
     }
 }
 
@@ -499,9 +531,13 @@ impl FromPython for Hit {
             "title": get::<Option<String>>(value, "hits.title")?,
             "heading": get::<Option<String>>(value, "hits.heading")?,
             "collection": get::<Option<String>>(value, "hits.collection")?,
+            "store": get::<Option<String>>(value, "hits.store")?,
             "time": get::<Option<Timestamp>>(value, "hits.time")?,
             "role": get::<Option<String>>(value, "hits.role")?,
             "author": get::<Option<String>>(value, "hits.author")?,
+            "key": get::<Option<String>>(value, "hits.key")?,
+            "source_metadata": get::<Value>(value, "hits.source_metadata")?,
+            "turn_metadata": get::<Value>(value, "hits.turn_metadata")?,
             "text": get::<String>(value, "hits.text")?,
             "truncated": get::<bool>(value, "hits.truncated")?,
             "channels": get::<Vec<Channel>>(value, "hits.channels")?,

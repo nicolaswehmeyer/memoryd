@@ -181,6 +181,7 @@ def test_an_embedder_can_be_asynchronous(path: Path) -> None:
         """Uses threads itself, so the ones of the store must not take them all."""
 
         model = "colours@1"
+        min_similarity = 0.7
         local = Colours()
 
         async def embed_passages(self, texts: list[str]) -> list[array[float]]:
@@ -198,6 +199,7 @@ def test_an_embedder_can_be_asynchronous(path: Path) -> None:
     asyncio.run(run(memory, 0))
     # Another event loop.
     asyncio.run(run(memory, 100))
+    assert memory.store.stats().vector_min_similarity == 0.7
     memory.close()
     assert len(Remote.local.texts) == 200
 

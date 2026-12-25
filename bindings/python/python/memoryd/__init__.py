@@ -20,7 +20,7 @@ from ._errors import (
     StorageError,
     TransferError,
 )
-from ._native import Store
+from ._native import EmbeddingWorker, Federation, Store
 from ._types import (
     Channel,
     ChannelWeights,
@@ -39,6 +39,7 @@ from ._types import (
     EntityObject,
     Filter,
     Fusion,
+    Hint,
     HistoryEntry,
     Hit,
     Item,
@@ -57,6 +58,7 @@ from ._types import (
     PassageItem,
     PassageSizes,
     PassageVector,
+    PendingHint,
     PendingVector,
     Query,
     RelationKind,
@@ -68,6 +70,7 @@ from ._types import (
     SourceInfo,
     SourceKind,
     SourceOrigin,
+    Statistics,
     Stats,
     Stored,
     StoredTurn,
@@ -76,6 +79,8 @@ from ._types import (
     TurnItem,
     ValueObject,
     WeightedFusion,
+    WorkerOptions,
+    WorkerStatus,
 )
 
 __all__ = [
@@ -94,12 +99,15 @@ __all__ = [
     "Document",
     "Edge",
     "Embedder",
+    "EmbeddingWorker",
     "Entity",
     "EntityInfo",
     "EntityItem",
     "EntityObject",
+    "Federation",
     "Filter",
     "Fusion",
+    "Hint",
     "HistoryEntry",
     "Hit",
     "ImportFailedError",
@@ -128,6 +136,7 @@ __all__ = [
     "PassageItem",
     "PassageSizes",
     "PassageVector",
+    "PendingHint",
     "PendingVector",
     "Query",
     "RedactionError",
@@ -141,6 +150,7 @@ __all__ = [
     "SourceKind",
     "SourceKindMismatchError",
     "SourceOrigin",
+    "Statistics",
     "Stats",
     "StorageError",
     "Store",
@@ -152,4 +162,6 @@ __all__ = [
     "TurnItem",
     "ValueObject",
     "WeightedFusion",
+    "WorkerOptions",
+    "WorkerStatus",
 ]

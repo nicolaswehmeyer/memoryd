@@ -1,12 +1,13 @@
 // Only type-checked, never run.
-import { MemorydError, Store, forContext } from 'memoryd'
-import type { Context, Document, Embedder, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Query, Reranker, SourceInfo } from 'memoryd'
+import { EmbeddingWorker, Federation, MemorydError, Store, forContext } from 'memoryd'
+import type { Context, Document, Embedder, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Origin, Query, Reranker, SourceInfo, Statistics, WorkerStatus } from 'memoryd'
 
 const options: Options = {
   languages: ['en', 'de'] satisfies Language[],
   redaction: (text) => text.replaceAll('secret', '[secret]'),
   busyTimeout: 500,
-  tuning: { passages: { max: 2000 }, askGate: 0.4, minPrefixChars: null },
+  embedHints: true,
+  tuning: { passages: { max: 2000 }, askGate: 0.4, minPrefixChars: null, minPartChars: null },
 }
 
 export async function example(path: string): Promise<Hit[]> {
@@ -68,9 +69,31 @@ export async function prompt(store: Store): Promise<string> {
   return context.text + store.contextSync('x').text
 }
 
+export async function hints(store: Store): Promise<string | null> {
+  const target: Origin = { kind: 'source', id: 'a' }
+  const changed: number = await store.putHints([{ target, text: 'x' }])
+  for (const { reference } of await store.pendingHints({}, changed)) {
+    store.putHintsSync([{ target: { kind: 'item', reference }, text: '' }])
+  }
+  return store.hint(target)
+}
+
+export async function several(own: Store, team: Store, statistics?: Statistics): Promise<Array<string | undefined>> {
+  const stores = new Federation({ own, team }, statistics ?? 'separate')
+  const hits = await stores.searchReranked({ text: 'x', mode: 'typeahead', metadata: true, recentCollections: ['a'] }, reranker, 5)
+  await stores.render(hits)
+  return hits.map((hit) => hit.store ?? hit.key)
+}
+
+export async function background(store: Store): Promise<WorkerStatus> {
+  await using worker = EmbeddingWorker.start(store, { ...embedder, minSimilarity: 0.5 }, { delay: 10 })
+  await worker.waitUntilIdle(1000)
+  return worker.stop()
+}
+
 export const code: ErrorCode = 'BUSY'
 
-// @ts-expect-error A mode is one of two strings.
+// @ts-expect-error A mode is one of three strings.
 export const wrongMode: Query = { text: 'x', mode: 'guess' }
 // @ts-expect-error The text is required.
 export const noText: Query = {}

@@ -4,6 +4,7 @@ import ast
 import io
 import json
 from array import array
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -73,6 +74,7 @@ def test_a_document_is_stored_found_opened_and_deleted(store: Store) -> None:
         created=True,
         references=["doc:notes/retries.md#0"],
         added=1,
+        changed=0,
         unchanged=0,
         removed=0,
         observations_removed=0,
@@ -105,7 +107,7 @@ def test_a_document_is_stored_found_opened_and_deleted(store: Store) -> None:
     )
 
     deleted = store.delete_source("notes/retries.md")
-    assert deleted == Deleted(passages=1, turns=0, vectors=0, observations=0, entities=0, purged=True)
+    assert deleted == Deleted(passages=1, turns=0, vectors=0, hints=0, observations=0, entities=0, purged=True)
     assert store.search(Query("payments")) == []
 
 
@@ -325,6 +327,7 @@ def test_vectors_are_stored_searched_and_cleared(store: Store) -> None:
         role=None,
         author=None,
         text=pending[0].text,
+        hints=None,
         text_to_embed=f"Birds\n{pending[0].text}",
     )
 
@@ -482,6 +485,15 @@ def test_passage_sizes_belong_to_the_store(store: Store) -> None:
         store.set_passage_sizes(PassageSizes(max=1))
 
 
+def test_a_call_without_a_result_returns_none(store: Store) -> None:
+    calls: list[Callable[[], object]] = [
+        lambda: store.put_entity(Entity("a", "Mira")),
+        lambda: store.set_languages(["en"]),
+        store.close,
+    ]
+    assert [call() for call in calls] == [None, None, None]
+
+
 def test_stats_and_languages(store: Store) -> None:
     store.put_document(Document("a", "Die Rechnungen sind bezahlt."))
     stats = store.stats()
@@ -495,10 +507,14 @@ def test_stats_and_languages(store: Store) -> None:
 
 def test_the_stub_describes_the_extension() -> None:
     stub = Path(memoryd.__file__).with_name("_native.pyi")
-    [described] = [node for node in ast.parse(stub.read_text(encoding="utf-8")).body if isinstance(node, ast.ClassDef)]
-    assert ast.get_docstring(described) == Store.__doc__
-    methods = {node.name: node for node in described.body if isinstance(node, ast.FunctionDef)}
-    public = {name for name in vars(Store) if not name.startswith("_")}
-    assert public == {name for name in methods if not name.startswith("_")}
-    for name in public:
-        assert ast.get_docstring(methods[name]) == getattr(Store, name).__doc__, name
+    body = ast.parse(stub.read_text(encoding="utf-8")).body
+    described = {node.name: node for node in body if isinstance(node, ast.ClassDef)}
+    assert described.keys() == {name for name, value in vars(memoryd._native).items() if isinstance(value, type)}
+    for name, node in described.items():
+        extension = getattr(memoryd, name)
+        assert ast.get_docstring(node) == extension.__doc__
+        methods = {node.name: node for node in node.body if isinstance(node, ast.FunctionDef)}
+        public = {name for name in vars(extension) if not name.startswith("_")}
+        assert public == {name for name in methods if not name.startswith("_")}
+        for name in public:
+            assert ast.get_docstring(methods[name]) == getattr(extension, name).__doc__, name

@@ -17,40 +17,43 @@ use napi::{Env, JsValue, Status};
 use crate::error::thrown;
 use crate::value::{Attempt, Vector};
 
-/// Called from another thread than that of the event loop.
-type Callback<A> = ThreadsafeFunction<A, Unknown<'static>, A, Status, false>;
+/// Called from another thread than that of the event loop. A `WEAK` one does not keep the process running.
+type Callback<A, const WEAK: bool = false> =
+    ThreadsafeFunction<A, Unknown<'static>, A, Status, false, WEAK>;
 
-pub struct JsEmbedder {
+pub struct JsEmbedder<const WEAK: bool> {
     model: String,
-    embed_passages: Callback<Vec<String>>,
-    embed_query: Callback<String>,
+    min_similarity: Option<f64>,
+    embed_passages: Callback<Vec<String>, WEAK>,
+    embed_query: Callback<String, WEAK>,
 }
 
-impl JsEmbedder {
+impl<const WEAK: bool> JsEmbedder<WEAK> {
     pub fn new(embedder: &Object) -> napi::Result<Self> {
         Ok(Self {
             model: embedder.get_named_property("model")?,
+            min_similarity: embedder.get_named_property("minSimilarity")?,
             embed_passages: method(embedder, "embedPassages")?,
             embed_query: method(embedder, "embedQuery")?,
         })
     }
 }
 
-fn method<A: JsValuesTupleIntoVec + 'static>(
+fn method<A: JsValuesTupleIntoVec + 'static, const WEAK: bool>(
     object: &Object,
     name: &str,
-) -> napi::Result<Callback<A>> {
+) -> napi::Result<Callback<A, WEAK>> {
     let function: Function<A, Unknown<'static>> = object.get_named_property(name)?;
     callback(&function.bind(*object)?)
 }
 
-fn callback<A: JsValuesTupleIntoVec + 'static>(
+fn callback<A: JsValuesTupleIntoVec + 'static, const WEAK: bool>(
     function: &Function<A, Unknown<'static>>,
-) -> napi::Result<Callback<A>> {
-    function.build_threadsafe_function().build()
+) -> napi::Result<Callback<A, WEAK>> {
+    function.build_threadsafe_function().weak::<WEAK>().build()
 }
 
-impl memoryd::Embedder for JsEmbedder {
+impl<const WEAK: bool> memoryd::Embedder for JsEmbedder<WEAK> {
     fn model(&self) -> &str {
         &self.model
     }
@@ -63,6 +66,10 @@ impl memoryd::Embedder for JsEmbedder {
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, ModelError> {
         let vector: Vector = call(&self.embed_query, text.to_owned())?;
         Ok(vector.0)
+    }
+
+    fn min_similarity(&self) -> Option<f64> {
+        self.min_similarity
     }
 }
 
@@ -83,7 +90,7 @@ impl memoryd::Reranker for JsReranker {
 }
 
 /// Calls a function and waits for what it returns, or for what its promise becomes.
-fn call<A, R>(function: &Callback<A>, arguments: A) -> Result<R, ModelError>
+fn call<A, R, const WEAK: bool>(function: &Callback<A, WEAK>, arguments: A) -> Result<R, ModelError>
 where
     A: JsValuesTupleIntoVec + 'static,
     R: FromNapiValue + Send + 'static,

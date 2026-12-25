@@ -17,7 +17,7 @@ function run(t, body) {
   const path = join(folder(t), 'memory.db')
   const script = `
     const { setTimeout: sleep } = require('node:timers/promises')
-    const { Store } = require(${JSON.stringify(ROOT)})
+    const { EmbeddingWorker, Federation, Store } = require(${JSON.stringify(ROOT)})
     const { Memory } = require(${JSON.stringify(join(ROOT, 'compat', 'mem0.js'))})
     const path = process.argv[1]
     const vector = new Float32Array([1, 2])
@@ -225,4 +225,105 @@ test('during an import a write to the same file is busy', (t) => {
      return [seen[0], documents]`,
   )
   assert.deepEqual(result, [['BUSY', 0], 1])
+})
+
+test('close ends a worker after the step it is in', (t) => {
+  const result = run(
+    t,
+    `const worker = EmbeddingWorker.start(store, embedder(() => sleep(50)))
+     await sleep(30)
+     const seen = []
+     try {
+       store.closeSync()
+     } catch (error) {
+       seen.push(error.code)
+     }
+     const waiting = worker.waitUntilIdle(60_000)
+     await store.close()
+     seen.push(await waiting, worker.status().embedded, (await worker.stop()).embedded)
+     seen.push(await code((async () => EmbeddingWorker.start(store, embedder(() => {})))()))
+     return seen`,
+  )
+  assert.deepEqual(result, ['INVALID_INPUT', false, 1, 1, 'CLOSED'])
+})
+
+test('stop waits for the step of the model, and for nobody who waits for the worker', (t) => {
+  const result = run(
+    t,
+    `let done = false
+     const slow = embedder(async () => {
+       await sleep(50)
+       done = true
+       throw new Error('no')
+     })
+     const worker = EmbeddingWorker.start(store, slow)
+     await sleep(30)
+     const waiting = worker.waitUntilIdle(60_000)
+     const { embedded, lastError } = await worker.stop()
+     const seen = [done, embedded, lastError.includes('no'), await waiting, await worker.waitUntilIdle(60_000), (await store.stats()).vectors]
+     await worker[Symbol.asyncDispose]()
+     store.closeSync()
+     return seen`,
+  )
+  assert.deepEqual(result, [true, 0, true, false, false, 0])
+})
+
+test('the model of a worker can stop it, but not close the store', (t) => {
+  const result = run(
+    t,
+    `const seen = []
+     const worker = EmbeddingWorker.start(store, embedder(async () => {
+       seen.push(await code(store.close()))
+       await worker.stop()
+       seen.push('stopped')
+     }))
+     while (seen.length < 2) await sleep(5)
+     await store.close()
+     return [...seen, worker.status().embedded]`,
+  )
+  assert.deepEqual(result, ['CLOSE_IN_CALL', 'stopped', 1])
+})
+
+test('a worker that nobody has kept works on, and one that is gone with its store ends', (t) => {
+  const result = run(
+    t,
+    `require('node:v8').setFlagsFromString('--expose-gc')
+     const collect = require('node:vm').runInNewContext('gc')
+     EmbeddingWorker.start(store, embedder(() => {}), { delay: 0 })
+     await (async () => {
+       const other = await Store.open(path + '.other')
+       await other.putDocument({ id: 'a', text: 'Two herons.' })
+       EmbeddingWorker.start(other, embedder(() => sleep(50)))
+     })()
+     for (let i = 0; i < 10; i++) (collect(), await sleep(10))
+     await store.putDocument({ id: 'b', text: 'Three herons.' })
+     while ((await store.stats()).vectors < 2) await sleep(5)
+     await store.close()
+     return 'done'`,
+  )
+  assert.equal(result, 'done')
+})
+
+test('closing a store of a federation waits for its calls, and its reranker cannot do it', (t) => {
+  const result = run(
+    t,
+    `const other = await Store.open(path + '.other')
+     await other.putDocument({ id: 'a', text: 'Two herons.' })
+     const stores = new Federation({ store, other })
+     const seen = []
+     const reranker = async (_, passages) => {
+       await sleep(20)
+       seen.push(await code(store.close()), await code(other.close()))
+       return passages.map(() => 1)
+     }
+     const query = { text: 'heron', filter: { kinds: ['document'] } }
+     const calls = [stores.searchReranked(query, reranker, 5), stores.search(query), stores.context(query)]
+     await other.close()
+     const [reranked, found, { hits }] = await Promise.all(calls)
+     seen.push(reranked.length, found.length, hits.length)
+     seen.push(await code(stores.search(query)), (await store.search(query)).length)
+     await store.close()
+     return seen`,
+  )
+  assert.deepEqual(result, ['CLOSE_IN_CALL', 'CLOSE_IN_CALL', 2, 2, 2, 'CLOSED', 1])
 })

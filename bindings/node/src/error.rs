@@ -104,6 +104,9 @@ fn describe_missing(missing: &Missing) -> Value {
         Missing::Part { reference, part } => {
             json!({ "kind": "part", "reference": reference, "part": part })
         }
+        Missing::Key { conversation, key } => {
+            json!({ "kind": "key", "conversation": conversation, "key": key })
+        }
         Missing::Entity(id) => json!({ "kind": "entity", "id": id }),
         Missing::Observation { subject, relation } => {
             json!({ "kind": "observation", "subject": subject, "relation": relation })

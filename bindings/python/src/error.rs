@@ -140,6 +140,11 @@ fn describe_missing(exception: &Bound<'_, PyAny>, missing: &Missing) -> PyResult
             exception.setattr("reference", reference.to_string())?;
             exception.setattr("part", part)
         }
+        Missing::Key { conversation, key } => {
+            exception.setattr("kind", "key")?;
+            exception.setattr("conversation", conversation)?;
+            exception.setattr("key", key)
+        }
         Missing::Entity(id) => {
             exception.setattr("kind", "entity")?;
             exception.setattr("id", id)

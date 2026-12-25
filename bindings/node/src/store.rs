@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Write};
 
@@ -9,14 +8,15 @@ use napi_derive::napi;
 
 use crate::call::{Promised, now, promise};
 use crate::model::{JsEmbedder, JsReranker, RerankArguments, promise_from_thread};
-use crate::open::{Call, Open};
+use crate::open::{Call, Handle, Open};
 use crate::types::graph::{
-    Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Observation, Observed,
+    Edge, Entity, EntityInfo, HistoryEntry, Mention, NeighborQuery, Observation, Observed, Origin,
     RelationSpec,
 };
+use crate::types::hint::{Hint, PendingHint};
 use crate::types::item::{Item, StoredTurn};
 use crate::types::options::{self, Options, PassageSizes};
-use crate::types::search::{Context, Filter, Hit, Query, Rendering};
+use crate::types::search::{self, Context, Filter, Hit, Query, Rendering};
 use crate::types::source::{
     CollectionInfo, Conversation, Deleted, Document, SourceInfo, Stats, Stored, Turn,
 };
@@ -41,7 +41,7 @@ use crate::value::Json;
 /// Failures are thrown as `MemorydError`.
 #[napi]
 pub struct Store {
-    store: RefCell<Option<Open>>,
+    handle: Handle,
     /// The redaction is a JavaScript function, which cannot run while a call blocks the JavaScript thread.
     redacts_in_js: bool,
 }
@@ -92,7 +92,8 @@ impl Store {
     }
 
     /// Closes the store and reports what goes wrong. Waits for the calls that were made before, each of which ends with
-    /// its real result; any other call fails with `CLOSED` from now on. Closing twice does nothing.
+    /// its real result; any other call fails with `CLOSED` from now on. An `EmbeddingWorker` of the store ends after
+    /// the step it is in. Closing twice does nothing.
     ///
     /// When no other process has the store open, everything is in the single database file afterwards.
     ///
@@ -100,27 +101,23 @@ impl Store {
     /// open. Neither may wait for a `close()` that was called elsewhere: the two would wait for each other forever.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn close<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
-        let handle = self.store.take();
-        promise_from_thread(env, move || handle.map_or(Ok(()), Open::close))
+        let open = self.handle.take();
+        promise_from_thread(env, move || open.map_or(Ok(()), Open::close))
     }
 
-    /// Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls are running, because some
-    /// of them may need the event loop to finish. A function that the store has called is part of such a call.
+    /// Like `close`, but blocks the event loop. Fails with `INVALID_INPUT` while other calls or an `EmbeddingWorker`
+    /// are running, because some of them may need the event loop to finish. A function that the store has called is
+    /// part of such a call.
     #[napi]
     pub fn close_sync(&self, env: Env) -> napi::Result<()> {
         now(&env, || {
-            if self
-                .store
-                .borrow()
-                .as_ref()
-                .is_some_and(|handle| !handle.is_idle())
-            {
+            if !self.handle.is_idle() {
                 return Err(invalid(
                     "close",
-                    "calls are still running; await them, or use the form that returns a promise",
+                    "calls or a worker are still running; await or stop them, or use the form that returns a promise",
                 ));
             }
-            self.store.take().map_or(Ok(()), Open::close)
+            self.handle.take().map_or(Ok(()), Open::close)
         })
     }
 
@@ -131,14 +128,17 @@ impl Store {
         let redacts_in_js = redacts_in_js(options.as_ref());
         let store = open(options.unwrap_or_default().try_into()?)?;
         Ok(Self {
-            store: RefCell::new(Some(Open::new(store))),
+            handle: Handle::new(store),
             redacts_in_js,
         })
     }
 
+    pub(crate) fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
     fn call(&self) -> memoryd::Result<Call> {
-        let store = self.store.borrow();
-        store.as_ref().map(Open::call).ok_or(Error::Closed)
+        self.handle.call()
     }
 
     fn later<
@@ -206,6 +206,20 @@ impl Store {
         self.blocking(&env, |store| {
             store.set_languages(&options::languages(languages)?)
         })
+    }
+
+    /// Builds or removes the index that mode `'typeahead'` needs. It stays part of the file and up to date with every
+    /// write. [docs/decisions.md](https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/decisions.md) has what it
+    /// adds to the size of a store and to the time to store.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn set_typeahead(&self, on: bool) -> Promised<()> {
+        self.later(move |store| store.set_typeahead(on))
+    }
+
+    /// Like `setTypeahead`, but blocks the event loop.
+    #[napi]
+    pub fn set_typeahead_sync(&self, env: Env, on: bool) -> napi::Result<()> {
+        self.blocking(&env, |store| store.set_typeahead(on))
     }
 
     /// Changes the sizes text is split into from now on. What is left out gets its default. Stored passages stay as
@@ -309,7 +323,9 @@ impl Store {
     /// Adds turns to the end of a conversation, creating it if needed. A string stands for a conversation with that id.
     ///
     /// A turn with a time that is already stored with the same role, author and text is recognised and not added again,
-    /// so a growing log can be passed as a whole each time. Turns without a time are always added.
+    /// so a growing log can be passed as a whole each time. A turn with a `key` is recognised by that: when its content
+    /// is another one, it is replaced and keeps its reference, and the text, the vector, the hints and the observations
+    /// it had are gone. Turns without a time and without a key are always added.
     ///
     /// The author is searched along with the text, but the name alone does not make a turn a hit.
     #[napi(ts_return_type = "Promise<Stored>")]
@@ -318,7 +334,11 @@ impl Store {
         conversation: Either<String, Conversation>,
         turns: Vec<Turn>,
     ) -> Promised<Stored> {
-        self.later(move |store| put_turns(store, conversation, turns))
+        self.later(move |store| {
+            Ok(store
+                .put_turns(target(conversation), &try_all(turns)?)?
+                .into())
+        })
     }
 
     /// Like `putTurns`, but blocks the event loop.
@@ -329,7 +349,49 @@ impl Store {
         conversation: Either<String, Conversation>,
         turns: Vec<Turn>,
     ) -> napi::Result<Stored> {
-        self.blocking_redaction(&env, |store| put_turns(store, conversation, turns))
+        self.blocking_redaction(&env, |store| {
+            Ok(store
+                .put_turns(target(conversation), &try_all(turns)?)?
+                .into())
+        })
+    }
+
+    /// Makes a conversation consist of exactly these turns, creating it if needed. For a log that is kept elsewhere and
+    /// was edited, shortened or rewritten there. A string stands for a conversation with that id.
+    ///
+    /// Compares the turns in their order with the stored ones, by `key` where they have one and else by role, author,
+    /// text and time, if one is given. What is the same keeps its reference, its vector, its hints and the observations
+    /// made from it. A turn whose key is known gets its new content under the same reference; when the text is another
+    /// one, what was derived from the old one goes. Stored turns that are not given are deleted.
+    ///
+    /// References say in which order turns came. So when a new turn stands before stored ones, those behind it are
+    /// stored again under new references. A log that only grows, shrinks or changes in place never comes to that.
+    #[napi(ts_return_type = "Promise<Stored>")]
+    pub fn replace_turns(
+        &self,
+        conversation: Either<String, Conversation>,
+        turns: Vec<Turn>,
+    ) -> Promised<Stored> {
+        self.later(move |store| {
+            Ok(store
+                .replace_turns(target(conversation), &try_all(turns)?)?
+                .into())
+        })
+    }
+
+    /// Like `replaceTurns`, but blocks the event loop.
+    #[napi]
+    pub fn replace_turns_sync(
+        &self,
+        env: Env,
+        conversation: Either<String, Conversation>,
+        turns: Vec<Turn>,
+    ) -> napi::Result<Stored> {
+        self.blocking_redaction(&env, |store| {
+            Ok(store
+                .replace_turns(target(conversation), &try_all(turns)?)?
+                .into())
+        })
     }
 
     /// Deletes a document or conversation and everything derived from it: text, index entries, vectors, the
@@ -385,6 +447,24 @@ impl Store {
         self.blocking(&env, |store| Ok(all(store.turns(&conversation)?)))
     }
 
+    /// The turn that was stored with this `key`. Fails with `NOT_FOUND` when the conversation does not exist or no turn
+    /// has the key.
+    #[napi(ts_return_type = "Promise<StoredTurn>")]
+    pub fn turn(&self, conversation: String, key: String) -> Promised<StoredTurn> {
+        self.later(move |store| Ok(store.turn(&conversation, &key)?.into()))
+    }
+
+    /// Like `turn`, but blocks the event loop.
+    #[napi]
+    pub fn turn_sync(
+        &self,
+        env: Env,
+        conversation: String,
+        key: String,
+    ) -> napi::Result<StoredTurn> {
+        self.blocking(&env, |store| Ok(store.turn(&conversation, &key)?.into()))
+    }
+
     /// The document or conversation with this id.
     #[napi(ts_return_type = "Promise<SourceInfo>")]
     pub fn source(&self, id: String) -> Promised<SourceInfo> {
@@ -438,6 +518,85 @@ impl Store {
     }
 }
 
+/// Hints.
+#[napi]
+impl Store {
+    /// Attaches text that is searched and never returned to passages, turns or sources, all or none. Replaces the hints
+    /// a target has. Returns how many were not stored like this already.
+    ///
+    /// References and passages stay as they are. The hints of a passage or a turn go with its text: when the document
+    /// is stored again with another text in this place, when the turn is replaced, or when it is deleted. Those of a
+    /// source stay until the source is deleted.
+    ///
+    /// Fails with `NOT_FOUND` when a target does not exist, and with `INVALID_INPUT` for an entity, which has `aliases`
+    /// instead.
+    #[napi(ts_return_type = "Promise<number>")]
+    pub fn put_hints(&self, hints: Vec<Hint>) -> Promised<f64> {
+        self.later(move |store| Ok(store.put_hints(&try_all(hints)?)? as f64))
+    }
+
+    /// Like `putHints`, but blocks the event loop.
+    #[napi]
+    pub fn put_hints_sync(&self, env: Env, hints: Vec<Hint>) -> napi::Result<f64> {
+        self.blocking_redaction(&env, |store| Ok(store.put_hints(&try_all(hints)?)? as f64))
+    }
+
+    /// Removes the hints of these targets, which are pending again then. Targets without hints are left alone.
+    #[napi(ts_return_type = "Promise<Deleted>")]
+    pub fn delete_hints(&self, targets: Vec<Origin>) -> Promised<Deleted> {
+        self.later(move |store| Ok(store.delete_hints(&try_all(targets)?)?.into()))
+    }
+
+    /// Like `deleteHints`, but blocks the event loop.
+    #[napi]
+    pub fn delete_hints_sync(&self, env: Env, targets: Vec<Origin>) -> napi::Result<Deleted> {
+        self.blocking(&env, |store| {
+            Ok(store.delete_hints(&try_all(targets)?)?.into())
+        })
+    }
+
+    /// The hints of a passage, a turn or a source; `null` when it has none.
+    #[napi(ts_return_type = "Promise<string | null>")]
+    pub fn hint(&self, target: Origin) -> Promised<Option<String>> {
+        self.later(move |store| store.hint(&target.try_into()?))
+    }
+
+    /// Like `hint`, but blocks the event loop.
+    #[napi]
+    pub fn hint_sync(&self, env: Env, target: Origin) -> napi::Result<Option<String>> {
+        self.blocking(&env, |store| store.hint(&target.try_into()?))
+    }
+
+    /// Passages and turns without hints of their own that pass the filter, those of the oldest sources first. For a
+    /// caller who writes hints in the background: ask for a few, store something for each, and go on until there are
+    /// none.
+    #[napi(ts_return_type = "Promise<Array<PendingHint>>")]
+    pub fn pending_hints(&self, filter: Filter, limit: f64) -> Promised<Vec<PendingHint>> {
+        self.later(move |store| {
+            Ok(all(store.pending_hints(
+                &filter.try_into()?,
+                types::limit(limit)?,
+            )?))
+        })
+    }
+
+    /// Like `pendingHints`, but blocks the event loop.
+    #[napi]
+    pub fn pending_hints_sync(
+        &self,
+        env: Env,
+        filter: Filter,
+        limit: f64,
+    ) -> napi::Result<Vec<PendingHint>> {
+        self.blocking(&env, |store| {
+            Ok(all(store.pending_hints(
+                &filter.try_into()?,
+                types::limit(limit)?,
+            )?))
+        })
+    }
+}
+
 /// Searching and reading.
 #[napi]
 impl Store {
@@ -447,13 +606,13 @@ impl Store {
     /// string stands for a query with that text.
     #[napi(ts_return_type = "Promise<Array<Hit>>")]
     pub fn search(&self, query: Either<String, Query>) -> Promised<Vec<Hit>> {
-        self.later(move |store| Ok(all(store.search(to_query(query)?)?)))
+        self.later(move |store| Ok(all(store.search(search::query(query)?)?)))
     }
 
     /// Like `search`, but blocks the event loop.
     #[napi]
     pub fn search_sync(&self, env: Env, query: Either<String, Query>) -> napi::Result<Vec<Hit>> {
-        self.blocking(&env, |store| Ok(all(store.search(to_query(query)?)?)))
+        self.blocking(&env, |store| Ok(all(store.search(search::query(query)?)?)))
     }
 
     /// Like `search`, with a model that puts the best passages into a new order.
@@ -479,7 +638,7 @@ impl Store {
         promise_from_thread(env, move || {
             let depth = types::whole("depth", depth)?;
             Ok(all::<_, Hit>(store?.search_reranked(
-                to_query(query)?,
+                search::query(query)?,
                 &reranker,
                 depth,
             )?))
@@ -490,13 +649,15 @@ impl Store {
     /// everything that is added to the hits included.
     #[napi(ts_return_type = "Promise<Context>")]
     pub fn context(&self, query: Either<String, Query>) -> Promised<Context> {
-        self.later(move |store| Ok(store.context(to_query(query)?)?.into()))
+        self.later(move |store| Ok(store.context(search::query(query)?)?.into()))
     }
 
     /// Like `context`, but blocks the event loop.
     #[napi]
     pub fn context_sync(&self, env: Env, query: Either<String, Query>) -> napi::Result<Context> {
-        self.blocking(&env, |store| Ok(store.context(to_query(query)?)?.into()))
+        self.blocking(&env, |store| {
+            Ok(store.context(search::query(query)?)?.into())
+        })
     }
 
     /// Writes hits as text for a prompt.
@@ -605,9 +766,10 @@ impl Store {
     /// Gives every passage without a vector one, and returns how many there were.
     ///
     /// The embedder gets the texts of `PendingVector.textToEmbed` in batches. It runs outside of any transaction, so
-    /// other reads and writes go on, and what was done before an error stays. What the embedder throws is passed on
-    /// unchanged. Fails with `MODEL` when it returns something else than one `Float32Array` for each text. There is no
-    /// `Sync` form, because the embedder needs the event loop.
+    /// other reads and writes go on, and what was done before an error stays. A passage that changes while the model
+    /// reads it is embedded again. What the embedder throws is passed on unchanged. Fails with `MODEL` when it returns
+    /// something else than one `Float32Array` for each text. There is no `Sync` form, because the embedder needs the
+    /// event loop.
     #[napi(ts_return_type = "Promise<number>")]
     pub fn embed_pending<'env>(
         &self,
@@ -615,11 +777,12 @@ impl Store {
         #[napi(ts_arg_type = "Embedder")] embedder: Object,
     ) -> napi::Result<Object<'env>> {
         let store = self.call();
-        let embedder = JsEmbedder::new(&embedder)?;
+        let embedder = JsEmbedder::<false>::new(&embedder)?;
         promise_from_thread(env, move || Ok(store?.embed_pending(&embedder)? as f64))
     }
 
-    /// Passages that have no vector yet, oldest first.
+    /// Passages that have no vector yet, oldest first. A passage is also listed when it has one and what was embedded
+    /// has changed since: the author of a turn, or its hints with `Options.embedHints`.
     #[napi(ts_return_type = "Promise<Array<PendingVector>>")]
     pub fn pending_vectors(&self, limit: f64) -> Promised<Vec<PendingVector>> {
         self.later(move |store| Ok(all(store.pending_vectors(types::limit(limit)?)?)))
@@ -857,13 +1020,6 @@ impl Store {
     }
 }
 
-fn to_query(query: Either<String, Query>) -> memoryd::Result<memoryd::Query> {
-    match query {
-        Either::A(text) => Ok(text.into()),
-        Either::B(query) => query.try_into(),
-    }
-}
-
 /// The limit with which a search finds as many hits as could fit into the budget of the query. `index.js` makes
 /// `forContext` of it, because a query is a plain object there.
 #[napi(skip_typescript)]
@@ -874,32 +1030,20 @@ pub fn context_limit(env: Env, query: Query) -> napi::Result<Option<f64>> {
     })
 }
 
-/// The fields of a hit have the same names in JavaScript as in the JSON of the library.
 fn render(
     store: &memoryd::Store,
     hits: Vec<Json>,
     rendering: Option<Rendering>,
 ) -> memoryd::Result<Context> {
-    let hits = hits
-        .into_iter()
-        .map(|hit| {
-            serde_json::from_value(hit.0).map_err(|error| invalid("hits", &error.to_string()))
-        })
-        .collect::<memoryd::Result<_>>()?;
-    let rendering = rendering.map(TryInto::try_into).transpose()?;
-    Ok(store.render(hits, &rendering.unwrap_or_default())?.into())
+    let hits = search::hits(hits)?;
+    Ok(store.render(hits, &search::rendering(rendering)?)?.into())
 }
 
-fn put_turns(
-    store: &memoryd::Store,
-    conversation: Either<String, Conversation>,
-    turns: Vec<Turn>,
-) -> memoryd::Result<Stored> {
-    let conversation = match conversation {
-        Either::A(id) => Target::from(id),
+fn target(conversation: Either<String, Conversation>) -> Target {
+    match conversation {
+        Either::A(id) => id.into(),
         Either::B(conversation) => conversation.into(),
-    };
-    Ok(store.put_turns(conversation, &try_all(turns)?)?.into())
+    }
 }
 
 fn neighbors(
