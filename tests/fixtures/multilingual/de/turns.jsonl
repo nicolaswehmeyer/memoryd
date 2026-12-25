@@ -1,0 +1,18 @@
+{"conversation": "chat/baeder", "title": "Badrenovierung", "role": "user", "author": "Lene", "time": "2026-05-04T18:02:00Z", "text": "Der Fliesenleger war heute da und hat ausgemessen."}
+{"conversation": "chat/baeder", "title": "Badrenovierung", "role": "user", "author": "Ole", "time": "2026-05-04T18:03:00Z", "text": "Und, was sagt er?"}
+{"conversation": "chat/baeder", "title": "Badrenovierung", "role": "user", "author": "Lene", "time": "2026-05-04T18:05:00Z", "text": "Rund 4200 Euro mit Material, anfangen könnte er erst im Oktober."}
+{"conversation": "chat/baeder", "title": "Badrenovierung", "role": "user", "author": "Ole", "time": "2026-05-04T18:06:00Z", "text": "Puh. Dann lassen wir die bodengleiche Dusche weg?"}
+{"conversation": "chat/baeder", "title": "Badrenovierung", "role": "user", "author": "Lene", "time": "2026-05-04T18:09:00Z", "text": "Nein, auf die Dusche will ich nicht verzichten. Lieber behalten wir das alte Waschbecken."}
+{"conversation": "chat/fahrrad", "title": "Fahrrad", "role": "user", "author": "Ole", "time": "2026-05-11T07:40:00Z", "text": "Mein Rad wurde letzte Nacht vor dem Bahnhof gestohlen."}
+{"conversation": "chat/fahrrad", "title": "Fahrrad", "role": "user", "author": "Lene", "time": "2026-05-11T07:42:00Z", "text": "Oh nein! Hast du es schon bei der Polizei gemeldet?"}
+{"conversation": "chat/fahrrad", "title": "Fahrrad", "role": "user", "author": "Ole", "time": "2026-05-11T12:15:00Z", "text": "Ja, Anzeige ist raus. Die Rahmennummer stand zum Glück noch auf der Rechnung."}
+{"conversation": "chat/fahrrad", "title": "Fahrrad", "role": "user", "author": "Lene", "time": "2026-05-11T12:17:00Z", "text": "Dann schick das gleich an die Hausratversicherung."}
+{"conversation": "chat/kranich", "title": "Kranich Termine", "role": "user", "author": "Samira", "time": "2026-06-01T08:00:00Z", "text": "Die Reederei Petersen springt ab, sie wollen erst nächstes Jahr mitmachen."}
+{"conversation": "chat/kranich", "title": "Kranich Termine", "role": "user", "author": "Holger", "time": "2026-06-01T08:04:00Z", "text": "Schade. Fragen wir stattdessen die Inselfähre?"}
+{"conversation": "chat/kranich", "title": "Kranich Termine", "role": "user", "author": "Samira", "time": "2026-06-01T08:07:00Z", "text": "Habe ich schon, die sind dabei. Der Starttermin bleibt."}
+{"conversation": "chat/kranich", "title": "Kranich Termine", "role": "user", "author": "Holger", "time": "2026-06-01T08:12:00Z", "text": "Gut. Ich brauche bis Freitag ihre Fahrpläne als CSV."}
+{"conversation": "chat/kranich", "title": "Kranich Termine", "role": "user", "author": "Samira", "time": "2026-06-01T08:13:00Z", "text": "Bekommst du."}
+{"conversation": "chat/oma", "title": "Oma Trude", "role": "user", "author": "Lene", "time": "2026-06-09T16:30:00Z", "text": "Oma ist gestern im Treppenhaus gestürzt, zum Glück nur ein verstauchtes Handgelenk."}
+{"conversation": "chat/oma", "title": "Oma Trude", "role": "user", "author": "Ole", "time": "2026-06-09T16:33:00Z", "text": "Wie geht es ihr jetzt?"}
+{"conversation": "chat/oma", "title": "Oma Trude", "role": "user", "author": "Lene", "time": "2026-06-09T16:35:00Z", "text": "Besser. Sie trägt eine Schiene und schimpft über das Krankenhausessen."}
+{"conversation": "chat/oma", "title": "Oma Trude", "role": "user", "author": "Ole", "time": "2026-06-09T16:36:00Z", "text": "Ich fahre am Samstag hin und bringe ihr Kuchen."}

@@ -1,0 +1,100 @@
+{"question": "Wie hoch ist die Kaltmiete in der Lindenstraße?", "gold": ["doc:wohnung/mietvertrag#0"], "kind": "words"}
+{"question": "Welche Frist gilt, wenn wir die Wohnung kündigen wollen?", "gold": ["doc:wohnung/mietvertrag#0"], "kind": "compound"}
+{"question": "Dürfen wir in der Mietwohnung ein Haustier halten?", "gold": ["doc:wohnung/mietvertrag#0"], "kind": "compound"}
+{"question": "Was tun bei der Störung F28 an der Therme?", "gold": ["doc:wohnung/heizung#0"], "kind": "words"}
+{"question": "Wer wartet unsere Heizung?", "gold": ["doc:wohnung/heizung#0"], "kind": "forms"}
+{"question": "Wie viel Druck soll das Wasser in der Heizung haben?", "gold": ["doc:wohnung/heizung#0"], "kind": "compound"}
+{"question": "Wo ist der Schlüssel für den Keller?", "gold": ["doc:wohnung/schluessel#0"], "kind": "compound"}
+{"question": "Bei wem haben wir einen Schlüssel für den Notfall hinterlegt?", "gold": ["doc:wohnung/schluessel#0"], "kind": "paraphrase"}
+{"question": "Wann wird das Altpapier abgeholt?", "gold": ["doc:wohnung/muell#0"], "kind": "paraphrase"}
+{"question": "Wie werde ich ein altes Sofa los?", "gold": ["doc:wohnung/muell#0"], "kind": "paraphrase"}
+{"question": "Wann sind wir nach Elverbrück umgezogen?", "gold": ["doc:wohnung/umzug#0"], "kind": "forms"}
+{"question": "Was hat der gemietete Transporter gekostet?", "gold": ["doc:wohnung/umzug#0"], "kind": "words"}
+{"question": "Bis wann wird unsere Post nachgesendet?", "gold": ["doc:wohnung/umzug#0"], "kind": "compound"}
+{"question": "Wann hat Ole Geburtstag?", "gold": ["doc:familie/geburtstage#0"], "kind": "words"}
+{"question": "Wo feiern wir den runden Geburtstag von Oma?", "gold": ["doc:familie/geburtstage#0"], "kind": "paraphrase"}
+{"question": "Wann wurde Jonna gegen Masern geimpft?", "gold": ["doc:familie/impfungen#0"], "kind": "compound"}
+{"question": "Wie heißt die Ärztin der Kinder?", "gold": ["doc:familie/impfungen#0"], "kind": "compound"}
+{"question": "Was braucht Jonna alles für die Kita?", "gold": ["doc:familie/kita#0"], "kind": "words"}
+{"question": "Wer darf unsere Tochter aus dem Kindergarten abholen?", "gold": ["doc:familie/kita#0"], "kind": "words"}
+{"question": "Wer kümmert sich um die Katze, wenn wir verreist sind?", "gold": ["doc:familie/katze#0"], "kind": "paraphrase"}
+{"question": "Welche Medizin nimmt Mimi?", "gold": ["doc:familie/katze#0"], "kind": "paraphrase"}
+{"question": "Welche Nüsse verträgt Ole nicht?", "gold": ["doc:gesundheit/allergien#0"], "kind": "compound"}
+{"question": "Wo liegt das Notfallset?", "gold": ["doc:gesundheit/allergien#0"], "kind": "words"}
+{"question": "Was habe ich für die Zahnkrone selbst bezahlt?", "gold": ["doc:gesundheit/zahnarzt#0"], "kind": "compound"}
+{"question": "Übernimmt die Kasse die Reinigung der Zähne?", "gold": ["doc:gesundheit/zahnarzt#0"], "kind": "compound"}
+{"question": "Wann findet der Marathon statt, für den ich trainiere?", "gold": ["doc:gesundheit/laufen#0"], "kind": "compound"}
+{"question": "Wann muss ich neue Laufschuhe kaufen?", "gold": ["doc:gesundheit/laufen#0"], "kind": "compound"}
+{"question": "Welche Unterlagen fehlen noch für die Steuer?", "gold": ["doc:finanzen/steuer#0"], "kind": "compound"}
+{"question": "Wie setzen wir das Arbeitszimmer ab?", "gold": ["doc:finanzen/steuer#0"], "kind": "forms"}
+{"question": "Was kostet die Hausratversicherung im Jahr?", "gold": ["doc:finanzen/versicherungen#0"], "kind": "compound"}
+{"question": "Zahlt die Haftpflicht, wenn ich etwas Geliehenes kaputt mache?", "gold": ["doc:finanzen/versicherungen#0"], "kind": "forms"}
+{"question": "Wie viel Geld legen wir monatlich zurück?", "gold": ["doc:finanzen/sparen#0"], "kind": "paraphrase"}
+{"question": "Wofür sparen wir auf dem Tagesgeldkonto?", "gold": ["doc:finanzen/sparen#0"], "kind": "forms"}
+{"question": "Wann kann ich die Zeitung abbestellen?", "gold": ["doc:finanzen/abos#0"], "kind": "words"}
+{"question": "Haben wir den Filmdienst schon gekündigt?", "gold": ["doc:finanzen/abos#0"], "kind": "words"}
+{"question": "Wie viel Mehl kommt in das Roggenbrot?", "gold": ["doc:kueche/roggenbrot#0"], "kind": "compound"}
+{"question": "Bei welcher Temperatur backe ich das Brot?", "gold": ["doc:kueche/roggenbrot#0"], "kind": "paraphrase"}
+{"question": "Muss ich Linsen vorher einweichen?", "gold": ["doc:kueche/linseneintopf#0"], "kind": "compound"}
+{"question": "Was fehlt, wenn die Linsensuppe fade ist?", "gold": ["doc:kueche/linseneintopf#0"], "kind": "paraphrase"}
+{"question": "Welche unserer Freunde essen kein Fleisch?", "gold": ["doc:kueche/gaeste#0"], "kind": "paraphrase"}
+{"question": "Wie viel Reis für zehn Personen?", "gold": ["doc:kueche/gaeste#0"], "kind": "words"}
+{"question": "Was hilft im Garten gegen Schnecken?", "gold": ["doc:garten/beete#0"], "kind": "words"}
+{"question": "Warum soll man die Tomatenpflanzen nicht von oben gießen?", "gold": ["doc:garten/beete#0"], "kind": "compound"}
+{"question": "Wann schneide ich den Apfelbaum?", "gold": ["doc:garten/apfelbaum#0"], "kind": "forms"}
+{"question": "Wo machen wir im Sommer Urlaub?", "gold": ["doc:reise/daenemark#0"], "kind": "compound"}
+{"question": "Wann ist der Rest für das Ferienhaus zu zahlen?", "gold": ["doc:reise/daenemark#0"], "kind": "compound"}
+{"question": "Warum machen wir auf dem Weg in den Norden einen Zwischenstopp?", "gold": ["doc:reise/daenemark#0"], "kind": "paraphrase"}
+{"question": "Wessen Reisepass ist abgelaufen?", "gold": ["doc:reise/pass#0"], "kind": "words"}
+{"question": "Wie lange dauert es, bis ein neuer Ausweis fertig ist?", "gold": ["doc:reise/pass#0"], "kind": "paraphrase"}
+{"question": "Wann muss das Auto zum TÜV?", "gold": ["doc:auto/kombi#0"], "kind": "paraphrase"}
+{"question": "Wo sind die Reifen für den Winter eingelagert?", "gold": ["doc:auto/kombi#0"], "kind": "compound"}
+{"question": "Wann startet die Plattform für die Fähren?", "gold": ["doc:arbeit/projekt-kranich#0"], "kind": "compound"}
+{"question": "Wer ist für die Schnittstellen zuständig?", "gold": ["doc:arbeit/projekt-kranich#0"], "kind": "words"}
+{"question": "Wie oft wird eine fehlgeschlagene Zahlung wiederholt?", "gold": ["doc:arbeit/zahlungen#0"], "kind": "compound"}
+{"question": "Wer muss einer Erstattung zustimmen?", "gold": ["doc:arbeit/zahlungen#0"], "kind": "forms"}
+{"question": "Wie lange heben wir die Backups auf?", "gold": ["doc:arbeit/datensicherung#0"], "kind": "paraphrase"}
+{"question": "Wann wechselt die Rufbereitschaft?", "gold": ["doc:arbeit/bereitschaft#0"], "kind": "words"}
+{"question": "Welche Mängel bei der Barrierefreiheit sind noch offen?", "gold": ["doc:arbeit/barrierefreiheit#0"], "kind": "words"}
+{"question": "Wie kommt ein Besucher im Büro ins Internet?", "gold": ["doc:arbeit/buero#0"], "kind": "paraphrase"}
+{"question": "Bis wann muss ich die Belege der Dienstreise einreichen?", "gold": ["doc:arbeit/dienstreise#0"], "kind": "words"}
+{"question": "Wann probt der Chor?", "gold": ["doc:verein/chor#0"], "kind": "forms"}
+{"question": "In welcher Kirche ist das Konzert zu Weihnachten?", "gold": ["doc:verein/chor#0"], "kind": "compound"}
+{"question": "Was mache ich, wenn das Internet zu Hause ausfällt?", "gold": ["doc:technik/router#0"], "kind": "words"}
+{"question": "Welcher Toner passt in den Drucker?", "gold": ["doc:technik/drucker#0"], "kind": "compound"}
+{"question": "Was verlangt der Fliesenleger für das Bad?", "gold": ["turn:chat/baeder#2", "turn:chat/baeder#0"], "kind": "paraphrase"}
+{"question": "Auf was will Lene beim neuen Bad nicht verzichten?", "gold": ["turn:chat/baeder#4"], "kind": "words"}
+{"question": "Wo wurde Oles Fahrrad geklaut?", "gold": ["turn:chat/fahrrad#0"], "kind": "compound"}
+{"question": "Welche Reederei macht bei Kranich nicht mit?", "gold": ["turn:chat/kranich#0"], "kind": "words"}
+{"question": "Was braucht Holger von der Inselfähre?", "gold": ["turn:chat/kranich#3"], "kind": "words"}
+{"question": "Was hat sich Oma bei dem Sturz verletzt?", "gold": ["turn:chat/oma#0"], "kind": "forms"}
+{"question": "Wie hoch ist der Mount Everest?", "gold": [], "kind": "unanswerable"}
+{"question": "Welches Getriebeöl braucht der Rasentraktor?", "gold": [], "kind": "unanswerable"}
+{"question": "Wann hat Samira Geburtstag?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie heißt unser Steuerberater?", "gold": [], "kind": "unanswerable"}
+{"question": "Was kostet eine Monatskarte für die Straßenbahn?", "gold": [], "kind": "unanswerable"}
+{"question": "Welche Blutgruppe hat Lene?", "gold": [], "kind": "unanswerable"}
+{"question": "Wer hat die Fußballweltmeisterschaft gewonnen?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie lautet die Seriennummer der Waschmaschine?", "gold": [], "kind": "unanswerable"}
+{"question": "Wo habe ich den Wagenheber hingelegt?", "gold": [], "kind": "unanswerable"}
+{"question": "Welche Sprachen spricht Holger?", "gold": [], "kind": "unanswerable"}
+{"question": "Wann beginnt die Skifreizeit?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie stelle ich den Backofen auf Sommerzeit um?", "gold": [], "kind": "unanswerable"}
+{"question": "Welches Buch wollte Heike mir leihen?", "gold": [], "kind": "unanswerable"}
+{"question": "Was ist die Hauptstadt der Mongolei?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie viele Urlaubstage habe ich noch?", "gold": [], "kind": "unanswerable"}
+{"question": "Wer repariert unser Klavier?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie funktioniert die Photosynthese?", "gold": [], "kind": "unanswerable"}
+{"question": "Welche Farbe hat das neue Sofa im Wohnzimmer?", "gold": [], "kind": "unanswerable"}
+{"question": "Wann läuft die Garantie der Spülmaschine ab?", "gold": [], "kind": "unanswerable"}
+{"question": "Was hat der Notar zum Testament gesagt?", "gold": [], "kind": "unanswerable"}
+{"question": "Welche Serie empfiehlt Tarek?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie schreibt man eine Kündigung für den Handyvertrag?", "gold": [], "kind": "unanswerable"}
+{"question": "Wie viele Einwohner hat Flensburg?", "gold": [], "kind": "unanswerable"}
+{"question": "Welchen Akku braucht die Bohrmaschine?", "gold": [], "kind": "unanswerable"}
+{"question": "Wann ist der nächste Elternabend in der Schule?", "gold": [], "kind": "unanswerable"}
+{"question": "Erzähl mir einen Witz über Beamte.", "gold": [], "kind": "unanswerable"}
+{"question": "Wie wird das Wetter morgen in Hamburg?", "gold": [], "kind": "unanswerable"}
+{"question": "Übersetze den folgenden Absatz ins Englische.", "gold": [], "kind": "unanswerable"}
+{"question": "Was bedeutet das Sprichwort vom frühen Vogel?", "gold": [], "kind": "unanswerable"}
+{"question": "Welche Gitarrensaiten hat Ole gekauft?", "gold": [], "kind": "unanswerable"}

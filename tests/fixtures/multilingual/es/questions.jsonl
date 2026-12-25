@@ -1,0 +1,30 @@
+{"question": "¿Cuánto pagamos de alquiler?", "gold": ["doc:casa/alquiler#0"], "kind": "words"}
+{"question": "¿Cuándo vence el contrato del piso?", "gold": ["doc:casa/alquiler#0"], "kind": "paraphrase"}
+{"question": "¿Quién revisa la caldera?", "gold": ["doc:casa/caldera#0"], "kind": "forms"}
+{"question": "¿Quién tiene una copia de las llaves?", "gold": ["doc:casa/llaves#0"], "kind": "words"}
+{"question": "¿Cuándo es el cumpleaños de Nerea?", "gold": ["doc:familia/cumpleanos#0"], "kind": "words"}
+{"question": "¿Dónde celebramos la fiesta de la abuela?", "gold": ["doc:familia/cumpleanos#0"], "kind": "paraphrase"}
+{"question": "¿Quién se queda con la perra cuando estamos de viaje?", "gold": ["doc:familia/perro#0"], "kind": "paraphrase"}
+{"question": "¿Hasta cuándo vale la vacuna de Trufa?", "gold": ["doc:familia/perro#0"], "kind": "words"}
+{"question": "¿El seguro cubre la limpieza dental?", "gold": ["doc:salud/dentista#0"], "kind": "words"}
+{"question": "¿Qué no puede comer Bruno?", "gold": ["doc:salud/alergias#0"], "kind": "paraphrase"}
+{"question": "¿Dónde vamos de vacaciones en agosto?", "gold": ["doc:viajes/asturias#0"], "kind": "words"}
+{"question": "¿Hay que llevar toallas a la casa rural?", "gold": ["doc:viajes/asturias#0"], "kind": "words"}
+{"question": "¿Qué necesito para renovar el pasaporte?", "gold": ["doc:viajes/pasaporte#0"], "kind": "forms"}
+{"question": "¿Cuándo le toca la inspección a la furgoneta?", "gold": ["doc:coche/furgoneta#0"], "kind": "words"}
+{"question": "¿Cuántos huevos lleva la tortilla?", "gold": ["doc:cocina/tortilla#0"], "kind": "words"}
+{"question": "¿Cuándo se lanza la aplicación de los museos?", "gold": ["doc:trabajo/faro#0"], "kind": "paraphrase"}
+{"question": "¿Durante cuánto tiempo conservamos las copias de seguridad?", "gold": ["doc:trabajo/copias#0"], "kind": "words"}
+{"question": "¿Cuál es la clave del wifi para las visitas?", "gold": ["doc:trabajo/oficina#0"], "kind": "paraphrase"}
+{"question": "¿Qué día ensaya el coro?", "gold": ["doc:club/coro#0"], "kind": "forms"}
+{"question": "¿Cómo evito que los caracoles se coman las plantas?", "gold": ["doc:huerto/tomates#0"], "kind": "words"}
+{"question": "¿Cuál es la capital de Mongolia?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Qué talla de zapatos usa Adela?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Cuándo caduca la garantía del lavavajillas?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Quién ganó el mundial de fútbol?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Cómo se llama nuestro notario?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Qué tiempo hará mañana en Bilbao?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Cuántos días de permiso me quedan?", "gold": [], "kind": "unanswerable"}
+{"question": "Cuéntame un chiste de médicos.", "gold": [], "kind": "unanswerable"}
+{"question": "¿Qué guitarra compró Martín?", "gold": [], "kind": "unanswerable"}
+{"question": "¿Cómo funciona un motor eléctrico?", "gold": [], "kind": "unanswerable"}

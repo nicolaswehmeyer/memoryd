@@ -3,6 +3,7 @@
 //! An index entry can only be removed by repeating it exactly. The store therefore records the [`fingerprint`] of the
 //! analysis that wrote its index, and builds the index again when it meets another one.
 
+mod compound;
 mod dates;
 mod fold;
 mod language;
@@ -12,7 +13,7 @@ mod token;
 
 pub(crate) use dates::{date, day_of, days_meant};
 pub use language::Language;
-pub(crate) use query::{Term, content_words, query_terms};
+pub(crate) use query::{Exact, Matching, Term, Variant, content_words, query_terms};
 pub(crate) use spoken::{Spoken, spoken};
 #[cfg(test)]
 pub(crate) use token::JOINERS;
@@ -23,7 +24,7 @@ use fold::fold;
 use token::{TokenKind, identifier_parts, identifiers, tokens};
 
 /// Raise this with every change to this module that changes what is written to the index.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Words with the endings the stemmers treat, to notice when a stemmer changes its rules.
 const STEMMED: &str = "retrying payments nationality happily organisations houses \
@@ -79,6 +80,30 @@ pub(crate) fn index_body(text: &str, time: Option<i64>, languages: &[Language]) 
         }
     }
     words
+}
+
+/// The long words of some texts under their ends, in languages that write compounds as one word.
+pub(crate) fn index_ends<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    languages: &[Language],
+) -> String {
+    let mut out = String::new();
+    let languages: Vec<Language> = languages
+        .iter()
+        .copied()
+        .filter(|language| language.joins_words())
+        .collect();
+    if languages.is_empty() {
+        return out;
+    }
+    for token in texts.into_iter().flat_map(tokens) {
+        if token.kind == TokenKind::Plain && compound::is_long(&token.text) {
+            stems(&token.text, &languages, |stem| {
+                push(&mut out, &compound::reversed(stem));
+            });
+        }
+    }
+    out
 }
 
 /// The identifiers of some texts as the index stores them.
@@ -209,7 +234,7 @@ mod tests {
     #[test]
     fn the_analysis_is_the_one_stores_were_written_with() {
         let (_, stems) = fingerprint().rsplit_once(' ').unwrap();
-        assert_eq!((VERSION, stems), (2, "d64c59481b6e4305"));
+        assert_eq!((VERSION, stems), (3, "d64c59481b6e4305"));
     }
 
     #[test]

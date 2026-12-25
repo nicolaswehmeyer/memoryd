@@ -1,0 +1,30 @@
+{"question": "Quel est le montant du loyer ?", "gold": ["doc:maison/bail#0"], "kind": "words"}
+{"question": "Combien de temps à l'avance faut-il résilier l'appartement ?", "gold": ["doc:maison/bail#0"], "kind": "paraphrase"}
+{"question": "Qui entretient la chaudière ?", "gold": ["doc:maison/chaudiere#0"], "kind": "forms"}
+{"question": "Où se trouve la clé de la cave ?", "gold": ["doc:maison/cles#0"], "kind": "words"}
+{"question": "Quand le bac jaune est-il ramassé ?", "gold": ["doc:maison/dechets#0"], "kind": "words"}
+{"question": "Comment me débarrasser d'un vieux canapé ?", "gold": ["doc:maison/dechets#0"], "kind": "paraphrase"}
+{"question": "Quand est né Basile ?", "gold": ["doc:famille/anniversaires#0"], "kind": "forms"}
+{"question": "Où fêtons-nous l'anniversaire de mamie ?", "gold": ["doc:famille/anniversaires#0"], "kind": "forms"}
+{"question": "Qui donne à manger au chat quand nous partons ?", "gold": ["doc:famille/chat#0"], "kind": "paraphrase"}
+{"question": "À quoi Basile est-il allergique ?", "gold": ["doc:sante/allergies#0"], "kind": "words"}
+{"question": "Quand faut-il remplacer les chaussures de course ?", "gold": ["doc:sante/course#0"], "kind": "words"}
+{"question": "Quels papiers manquent pour la déclaration d'impôts ?", "gold": ["doc:finances/impots#0"], "kind": "forms"}
+{"question": "Où partons-nous en vacances en juillet ?", "gold": ["doc:voyages/bretagne#0"], "kind": "words"}
+{"question": "Faut-il apporter des draps à Carantec ?", "gold": ["doc:voyages/bretagne#0"], "kind": "words"}
+{"question": "Le passeport de qui est périmé ?", "gold": ["doc:voyages/passeport#0"], "kind": "words"}
+{"question": "Où sont rangés les pneus d'hiver ?", "gold": ["doc:voiture/break#0"], "kind": "words"}
+{"question": "Combien de farine pour le pain de seigle ?", "gold": ["doc:cuisine/pain#0"], "kind": "words"}
+{"question": "Quand la plateforme des ferries est-elle lancée ?", "gold": ["doc:travail/heron#0"], "kind": "forms"}
+{"question": "Combien de temps gardons-nous les sauvegardes ?", "gold": ["doc:travail/sauvegardes#0"], "kind": "words"}
+{"question": "Quel jour répète la chorale ?", "gold": ["doc:loisirs/chorale#0"], "kind": "forms"}
+{"question": "Quelle est la capitale de la Mongolie ?", "gold": [], "kind": "unanswerable"}
+{"question": "Quelle pointure chausse Samira ?", "gold": [], "kind": "unanswerable"}
+{"question": "Quand expire la garantie du lave-vaisselle ?", "gold": [], "kind": "unanswerable"}
+{"question": "Qui a gagné la coupe du monde ?", "gold": [], "kind": "unanswerable"}
+{"question": "Comment s'appelle notre notaire ?", "gold": [], "kind": "unanswerable"}
+{"question": "Quel temps fera-t-il demain à Lyon ?", "gold": [], "kind": "unanswerable"}
+{"question": "Combien de jours de congé me reste-t-il ?", "gold": [], "kind": "unanswerable"}
+{"question": "Raconte-moi une blague sur les médecins.", "gold": [], "kind": "unanswerable"}
+{"question": "Quelle guitare Basile a-t-il achetée ?", "gold": [], "kind": "unanswerable"}
+{"question": "Comment fonctionne un moteur électrique ?", "gold": [], "kind": "unanswerable"}

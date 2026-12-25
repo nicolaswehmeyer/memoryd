@@ -16,7 +16,8 @@ SELECT p.id                                          AS id,
        memoryd_body(p.text, t.time, l.value)         AS body,
        memoryd_identifiers(coalesce(s.title, ''), p.heading, p.text) AS exact,
        memoryd_words(coalesce(t.author, ''), l.value) AS author,
-       memoryd_hints(coalesce(whole.text, ''), coalesce(own.text, ''), l.value) AS hints
+       memoryd_hints(coalesce(whole.text, ''), coalesce(own.text, ''), l.value) AS hints,
+       memoryd_ends(coalesce(s.title, ''), p.heading, p.text, l.value) AS ends
 FROM passages p
 JOIN sources s ON s.id = p.source_id
 LEFT JOIN turns t ON s.kind = 'conversation' AND t.source_id = p.source_id AND t.n = p.n
@@ -26,7 +27,7 @@ LEFT JOIN hints own ON p.part = 0 AND own.source_id = p.source_id AND own.n = p.
 JOIN meta l ON l.key = 'languages';
 
 CREATE VIRTUAL TABLE passages_fts USING fts5 (
-    title, heading, body, exact, author, hints,
+    title, heading, body, exact, author, hints, ends,
     content = 'passage_index',
     content_rowid = 'id',
     tokenize = "unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'"

@@ -126,7 +126,7 @@ pub(crate) fn search(
             lexical.push((candidate, scored));
         }
     }
-    matches.refine(connection, &mut lexical, tuning)?;
+    matches.refine(connection, &mut lexical, &languages, tuning)?;
 
     let (mut dense, mut average_similarity) = (Vec::new(), 0.0);
     if query.channels.dense
@@ -191,14 +191,15 @@ pub(crate) fn search(
             average: average_similarity,
             threshold,
         });
-    let mut found = ranking.found;
+    let found = ranking.found;
     let authors = found.iter().filter_map(|found| found.item.author());
     let speaker = Speaker::named(&query.text, authors, &languages);
     let is_by_other = |item: &Item| {
         let speaker = speaker.as_ref();
         speaker.is_some_and(|speaker| speaker.is_other(item.author()))
     };
-    found.retain_mut(|found| {
+    let mut passing = Vec::with_capacity(found.len());
+    for mut found in found {
         let evidence = match &found.item {
             Item::Passage(passage) => evidence_of(passage),
             Item::Entity(_) => None,
@@ -210,11 +211,14 @@ pub(crate) fn search(
             let is_by_other = is_by_other(&found.item);
             found.scores.confidence = Some(confidence(evidence, similarity, scale, is_by_other));
         }
-        gate.lets_through(found, evidence)
-            && query
-                .min_confidence
-                .is_none_or(|min| found.scores.confidence.is_some_and(|found| found >= min))
-    });
+        let is_sure = query
+            .min_confidence
+            .is_none_or(|min| found.scores.confidence.is_some_and(|found| found >= min));
+        if is_sure && gate.lets_through(connection, &found, evidence)? {
+            passing.push(found);
+        }
+    }
+    let mut found = passing;
     if query.channels.recency {
         add_recency(&mut found, &query.fusion);
     }
@@ -264,6 +268,8 @@ pub(crate) fn search(
 struct Gate<'a> {
     mode: Mode,
     min_evidence: f64,
+    /// The same for a short passage with several terms, where that is less.
+    short: Option<f64>,
     min_terms: u32,
     min_similarity: Option<f64>,
     tuning: &'a Tuning,
@@ -288,6 +294,8 @@ impl<'a> Gate<'a> {
         Ok(Self {
             mode: query.mode,
             min_evidence: query.min_evidence.unwrap_or(evidence),
+            short: Some(tuning.inject_gate_short)
+                .filter(|_| query.mode == Mode::Inject && query.min_evidence.is_none()),
             min_terms: match query.min_evidence {
                 Some(_) => 1,
                 None => u32::try_from(terms).unwrap_or(u32::MAX),
@@ -299,13 +307,26 @@ impl<'a> Gate<'a> {
 
     /// The least evidence that makes a difference to any passage.
     fn lowest_evidence(&self) -> f64 {
-        self.min_evidence.min(self.tuning.ask_gate)
+        self.min_evidence
+            .min(self.tuning.ask_gate)
+            .min(self.short.unwrap_or(f64::INFINITY))
     }
 
-    fn lets_through(&self, found: &Found, evidence: Option<Evidence>) -> bool {
-        let has_words = evidence.is_some_and(|evidence| {
-            evidence.share >= self.min_evidence && evidence.terms >= self.min_terms
-        });
+    fn lets_through(
+        &self,
+        connection: &Connection,
+        found: &Found,
+        evidence: Option<Evidence>,
+    ) -> Result<bool> {
+        let has_words = match evidence {
+            Some(Evidence { share, terms }) if terms >= self.min_terms => {
+                share >= self.min_evidence
+                    || self.short.is_some_and(|short| share >= short)
+                        && terms > 1
+                        && self.is_short(connection, found)?
+            }
+            _ => false,
+        };
         let is_similar = found
             .scores
             .similarity
@@ -315,7 +336,14 @@ impl<'a> Gate<'a> {
             && (matches!(found.item, Item::Entity(_))
                 || self.mode == Mode::Ask
                 || evidence.is_some_and(|evidence| evidence.share >= self.tuning.ask_gate));
-        has_words || is_similar || from_graph
+        Ok(has_words || is_similar || from_graph)
+    }
+
+    fn is_short(&self, connection: &Connection, found: &Found) -> Result<bool> {
+        let Item::Passage(passage) = &found.item else {
+            return Ok(false);
+        };
+        Ok(lexical::words(connection, passage.id)? <= self.tuning.short_passage)
     }
 }
 

@@ -12,12 +12,12 @@ use super::meta;
 use crate::Result;
 
 /// Writes the entries of the passages with the numbers from `?2` to `?3` of the source `?1`.
-const INSERT_ENTRIES: &str = "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints) \
-     SELECT id, title, heading, body, exact, author, hints FROM passage_index \
+const INSERT_ENTRIES: &str = "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints, ends) \
+     SELECT id, title, heading, body, exact, author, hints, ends FROM passage_index \
      WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
 /// Removes the same entries, for which the rows they were made from have to be unchanged.
-const REMOVE_ENTRIES: &str = "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints) \
-     SELECT 'delete', id, title, heading, body, exact, author, hints FROM passage_index \
+const REMOVE_ENTRIES: &str = "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints, ends) \
+     SELECT 'delete', id, title, heading, body, exact, author, hints, ends FROM passage_index \
      WHERE id IN (SELECT id FROM passages WHERE source_id = ?1 AND n BETWEEN ?2 AND ?3)";
 
 pub(crate) struct NewPassage<'a> {
@@ -46,8 +46,8 @@ pub(crate) fn insert(connection: &Connection, passage: &NewPassage<'_>) -> Resul
     let id = connection.last_insert_rowid();
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints) \
-             SELECT id, title, heading, body, exact, author, hints FROM passage_index WHERE id = ?1",
+            "INSERT INTO passages_fts (rowid, title, heading, body, exact, author, hints, ends) \
+             SELECT id, title, heading, body, exact, author, hints, ends FROM passage_index WHERE id = ?1",
         )?
         .execute([id])?;
     connection
@@ -74,8 +74,8 @@ impl std::ops::AddAssign for Removed {
 pub(crate) fn delete(connection: &Connection, id: i64) -> Result<Removed> {
     connection
         .prepare_cached(
-            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints) \
-             SELECT 'delete', id, title, heading, body, exact, author, hints FROM passage_index WHERE id = ?1",
+            "INSERT INTO passages_fts (passages_fts, rowid, title, heading, body, exact, author, hints, ends) \
+             SELECT 'delete', id, title, heading, body, exact, author, hints, ends FROM passage_index WHERE id = ?1",
         )?
         .execute([id])?;
     // The entry of the first piece was the only one with them.
@@ -139,19 +139,21 @@ pub(crate) struct Totals {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tokens {
     pub(crate) all: u64,
-    /// Without the hints, which are no part of the length of a text.
+    /// Without the hints and the second entries of long words, which are no part of the length of a text.
     pub(crate) text: u64,
 }
 
+/// Title, heading, body, identifiers and author.
+const TEXT_COLUMNS: usize = 5;
+
 impl Tokens {
-    /// From one number for each column. The last one has the hints.
-    fn read(columns: impl Iterator<Item = u64>) -> Self {
-        let mut tokens = Self::default();
-        for column in columns {
-            tokens.text = tokens.all;
-            tokens.all += column;
+    /// From one number for each column.
+    fn read(mut columns: impl Iterator<Item = u64>) -> Self {
+        let text = columns.by_ref().take(TEXT_COLUMNS).sum();
+        Self {
+            text,
+            all: text + columns.sum::<u64>(),
         }
-        tokens
     }
 
     /// Of a passage, from its row in the FTS5 table `passages_fts_docsize`.

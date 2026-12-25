@@ -11,6 +11,7 @@ mod locomo;
 mod longmemeval;
 mod memory;
 mod metrics;
+mod multilingual;
 mod provenance;
 mod report;
 mod run;
@@ -83,6 +84,18 @@ enum Command {
         /// Settings to look at instead of the defaults of the library.
         #[arg(long)]
         settings: Option<PathBuf>,
+    },
+    /// Measure the notes in German, Spanish and French: by words and with hints.
+    Languages {
+        /// Settings instead of the defaults of the library.
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        /// Which of the questions; settings are chosen on the first half.
+        #[arg(long, default_value = "all")]
+        part: multilingual::Part,
+        /// Print every question with what came first, in this mode.
+        #[arg(long, value_parser = ["ask", "inject"])]
+        show: Option<String>,
     },
     /// Measure ingest, search and file size on generated text.
     Speed {
@@ -239,6 +252,11 @@ fn main() -> Result<()> {
             println!("results in {}", folder.display());
             Ok(())
         }
+        Command::Languages {
+            settings,
+            part,
+            show,
+        } => languages(&read_settings(settings)?, part, show.as_deref()),
         Command::Speed { passages, rerank } => {
             let reranker = rerank.then(|| Reranker::load(&cli.cache)).transpose()?;
             let folder = speed::run(&passages, reranker.as_ref(), &cli.output)?;
@@ -294,6 +312,24 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn languages(settings: &Settings, part: multilingual::Part, show: Option<&str>) -> Result<()> {
+    let show = show.map(|mode| match mode {
+        "inject" => memoryd::Mode::Inject,
+        _ => memoryd::Mode::Ask,
+    });
+    for language in multilingual::LANGUAGES {
+        println!("\n{}\n\n{}", language.code(), multilingual::HEADER);
+        let corpus = multilingual::Corpus::load(Path::new(FIXTURES), language, settings)?;
+        let measured = corpus.measure(settings, part, show)?;
+        println!("{}", multilingual::line("words", &measured));
+        if corpus.add_hints()? {
+            let measured = corpus.measure(settings, part, show)?;
+            println!("{}", multilingual::line("words and hints", &measured));
+        }
+    }
+    Ok(())
 }
 
 fn fetch(cache: &Path, what: &[Source]) -> Result<()> {

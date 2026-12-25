@@ -47,7 +47,7 @@ use rusqlite::{Connection, params};
 use super::candidates::{Candidate, Scored};
 use crate::db::index::{self, Tokens};
 use crate::sources::Scope;
-use crate::text::{Term, index_words, query_terms};
+use crate::text::{Exact, Matching, Term, Variant, index_words, query_terms};
 use crate::{Language, Result, SourceKind, Tuning};
 
 /// The parameters that are compiled into the `bm25()` of FTS5.
@@ -95,7 +95,8 @@ pub(super) struct Matches {
     common: TermSet,
     /// Weight that makes an evidence of 1.
     asked: f64,
-    prefix_weight: f64,
+    /// What a longer word counts.
+    longer_weight: f64,
 }
 
 impl Matches {
@@ -108,14 +109,21 @@ impl Matches {
         needed: f64,
         tuning: &Tuning,
     ) -> Result<Self> {
-        let scoring = Scoring::new(connection, tuning)?;
-        let terms = query_terms(text, languages, tuning.min_prefix_chars);
+        let scoring = Scoring::new(connection, languages, tuning)?;
+        let terms = query_terms(
+            text,
+            languages,
+            Matching {
+                min_prefix_chars: tuning.min_prefix_chars,
+                min_part_chars: tuning.min_part_chars,
+            },
+        );
         let selected = scoring.select(connection, terms)?;
         if scoring.best_evidence(&selected) < needed {
             return Ok(Self::default());
         }
         let mut matches = Self {
-            prefix_weight: tuning.prefix_weight,
+            longer_weight: scoring.longer_weight,
             ..Self::default()
         };
         for (index, (_, term)) in selected.terms.into_iter().enumerate() {
@@ -188,9 +196,10 @@ impl Matches {
         &self,
         connection: &Connection,
         best: &mut [(Rc<Candidate>, Scored)],
+        languages: &[Language],
         tuning: &Tuning,
     ) -> Result<()> {
-        let scoring = Scoring::new(connection, tuning)?;
+        let scoring = Scoring::new(connection, languages, tuning)?;
         for (candidate, scored) in &mut *best {
             if candidate.kind != SourceKind::Conversation {
                 continue;
@@ -250,7 +259,7 @@ impl Matches {
         if terms == 0 {
             return None;
         }
-        let weight = self.weight(exact) + self.prefix_weight * self.weight(longer);
+        let weight = self.weight(exact) + self.longer_weight * self.weight(longer);
         Some(Evidence {
             share: (weight / self.asked).min(1.0),
             terms,
@@ -285,6 +294,8 @@ struct Scoring<'a> {
     average_length: f64,
     /// Size of the store for the evidence.
     collection: f64,
+    /// What a match counts that is not the word itself but one it starts or ends.
+    longer_weight: f64,
     tuning: &'a Tuning,
 }
 
@@ -313,7 +324,7 @@ struct Frequency {
 }
 
 impl<'a> Scoring<'a> {
-    fn new(connection: &Connection, tuning: &'a Tuning) -> Result<Self> {
+    fn new(connection: &Connection, languages: &[Language], tuning: &'a Tuning) -> Result<Self> {
         let totals = index::totals(connection)?;
         let average = |tokens: u64| tokens as f64 / totals.passages.max(1) as f64;
         Ok(Self {
@@ -322,6 +333,11 @@ impl<'a> Scoring<'a> {
             // A store can have passages with nothing but hints.
             average_length: average(totals.tokens.text).max(1.0),
             collection: totals.passages.max(tuning.min_collection) as f64,
+            longer_weight: if languages.iter().any(|language| language.joins_words()) {
+                tuning.part_weight
+            } else {
+                tuning.prefix_weight
+            },
             tuning,
         })
     }
@@ -342,7 +358,8 @@ impl<'a> Scoring<'a> {
         let enough = (common as i64).max(cheap).saturating_add(1);
         let mut unknown = 0;
         let mut counted = Vec::with_capacity(terms.len());
-        for term in terms {
+        for mut term in terms {
+            keep_one_split(connection, &mut term)?;
             match count(connection, &term, enough)? {
                 0 => unknown += 1,
                 matches => counted.push((matches, term)),
@@ -412,6 +429,9 @@ impl<'a> Scoring<'a> {
         scored: bool,
     ) -> Result<Vec<Frequency>> {
         let mut all = Vec::new();
+        if let Some(both) = term.splits.first() {
+            all = self.matches_of_both(connection, &both_expression(both))?;
+        }
         for variant in &term.variants {
             let expression = variant.expression();
             let mut found = if scored {
@@ -427,12 +447,16 @@ impl<'a> Scoring<'a> {
                 let passages = passages_with(connection, &expression)?;
                 passages.into_iter().map(mention).collect()
             };
-            if let Some(expression) = variant.exact_expression() {
-                self.discount_longer_words(connection, &expression, &mut found)?;
+            match variant.exact() {
+                Exact::All => {}
+                Exact::Of(expression) => {
+                    self.discount_longer_words(connection, &expression, &mut found)?;
+                }
+                Exact::None => found.iter_mut().for_each(|found| self.discount(found)),
             }
             all.append(&mut found);
         }
-        if term.variants.len() > 1 {
+        if term.variants.len() + term.splits.len() > 1 {
             all.sort_by_key(|found| (found.passage, Reverse(found.exact)));
             all.dedup_by(|later, best| {
                 let is_same = later.passage == best.passage;
@@ -487,6 +511,39 @@ impl<'a> Scoring<'a> {
             .collect())
     }
 
+    /// Passages that have both parts of a compound of the query, which counts like a longer word that is said once.
+    fn matches_of_both(&self, connection: &Connection, expression: &str) -> Result<Vec<Frequency>> {
+        let mut statement = connection.prepare_cached(
+            "SELECT f.rowid, p.source_id, d.sz \
+             FROM passages_fts f CROSS JOIN passages_fts_docsize d ON d.id = f.rowid \
+             CROSS JOIN passages p ON p.id = f.rowid \
+             WHERE passages_fts MATCH ?1 ORDER BY f.rowid",
+        )?;
+        let mut rows = statement.query([expression])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let sizes = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
+            let length = Tokens::of_passage(sizes).text as f64 / self.average_length;
+            let mut frequency = Frequency {
+                passage: row.get(0)?,
+                source: row.get(1)?,
+                mentions: 1.0,
+                frequency: self.saturated(1.0, length),
+                exact: true,
+            };
+            self.discount(&mut frequency);
+            found.push(frequency);
+        }
+        Ok(found)
+    }
+
+    /// Lowers a match that is not the word itself.
+    fn discount(&self, found: &mut Frequency) {
+        found.exact = false;
+        found.frequency *= self.longer_weight;
+        found.mentions *= self.longer_weight;
+    }
+
     /// Lowers the matches that `expression`, the stem on its own, does not have.
     fn discount_longer_words(
         &self,
@@ -504,9 +561,7 @@ impl<'a> Scoring<'a> {
         for found in found {
             while exact.next_if(|passage| *passage < found.passage).is_some() {}
             if exact.peek() != Some(&found.passage) {
-                found.exact = false;
-                found.frequency *= self.tuning.prefix_weight;
-                found.mentions *= self.tuning.prefix_weight;
+                self.discount(found);
             }
         }
         Ok(())
@@ -571,6 +626,15 @@ fn pieces(connection: &Connection, source: i64, n: u32) -> Result<Vec<Piece>> {
     Ok(pieces)
 }
 
+/// How many words a passage has.
+pub(super) fn words(connection: &Connection, passage: i64) -> Result<u64> {
+    let mut statement =
+        connection.prepare_cached("SELECT sz FROM passages_fts_docsize WHERE id = ?1")?;
+    Ok(statement.query_row([passage], |row| {
+        Ok(Tokens::of_passage(row.get_ref(0)?.as_blob()?).text)
+    })?)
+}
+
 fn passages_with(connection: &Connection, expression: &str) -> Result<Vec<i64>> {
     let passages = connection
         .prepare_cached(
@@ -583,10 +647,28 @@ fn passages_with(connection: &Connection, expression: &str) -> Result<Vec<i64>> 
 
 /// Number of passages with a term, but no more than `enough` for each variant.
 fn count(connection: &Connection, term: &Term, enough: i64) -> Result<i64> {
-    let variants = term.variants.iter();
+    let variants = term.variants.iter().map(Variant::expression);
     variants
-        .map(|variant| count_expression(connection, &variant.expression(), enough))
+        .chain(term.splits.iter().map(both_expression))
+        .map(|expression| count_expression(connection, &expression, enough))
         .sum()
+}
+
+fn both_expression([first, second]: &[Variant; 2]) -> String {
+    format!("{} AND {}", first.expression(), second.expression())
+}
+
+/// Takes a compound of the query apart where the store has a passage with both sides, and nowhere else.
+fn keep_one_split(connection: &Connection, term: &mut Term) -> Result<()> {
+    let mut kept = None;
+    for split in std::mem::take(&mut term.splits) {
+        if count_expression(connection, &both_expression(&split), 1)? > 0 {
+            kept = Some(split);
+            break;
+        }
+    }
+    term.splits.extend(kept);
+    Ok(())
 }
 
 fn count_expression(connection: &Connection, expression: &str, enough: i64) -> Result<i64> {
@@ -607,6 +689,7 @@ mod tests {
             fts5_length: 100.0,
             average_length: 100.0,
             collection: passages,
+            longer_weight: tuning.prefix_weight,
             tuning,
         }
     }

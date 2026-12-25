@@ -1,0 +1,38 @@
+{"target": {"item": "doc:wohnung/mietvertrag#0"}, "text": "Miete, Wohnung kündigen, Kündigung, Haustier halten, Hund, Katze, Mietwohnung, Kaution"}
+{"target": {"item": "doc:wohnung/heizung#0"}, "text": "Heizung warten, Störung beheben, Druck im Wasser, Fehlercode"}
+{"target": {"item": "doc:wohnung/schluessel#0"}, "text": "Zweitschlüssel, Notfall, ausgesperrt, Schlüssel für den Keller, Nachbarin"}
+{"target": {"item": "doc:wohnung/muell#0"}, "text": "Müllabfuhr, Altpapier abholen, altes Sofa loswerden, Möbel entsorgen, Biomüll"}
+{"target": {"item": "doc:wohnung/umzug#0"}, "text": "umgezogen, neue Adresse, Post nachsenden, Lieferwagen, ummelden"}
+{"target": {"item": "doc:familie/geburtstage#0"}, "text": "runder Geburtstag, feiern, Feier, Restaurant, Oma"}
+{"target": {"item": "doc:familie/impfungen#0"}, "text": "geimpft, Impfung gegen Masern, Ärztin der Kinder, Kinderarzt"}
+{"target": {"item": "doc:familie/kita#0"}, "text": "Tochter abholen, Kindergarten, was mitnehmen, Packliste"}
+{"target": {"item": "doc:familie/katze#0"}, "text": "Katze, Medizin, Medikament, verreist, kümmern, Tierarzt, Katzensitter"}
+{"target": {"item": "doc:gesundheit/allergien#0"}, "text": "Allergie, Nüsse, allergisch, Adrenalin, Notfall"}
+{"target": {"item": "doc:gesundheit/zahnarzt#0"}, "text": "Zahnkrone, selbst bezahlt, Reinigung der Zähne, Kasse übernimmt"}
+{"target": {"item": "doc:gesundheit/laufen#0"}, "text": "Marathon, trainieren, Laufschuhe kaufen, Wettkampf"}
+{"target": {"item": "doc:finanzen/steuer#0"}, "text": "Steuer, Unterlagen fehlen, Finanzamt, Homeoffice absetzen"}
+{"target": {"item": "doc:finanzen/versicherungen#0"}, "text": "Hausratversicherung, Haftpflichtversicherung, kaputt gemacht, Schaden, Beitrag"}
+{"target": {"item": "doc:finanzen/sparen#0"}, "text": "sparen, Geld zurücklegen, monatlich, Badezimmer, Sparrate"}
+{"target": {"item": "doc:finanzen/abos#0"}, "text": "abbestellen, kündigen, Streaming, Zeitungsabo"}
+{"target": {"item": "doc:kueche/roggenbrot#0"}, "text": "Brot backen, Temperatur, Mehl, Backofen, Rezept"}
+{"target": {"item": "doc:kueche/linseneintopf#0"}, "text": "Linsensuppe, Linsen einweichen, fade, würzen, Rezept"}
+{"target": {"item": "doc:kueche/gaeste#0"}, "text": "Freunde, kein Fleisch, Vegetarier, Besuch, kochen für viele Personen"}
+{"target": {"item": "doc:garten/beete#0"}, "text": "Tomatenpflanzen, gießen, Schneckenplage, Garten, Gemüse"}
+{"target": {"item": "doc:garten/apfelbaum#0"}, "text": "Baum schneiden, Obstbaum, Baumschnitt, Raupen"}
+{"target": {"item": "doc:reise/daenemark#0"}, "text": "Urlaub im Sommer, Rest zahlen, Zwischenstopp, Norden, Meer, reisekrank"}
+{"target": {"item": "doc:reise/pass#0"}, "text": "Ausweis, Reisepass beantragen, Passfoto, wie lange dauert, fertig"}
+{"target": {"item": "doc:auto/kombi#0"}, "text": "Auto, TÜV, Reifen für den Winter, Bremsen, Werkstatt, eingelagert"}
+{"target": {"item": "doc:arbeit/projekt-kranich#0"}, "text": "Start, Plattform für Fähren, zuständig, Termin, Release"}
+{"target": {"item": "doc:arbeit/zahlungen#0"}, "text": "Zahlung fehlgeschlagen, wiederholen, Rückzahlung, zustimmen, Lastschrift"}
+{"target": {"item": "doc:arbeit/datensicherung#0"}, "text": "Backup, Backups aufheben, wiederherstellen, Restore"}
+{"target": {"item": "doc:arbeit/bereitschaft#0"}, "text": "Notdienst, Schichtwechsel, On-Call"}
+{"target": {"item": "doc:arbeit/barrierefreiheit#0"}, "text": "Mängel offen, Accessibility, Screenreader"}
+{"target": {"item": "doc:arbeit/buero#0"}, "text": "Besucher, Internet, Passwort, Gäste-WLAN, Meeting"}
+{"target": {"item": "doc:arbeit/dienstreise#0"}, "text": "Spesen, Dienstreise abrechnen, Belege einreichen, Bahnticket"}
+{"target": {"item": "doc:verein/chor#0"}, "text": "singen, Probe, Kirche, Konzert zu Weihnachten, Verein"}
+{"target": {"item": "doc:technik/router#0"}, "text": "Internet ausgefallen, WLAN, kein Netz, Router neu starten"}
+{"target": {"item": "doc:technik/drucker#0"}, "text": "Patrone, Toner passt, doppelseitig, Papier klemmt"}
+{"target": {"item": "turn:chat/baeder#2"}, "text": "Preis, Angebot vom Fliesenleger, Kosten für das Bad, verlangt"}
+{"target": {"item": "turn:chat/fahrrad#0"}, "text": "Fahrrad geklaut, Diebstahl"}
+{"target": {"item": "turn:chat/kranich#0"}, "text": "macht nicht mit, Absage, Reederei"}
+{"target": {"item": "turn:chat/oma#0"}, "text": "Sturz, verletzt, Unfall, Handgelenk"}

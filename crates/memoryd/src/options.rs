@@ -127,9 +127,17 @@ pub struct Tuning {
     /// A stem with at least this many characters also matches longer words that start with it. Shorter stems must match
     /// a whole word, because `car` as a prefix would also find `carbon`. `None` turns prefixes off.
     pub min_prefix_chars: Option<usize>,
+    /// In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+    /// Swedish, a word with at least this many characters is also found as the first or the last part of a longer one, and
+    /// a compound of the query as two words. `None` turns it off.
+    pub min_part_chars: Option<usize>,
     /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
     /// Applies to its rank and to its evidence.
     pub prefix_weight: f64,
+    /// The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
+    /// which says more about the word it starts or ends with. Below [`inject_gate`](Self::inject_gate), so that a part of
+    /// a word alone brings nothing up that nobody asked for.
+    pub part_weight: f64,
     /// The evidence in a store with fewer passages is worked out as if it had this many. Without it a word that is in most memories of a new
     /// store, such as the name of the only user, would weigh nothing, and a question with that name and a word nobody
     /// has written yet would find nothing.
@@ -143,6 +151,11 @@ pub struct Tuning {
     pub ask_gate: f64,
     /// The same threshold for [`Mode::Inject`](crate::Mode::Inject).
     pub inject_gate: f64,
+    /// The threshold for a short passage that has at least two terms of the query. A long one has some of the words of any
+    /// question by chance, a short one hardly.
+    pub inject_gate_short: f64,
+    /// How many words a passage has at most to be a short one.
+    pub short_passage: u64,
     /// How many different terms of the query a passage must contain in [`Mode::Inject`](crate::Mode::Inject). The default
     /// is 1, because the gate already keeps out unrelated questions and 2 loses answers to short ones. Raise it where
     /// messages of a single word reach the search and should not bring anything up.
@@ -181,11 +194,15 @@ impl Default for Tuning {
             max_query_terms: 12,
             max_matches: 200_000,
             min_prefix_chars: Some(6),
+            min_part_chars: Some(4),
             prefix_weight: 0.5,
+            part_weight: 0.7,
             min_collection: 1000,
             evidence_terms: 6,
             ask_gate: 0.15,
             inject_gate: 0.75,
+            inject_gate_short: 0.6,
+            short_passage: 60,
             inject_min_terms: 1,
             ask_similarity: None,
             inject_similarity: None,
@@ -232,17 +249,14 @@ impl Tuning {
                 "must be a number and not negative",
             ));
         }
-        if !(0.0..=1.0).contains(&self.prefix_weight) {
-            return Err(Error::invalid(
-                "tuning.prefix_weight",
-                "must be between 0 and 1",
-            ));
-        }
-        if !(0.0..=1.0).contains(&self.other_speakers) {
-            return Err(Error::invalid(
-                "tuning.other_speakers",
-                "must be between 0 and 1",
-            ));
+        for (field, share) in [
+            ("tuning.prefix_weight", self.prefix_weight),
+            ("tuning.part_weight", self.part_weight),
+            ("tuning.other_speakers", self.other_speakers),
+        ] {
+            if !(0.0..=1.0).contains(&share) {
+                return Err(Error::invalid(field, "must be between 0 and 1"));
+            }
         }
         if self.common_term_share.is_nan() {
             return Err(Error::invalid(
@@ -253,6 +267,7 @@ impl Tuning {
         for (field, gate) in [
             ("tuning.ask_gate", Some(self.ask_gate)),
             ("tuning.inject_gate", Some(self.inject_gate)),
+            ("tuning.inject_gate_short", Some(self.inject_gate_short)),
             ("tuning.ask_similarity", self.ask_similarity),
             ("tuning.inject_similarity", self.inject_similarity),
         ] {
