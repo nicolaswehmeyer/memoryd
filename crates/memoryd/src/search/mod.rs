@@ -146,7 +146,11 @@ pub(crate) fn search(
         _ if is_typed => {
             let mut found = Vec::new();
             for reading in &mut readings {
-                found.append(&mut typeahead::find(reading, query)?);
+                found.append(&mut typeahead::find(
+                    reading,
+                    query,
+                    volumes[reading.index].name,
+                )?);
             }
             // Stable, like the order by score that follows.
             found.sort_by_key(|found| std::cmp::Reverse(found.item.time()));

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::compound::{self, Side};
-use super::fold::fold;
+use super::fold::{fold, other_spelling};
 use super::token::{TokenKind, identifiers as identifiers_of, tokens};
 use super::{Language, is_stop_word, joining, pairs, stems};
 
@@ -201,13 +201,24 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
                     min.is_some_and(|min| word.chars().count() >= min)
                 };
                 let mut variants = Vec::new();
-                stems(&token.text, languages, |stem| {
-                    let is_long = is_long(stem, matching.min_prefix_chars);
-                    variants.push(Variant::Words {
-                        words: stem.to_owned(),
-                        reach: if is_long { Reach::Stem } else { Reach::Whole },
+                let mut add_stems = |word: &str| {
+                    stems(word, languages, |stem| {
+                        let is_long = is_long(stem, matching.min_prefix_chars);
+                        let variant = Variant::Words {
+                            words: stem.to_owned(),
+                            reach: if is_long { Reach::Stem } else { Reach::Whole },
+                        };
+                        if !variants.contains(&variant) {
+                            variants.push(variant);
+                        }
                     });
-                });
+                };
+                add_stems(&token.text);
+                if languages.contains(&Language::German)
+                    && let Some(other) = other_spelling(&text[token.start..token.end], &token.text)
+                {
+                    add_stems(&other);
+                }
                 if is_stop_word(&token.text, languages) {
                     add(&mut stop_words, variants);
                     continue;

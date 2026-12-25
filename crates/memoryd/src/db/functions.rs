@@ -32,6 +32,9 @@ pub(super) fn register(connection: &Connection) -> rusqlite::Result<()> {
             argument(context, 2)?,
         ]))
     })?;
+    connection.create_scalar_function("memoryd_title", 1, flags, |context| {
+        Ok(text::index_title(argument(context, 0)?))
+    })?;
     connection.create_scalar_function("memoryd_ends", 4, flags, |context| {
         let languages = meta::parse_languages(argument(context, 3)?);
         let texts = [

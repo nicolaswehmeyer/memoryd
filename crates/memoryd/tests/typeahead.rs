@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{Fixture, day, document, references, store, time, turn};
+use common::{Fixture, day, document, references, store, store_with, time, turn};
 use memoryd::{
-    Conversation, Error, Federation, Filter, ItemKind, Mode, Options, Query, Store, Turn,
+    Conversation, Error, Federation, Filter, ItemKind, Language, Mode, Options, Query, Store, Turn,
 };
 use proptest::prelude::*;
 
@@ -70,11 +70,119 @@ fn titles_come_first_then_whole_words_then_what_is_newer() {
     let fixture = filled();
     assert_eq!(
         find(&fixture, "kitchen"),
-        ["doc:other#0", "doc:old#0", "doc:new#0", "turn:chat#0"]
+        ["doc:old#0", "doc:other#0", "doc:new#0", "turn:chat#0"]
     );
     assert_eq!(find(&fixture, "kit")[..2], ["doc:other#0", "doc:old#0"]);
     let hits = fixture.store.search(typed("renov").limit(1)).unwrap();
     assert_eq!(hits[0].title.as_deref(), Some("Renovation"));
+}
+
+/// Newer titles that start the same are many, and still not in front of the one that was typed.
+#[test]
+fn a_whole_title_is_never_hidden_by_longer_ones() {
+    let fixture = store();
+    let s = &fixture.store;
+    s.set_typeahead(true).unwrap();
+    let mut notes = vec![
+        document("exact", "Harbour", "About the port."),
+        document("word", "The harbour fair", "About the fair."),
+        document("text", "", "A note on the harbour."),
+    ];
+    for n in 0..260 {
+        let title = format!("Harbourside market {n}");
+        notes.push(document(&format!("market{n}"), &title, "Stalls."));
+        let title = format!("Harbour log {n}");
+        notes.push(document(&format!("log{n}"), &title, "Tides.").collection("logs"));
+    }
+    s.put_documents(&notes).unwrap();
+    for limit in [1, 10, 200, 1000] {
+        let hits = s.search(typed("harbour").limit(limit).no_budget()).unwrap();
+        assert_eq!(hits[0].reference.to_string(), "doc:exact#0", "{limit}");
+    }
+    let hits = s.search(typed("harbour").limit(1000).no_budget()).unwrap();
+    let ids = references(&hits);
+    let place = |id: &str| ids.iter().position(|known| known == id).unwrap();
+    assert!(place("doc:word#0") < place("doc:market259#0"));
+    assert!(place("doc:text#0") > place("doc:market259#0"));
+    // Nor by titles that a filter keeps out.
+    let logs = Filter::default().collections(["logs"]);
+    let hits = s.search(typed("harbour").filter(logs)).unwrap();
+    assert!(
+        hits.iter()
+            .all(|hit| hit.reference.to_string().starts_with("doc:log"))
+    );
+    assert!(!hits.is_empty());
+}
+
+#[test]
+fn a_title_stands_for_its_turns() {
+    let fixture = store();
+    let s = &fixture.store;
+    s.set_typeahead(true).unwrap();
+    let texts = ["Who comes?", "The ferry is full.", "I do.", "So do I."];
+    let turns: Vec<Turn> = (1..5)
+        .map(|n| turn("user", day(n), texts[n as usize - 1]))
+        .collect();
+    s.put_turns(
+        Conversation::new("trip").title("Ferry to the island"),
+        &turns,
+    )
+    .unwrap();
+    // Its last turn, and the one that says the word itself.
+    assert_eq!(find(&fixture, "ferry"), ["turn:trip#3", "turn:trip#1"]);
+    // Words of the title and of a turn together.
+    assert_eq!(find(&fixture, "island full"), ["turn:trip#1"]);
+    // The last one that the filter lets through.
+    let early = Filter::default().before(day(2));
+    let hits = s.search(typed("ferry").filter(early)).unwrap();
+    assert_eq!(references(&hits), ["turn:trip#0"]);
+}
+
+#[test]
+fn letters_digits_and_signs_can_be_words() {
+    let fixture = store_with(Options::default().languages([Language::English, Language::German]));
+    let s = &fixture.store;
+    s.set_typeahead(true).unwrap();
+    for (id, text) in [
+        ("b", "Plan B needs a second key."),
+        ("best", "The best plan is a short one."),
+        ("cpp", "The parser is written in C++, the tests are not."),
+        ("cs", "The editor is written in C#."),
+        ("c", "The kernel is written in C."),
+        ("seven", "Gate 7 is closed."),
+        ("de", "Die Müllabfuhr kommt."),
+        ("ascii", "Der Ofen ist fuer die Kueche."),
+    ] {
+        s.put_document(&document(id, "", text)).unwrap();
+    }
+    // The letter is not needed while it is the last one, but what has it comes first.
+    assert_eq!(find(&fixture, "plan b"), ["doc:b#0", "doc:best#0"]);
+    assert_eq!(find(&fixture, "plan b key"), ["doc:b#0"]);
+    assert_eq!(find(&fixture, "C++"), ["doc:cpp#0"]);
+    assert_eq!(find(&fixture, "written c#"), ["doc:cs#0"]);
+    assert_eq!(find(&fixture, "written c").len(), 3);
+    assert_eq!(find(&fixture, "gate 7"), ["doc:seven#0"]);
+    assert_eq!(find(&fixture, "7"), ["doc:seven#0"]);
+    // In a store with German an umlaut can be typed as two letters, and is found where it is written like that.
+    for typed in ["muell", "müll", "mull"] {
+        assert_eq!(find(&fixture, typed), ["doc:de#0"], "{typed}");
+    }
+    assert_eq!(find(&fixture, "küche"), ["doc:ascii#0"]);
+    assert_eq!(fixture.references("Kueche"), ["doc:ascii#0"]);
+    assert_eq!(fixture.references("Küche"), ["doc:ascii#0"]);
+}
+
+#[test]
+fn a_store_without_the_index_is_named() {
+    let (first, second) = (filled(), store());
+    let stores = Federation::new()
+        .store("first", &first.store)
+        .store("second", &second.store);
+    let error = stores.search(typed("kitchen")).unwrap_err();
+    assert!(
+        error.to_string().contains("\"second\" has no index"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -162,8 +270,8 @@ fn several_stores_give_one_list() {
     assert_eq!(
         references(&hits),
         [
-            "doc:other#0",
             "doc:old#0",
+            "doc:other#0",
             "doc:x#0",
             "doc:new#0",
             "turn:chat#0"
@@ -206,9 +314,16 @@ proptest! {
                     expected.push(format!("doc:{}", source.id));
                 }
             } else {
-                for stored in s.turns(&source.id).unwrap() {
+                let turns = s.turns(&source.id).unwrap();
+                let count = turns.len();
+                for (n, stored) in turns.into_iter().enumerate() {
                     let author = stored.turn.author.unwrap_or_default();
-                    if has_all(&format!("{title} {author} {}", stored.turn.text)) {
+                    let own = format!("{author} {}", stored.turn.text);
+                    // A title with all the words stands for the turns that do not have them.
+                    if has_all(&own)
+                        || (has_all(&title) && n + 1 == count)
+                        || (!has_all(&title) && has_all(&format!("{title} {own}")))
+                    {
                         expected.push(stored.reference.to_string());
                     }
                 }

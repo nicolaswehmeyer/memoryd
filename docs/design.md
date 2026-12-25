@@ -307,9 +307,10 @@ is not covered by the promise of semantic versioning.
 
 ### While somebody types
 
-`Mode::Typeahead` is another kind of search: every word of the query is the start of one, and a hit has them all. Titles
-come first, then passages with more of the words in full, then newer ones. It reads an index of its own, looks at the
-matches stored last, and uses neither stems nor hints, vectors, channels or thresholds.
+`Mode::Typeahead` is another kind of search: every word of the query is the start of one, and a hit has them all. A
+title that is just what was typed comes first, then other titles, then passages, those with more of the words in full
+before the others and newer ones before older ones. It reads an index of its own, looks at the matches of each kind that
+were stored last, and uses neither stems nor hints, vectors, channels or thresholds.
 
 ### Several stores
 

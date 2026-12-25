@@ -39,13 +39,21 @@ Mode: TypeAlias = Literal["ask", "inject", "typeahead"]
 strict, for context nobody asked for: words in common that make up most of the query, or of its rarest words when
 it is long.
 
-``"typeahead"`` is for somebody who is typing. Every word of the query is the start of a word, and a hit has them all, in
-its text, its title or its author. A single letter at the end is ignored. Words are compared as they are written, without
-stems and hints. Titles come first, then passages with more of the words in full, and newer ones before older ones. A
-title is shown with the start of its document or the last turn of its conversation. Only the matches stored last are
-looked at, a few hundred of them, so that a store of any size answers at once. Vectors, channels, fusion and thresholds
-have no effect; filters, limits and :attr:`Query.recent` do. Set :attr:`Query.per_source` to 1 for one hit per source. It
-needs an index that a store has only on request, see :meth:`Store.set_typeahead`.
+``"typeahead"`` is for somebody who is typing. Every word of the query is the start of a word, and a hit has them all,
+in its text, its title or its author. A single letter or digit in front of another word has to be a word itself. At the
+end, where it can become anything, it is not needed, but what has it as a word comes before the rest. ``C++`` and ``C#``
+are words. Words are compared as they are written, without stems and hints. In a store with German ``muell`` also finds
+``Müll``, and ``müll`` finds ``Muell``.
+
+A title that is just what was typed comes first, however many longer ones there are. Then come titles with more of the
+words in full, other titles, and passages in the same way; among equals the newer one comes first. A title is shown
+once, with the start of its document or the last turn of its conversation. The other passages of that source are hits
+when they have the words themselves. Of each kind only the matches stored last are looked at, a few hundred of them,
+which bounds the time in a large store. Vectors, channels, fusion and thresholds have no effect; filters, limits and
+:attr:`Query.recent` do. Set :attr:`Query.per_source` to 1 for one hit per source.
+
+It needs an index that a store has only on request, see :meth:`Store.set_typeahead`. Without it the search is an error,
+which in a search over several stores names the one that has none.
 """
 
 Channel: TypeAlias = Literal["lexical", "dense", "graph", "recency", "dates", "neighbours"]

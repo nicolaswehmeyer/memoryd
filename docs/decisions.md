@@ -602,15 +602,27 @@ Numbers that explain a choice compare it with the search as it was then, so they
 - **Decision:** `Mode::Typeahead` needs an index that `set_typeahead` builds. It has words as they are written, and the
   `prefix` option of FTS5 for two, three and four letters. Triggers keep it up to date. A store without it has no table for
   it and gives an error for the mode.
-- **The order** is a rule and no score: titles first, then passages with more of the words in full, then newer ones. A
-  score of relevance would shuffle the list at every letter. The two hundred matches stored last are ordered, so an old
-  one can be missing for a start that is everywhere.
+- **The order** is a rule and no score: the title that is just what was typed, titles with more of the words in full,
+  other titles, passages in the same way, and newer ones first among equals. A score of relevance would shuffle the list
+  at every letter. The index has every title as one word too, so the exact one is found whatever else starts like it. Of
+  each kind the two hundred matches stored last are ordered, so an old passage can be missing for a start that is
+  everywhere.
+- **A title stands for its source once,** with the last turn of a conversation. Its other turns are only hits when they
+  have the words themselves, or a title that everybody types would fill the list with turns that say something else.
+- **Single letters and digits:** in front of another word they have to be a word. Looking for everything that starts
+  with one letter took 26 ms in 100,000 passages, and it says nothing. At the end they decide the order and not what is
+  found, because the list would otherwise vanish and come back between `plan b` and `plan board`. `C++` and `C#` have
+  entries of their own.
+- **`muell` and `Müll`:** folding makes `mull` of `Müll`, so who has no `ü` on the keyboard found nothing. In a store
+  with German the query is looked up in both spellings, in every mode. The index stays as it is.
+- **Several stores of which one has no index** are an error that names it. A result that leaves a store out would look
+  complete, and a list of hits has no place to say so.
 - **Alternatives:** the starts of stems in the main index, which has no entry for `happier` that starts with `happie`; a
   prefix index for the main table, which every store would pay for; no prefix index, with which two letters took 13 ms in
   100,000 passages and 134 ms in a million.
-- **Cost**, measured with generated text: between a quarter and a third more file, and 0.2 to 0.3 ms more to store a turn
-  when ten are stored at a time. With a million passages a word and the start of another take 2 ms at the median and 22 ms
-  in one of a hundred cases. `benchmarks.md` has the times.
+- **Cost**, measured with generated text: the file gets 17 to 27% larger, more with short texts, and storing takes about
+  twice as long, 0.1 to 0.2 ms more for each passage. With a million passages a word and the start of another take 2 ms
+  at the median and 22 ms in one of a hundred cases. `benchmarks.md` has the times.
 
 ### A turn can have an id of the caller
 

@@ -245,8 +245,8 @@ Each store is ranked by its own numbers, so the hits of one say nothing about wh
 ### typeahead
 
 `typeahead on` builds the index for `search --mode typeahead`, a search while somebody types: every word is the start of
-one, and all of them have to be there. The index makes the file about a quarter larger and is kept up to date by every
-write; `typeahead off` removes it.
+one, and all of them have to be there, except for a single letter or digit at the end. The index makes the file a fifth
+to a third larger and is kept up to date by every write; `typeahead off` removes it.
 
 ```console
 $ memoryd search "pay ret" --mode typeahead --limit 1 --budget 80
@@ -254,8 +254,9 @@ doc:work/retry-policy.md#0  Payment retry policy  2026-03-01 09:00  (cut)
   # Payment retry policy
 ```
 
-Titles come first, then passages with more of the words in full, then newer ones. `--per-source 1` gives one hit for each
-source.
+A title that is just what was typed comes first, then other titles, then passages, those with more of the words in full
+before the others and newer ones before older ones. A title stands for its source once. `--per-source 1` gives one hit
+for each source.
 
 ### hints
 

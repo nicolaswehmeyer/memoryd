@@ -1,6 +1,6 @@
 -- Built on request, see `Store::set_typeahead`. Words as they are written and not as stems, with the starts of two to
 -- four letters looked up directly. A passage has an entry with its title and author, and the title of a source one of
--- its own under the negative id of the source.
+-- its own under the negative id of the source, which also has the whole title as one word.
 CREATE VIEW typeahead_passages AS
 SELECT p.id AS id,
        memoryd_spelled(coalesce(s.title, ''), coalesce(t.author, ''), p.text) AS words
@@ -11,7 +11,7 @@ LEFT JOIN turns t ON t.source_id = p.source_id AND t.n = p.n;
 CREATE VIEW typeahead_index AS
 SELECT id, words FROM typeahead_passages
 UNION ALL
-SELECT -id, memoryd_spelled(title, '', '') FROM sources WHERE title IS NOT NULL;
+SELECT -id, memoryd_title(title) FROM sources WHERE title IS NOT NULL;
 
 -- Without positions, which only phrases need. The words are clean already, so the tokenizer has nothing to decide.
 CREATE VIRTUAL TABLE typeahead_fts USING fts5 (
@@ -34,24 +34,24 @@ CREATE TRIGGER typeahead_passage_removed BEFORE DELETE ON passages BEGIN
     SELECT 'delete', id, words FROM typeahead_passages WHERE id = old.id;
 END;
 CREATE TRIGGER typeahead_source_added AFTER INSERT ON sources WHEN new.title IS NOT NULL BEGIN
-    INSERT INTO typeahead_fts (rowid, words) VALUES (-new.id, memoryd_spelled(new.title, '', ''));
+    INSERT INTO typeahead_fts (rowid, words) VALUES (-new.id, memoryd_title(new.title));
 END;
 CREATE TRIGGER typeahead_source_removed BEFORE DELETE ON sources WHEN old.title IS NOT NULL BEGIN
     INSERT INTO typeahead_fts (typeahead_fts, rowid, words)
-    VALUES ('delete', -old.id, memoryd_spelled(old.title, '', ''));
+    VALUES ('delete', -old.id, memoryd_title(old.title));
 END;
 CREATE TRIGGER typeahead_title_leaves BEFORE UPDATE OF title ON sources BEGIN
     INSERT INTO typeahead_fts (typeahead_fts, rowid, words)
     SELECT 'delete', id, words FROM typeahead_passages
     WHERE id IN (SELECT id FROM passages WHERE source_id = old.id);
     INSERT INTO typeahead_fts (typeahead_fts, rowid, words)
-    SELECT 'delete', -old.id, memoryd_spelled(old.title, '', '') WHERE old.title IS NOT NULL;
+    SELECT 'delete', -old.id, memoryd_title(old.title) WHERE old.title IS NOT NULL;
 END;
 CREATE TRIGGER typeahead_title_comes AFTER UPDATE OF title ON sources BEGIN
     INSERT INTO typeahead_fts (rowid, words) SELECT id, words FROM typeahead_passages
     WHERE id IN (SELECT id FROM passages WHERE source_id = new.id);
     INSERT INTO typeahead_fts (rowid, words)
-    SELECT -new.id, memoryd_spelled(new.title, '', '') WHERE new.title IS NOT NULL;
+    SELECT -new.id, memoryd_title(new.title) WHERE new.title IS NOT NULL;
 END;
 CREATE TRIGGER typeahead_author_leaves BEFORE UPDATE OF author ON turns BEGIN
     INSERT INTO typeahead_fts (typeahead_fts, rowid, words)

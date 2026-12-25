@@ -94,6 +94,14 @@ pub struct Typeahead {
     pub starts: Latency,
     /// A whole word and the start of another one.
     pub two_words: Latency,
+    /// The same with a single letter in front.
+    #[serde(default)]
+    pub letter_first: Option<Latency>,
+    /// Like [`System::batch_ingest_seconds`] and [`Measured::turns_ingest_seconds`], in a store that has the index.
+    #[serde(default)]
+    pub batch_ingest_seconds: Option<f64>,
+    #[serde(default)]
+    pub turns_ingest_seconds: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,7 +151,13 @@ struct Filled {
 }
 
 /// Fills a store and the baseline with the same text, `batch` documents in each transaction.
-fn fill(directory: &Path, words: &Words, passages: u64, batch: usize) -> Result<Filled> {
+fn fill(
+    directory: &Path,
+    words: &Words,
+    passages: u64,
+    batch: usize,
+    typeahead: bool,
+) -> Result<Filled> {
     let mut filled = Filled {
         store: Store::open(directory.join("memory.db"), Options::default())?,
         baseline: Baseline::open(&directory.join("log.db"))?,
@@ -152,6 +166,7 @@ fn fill(directory: &Path, words: &Words, passages: u64, batch: usize) -> Result<
         library_seconds: 0.0,
         baseline_seconds: 0.0,
     };
+    filled.store.set_typeahead(typeahead)?;
     let mut random = Random::new(7);
     let mut number = 0;
     while filled.passages < passages {
@@ -185,9 +200,10 @@ fn fill(directory: &Path, words: &Words, passages: u64, batch: usize) -> Result<
 /// The text as conversations of ten turns, two people taking turns, one conversation a minute.
 ///
 /// Also returns the seconds storing it took.
-fn as_turns(words: &Words, passages: u64) -> Result<(TempDir, Store, f64)> {
+fn as_turns(words: &Words, passages: u64, typeahead: bool) -> Result<(TempDir, Store, f64)> {
     let directory = tempfile::tempdir()?;
     let store = Store::open(directory.path().join("turns.db"), Options::default())?;
+    store.set_typeahead(typeahead)?;
     let mut random = Random::new(7);
     let mut seconds = 0.0;
     for number in 0..passages.div_ceil(PARAGRAPHS_PER_DOCUMENT as u64) {
@@ -212,7 +228,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
     let words = Words::new();
     let (library_batched, baseline_batched) = {
         let directory = tempfile::tempdir()?;
-        let filled = fill(directory.path(), &words, passages, BATCH)?;
+        let filled = fill(directory.path(), &words, passages, BATCH, false)?;
         (filled.library_seconds, filled.baseline_seconds)
     };
     let directory = tempfile::tempdir()?;
@@ -223,7 +239,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         bytes,
         library_seconds,
         baseline_seconds,
-    } = fill(directory.path(), &words, passages, 1)?;
+    } = fill(directory.path(), &words, passages, 1, false)?;
     let mut random = Random::new(8);
     let short = words.queries(SHORT_QUERY_WORDS);
     let long = words.queries(LONG_QUERY_WORDS);
@@ -308,7 +324,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         })
     };
     let reranked_short = reranker.map(reranked).transpose()?;
-    let turns = as_turns(&words, passages)?;
+    let turns = as_turns(&words, passages, false)?;
     let by_turn = |text: &String| -> Result<()> {
         turns.1.search(Query::new(text.as_str()))?;
         Ok(())
@@ -316,7 +332,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
     let (turns_short, turns_long) = (latency(&short, by_turn)?, latency(&long, by_turn)?);
     let file_mib_with_vectors = mib(store.stats()?.file_bytes);
     // Last, because they leave free pages behind.
-    let typeahead = typeahead(&store, &words)?;
+    let typeahead = typeahead(&store, &words, passages)?;
     let hints = hints(&store, &words)?;
     Ok(Measured {
         passages: stored,
@@ -340,7 +356,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
 }
 
 /// Builds the index, measures it and removes it again.
-fn typeahead(store: &Store, words: &Words) -> Result<Typeahead> {
+fn typeahead(store: &Store, words: &Words, passages: u64) -> Result<Typeahead> {
     let before = compact_mib(store)?;
     let start = Instant::now();
     store.set_typeahead(true)?;
@@ -359,11 +375,22 @@ fn typeahead(store: &Store, words: &Words) -> Result<Typeahead> {
         .zip(next)
         .map(|(word, start)| format!("{word} {start}"))
         .collect();
+    let letters: Vec<String> = two
+        .iter()
+        .map(|two| format!("{} {two}", two.chars().next().unwrap_or('a')))
+        .collect();
+    let batch_ingest_seconds = {
+        let directory = tempfile::tempdir()?;
+        fill(directory.path(), words, passages, BATCH, true)?.library_seconds
+    };
     let measured = Typeahead {
         build_seconds,
         adds_mib,
         starts: latency(&starts, search)?,
         two_words: latency(&two, search)?,
+        letter_first: Some(latency(&letters, search)?),
+        batch_ingest_seconds: Some(batch_ingest_seconds),
+        turns_ingest_seconds: Some(as_turns(words, passages, true)?.2),
     };
     store.set_typeahead(false)?;
     Ok(measured)

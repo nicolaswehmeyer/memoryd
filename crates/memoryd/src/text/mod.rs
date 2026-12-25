@@ -10,6 +10,7 @@ mod language;
 mod query;
 mod spoken;
 mod token;
+mod typed;
 
 pub(crate) use compound::Side;
 pub(crate) use dates::{date, day_of, days_meant};
@@ -18,6 +19,7 @@ pub(crate) use query::{Form, Matching, Term, Variant, WordRange, content_words, 
 pub(crate) use spoken::{Spoken, spoken};
 #[cfg(test)]
 pub(crate) use token::JOINERS;
+pub(crate) use typed::{Start, Typed, index_spelled, index_title};
 
 use std::sync::LazyLock;
 
@@ -145,47 +147,6 @@ pub(crate) fn index_identifiers<'a>(texts: impl IntoIterator<Item = &'a str>) ->
         }
     }
     out
-}
-
-/// The words of some texts as they are written, for a search while somebody types. Folded, but not stemmed.
-pub(crate) fn index_spelled<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
-    let mut out = String::new();
-    for token in texts.into_iter().flat_map(tokens) {
-        if token.kind == TokenKind::Cjk {
-            for pair in pairs(&token.text) {
-                push(&mut out, pair);
-            }
-            if let Some((last, _)) = token.text.char_indices().next_back() {
-                push(&mut out, &token.text[last..]);
-            }
-        } else {
-            push(&mut out, &token.text);
-        }
-    }
-    out
-}
-
-/// The words of a query that is being typed, as [`index_spelled`] has their starts. A single letter at the end is left
-/// out, because it says nothing yet, and so is anything beyond a dozen words.
-pub(crate) fn spelled_words(text: &str) -> Vec<String> {
-    const MOST: usize = 12;
-    let mut words: Vec<String> = Vec::new();
-    let mut ends_with_letter = false;
-    for token in tokens(text) {
-        let is_cjk = token.kind == TokenKind::Cjk;
-        let is_single = token.text.chars().nth(1).is_none();
-        ends_with_letter = is_single && !is_cjk;
-        if is_cjk && !is_single {
-            words.extend(pairs(&token.text).map(str::to_owned));
-        } else {
-            words.push(token.text.into_owned());
-        }
-    }
-    if ends_with_letter {
-        words.pop();
-    }
-    words.truncate(MOST);
-    words
 }
 
 /// The words and the identifiers of hints, which have one column for both.

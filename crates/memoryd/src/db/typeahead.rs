@@ -40,10 +40,11 @@ pub(crate) fn set(connection: &Connection, on: bool) -> Result<()> {
     Ok(())
 }
 
-/// Builds the index again if there is one.
+/// Builds the index again if there is one, with the triggers of this version.
 pub(super) fn rebuild(connection: &Connection) -> Result<()> {
     if is_on(connection)? {
-        connection.execute_batch("INSERT INTO typeahead_fts (typeahead_fts) VALUES ('rebuild')")?;
+        set(connection, false)?;
+        set(connection, true)?;
     }
     Ok(())
 }

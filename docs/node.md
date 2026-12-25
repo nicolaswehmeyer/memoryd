@@ -517,9 +517,12 @@ type Reranker = (query: string, passages: Array<string>) => Array<number> | Prom
 - **Recent sources.** `recent` adds the sources updated last after the hits, whatever they are about. Those in one of
   the `recentCollections`, or below it, come first, and others fill up what is left.
 - **Typeahead.** Mode `typeahead` is for somebody who is typing: every word of the query is the start of a word, and a
-  hit has them all, in its text, its title or its author. Titles come first. Vectors, channels and thresholds have no
-  effect, filters and limits do; `perSource: 1` gives one hit per source. It needs an index that a store has only after
-  `setTypeahead(true)` and that makes the file 25 to 31% larger; without it the search fails with `INVALID_INPUT`.
+  hit has them all, in its text, its title or its author. A title that is just what was typed comes first, then other
+  titles, then passages; a title stands for its source once. A single letter or digit at the end is not needed, but what
+  has it as a word comes before the rest. Vectors, channels and thresholds have no effect, filters and limits do;
+  `perSource: 1` gives one hit per source. It needs an index that a store has only after `setTypeahead(true)` and that
+  makes the file a fifth to a third larger; without it the search fails with `INVALID_INPUT`, and names the store when
+  there are several.
 - **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
   before them when the query asks for nothing else, and after them otherwise.
 

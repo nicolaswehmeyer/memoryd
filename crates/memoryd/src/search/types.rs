@@ -18,16 +18,21 @@ pub enum Mode {
     /// Context nobody asked for, added to a prompt. Strict: the hit must contain most of what the query says, or most
     /// of its rarest words when the query is long.
     Inject,
-    /// Somebody is typing. Every word of the query is the start of a word, and a hit has them all, in its text, its title or
-    /// its author. A single letter at the end is ignored. Words are compared as they are written, without stems and
-    /// [hints](crate::Hint).
+    /// Somebody is typing. Every word of the query is the start of a word, and a hit has them all, in its text, its
+    /// title or its author. A single letter or digit in front of another word has to be a word itself. At the end,
+    /// where it can become anything, it is not needed, but what has it as a word comes before the rest. `C++` and `C#`
+    /// are words. Words are compared as they are written, without stems and [hints](crate::Hint). In a store with
+    /// German `muell` also finds `Müll`, and `müll` finds `Muell`.
     ///
-    /// Titles come first, then passages with more of the words in full, and newer ones before older ones. A title is shown
-    /// with the start of its document or the last turn of its conversation. Only the matches stored last are looked at, a
-    /// few hundred of them, which bounds the time in a large store. Vectors, channels, fusion and thresholds have no
-    /// effect; filters, limits and [`Query::recent`] do. Set [`Query::per_source`] to 1 for one hit per source.
+    /// A title that is just what was typed comes first, however many longer ones there are. Then come titles with more
+    /// of the words in full, other titles, and passages in the same way; among equals the newer one comes first. A
+    /// title is shown once, with the start of its document or the last turn of its conversation. The other passages of
+    /// that source are hits when they have the words themselves. Of each kind only the matches stored last are looked
+    /// at, a few hundred of them, which bounds the time in a large store. Vectors, channels, fusion and thresholds have
+    /// no effect; filters, limits and [`Query::recent`] do. Set [`Query::per_source`] to 1 for one hit per source.
     ///
-    /// Needs an index that a store has [only on request](crate::Store::set_typeahead).
+    /// Needs an index that a store has [only on request](crate::Store::set_typeahead). Without it the search is an
+    /// error, which in a search over several stores names the one that has none.
     Typeahead,
 }
 

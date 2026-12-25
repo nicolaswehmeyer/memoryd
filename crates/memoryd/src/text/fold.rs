@@ -35,6 +35,40 @@ pub(crate) fn fold(text: &str) -> Cow<'_, str> {
     Cow::Owned(folded.nfc().collect())
 }
 
+/// The other way to write a German word with an umlaut, folded: `muell` for `Müll`, and `mull`, which is how `Müll` is
+/// folded, for `muell`. `folded` is the folded form of `written`.
+pub(crate) fn other_spelling(written: &str, folded: &str) -> Option<String> {
+    let mut other = String::new();
+    if written.is_ascii() {
+        let mut before = None;
+        let mut letters = folded.chars().peekable();
+        while let Some(letter) = letters.next() {
+            other.push(letter);
+            let is_umlaut = match letter {
+                'a' | 'o' => true,
+                // As in `neue`, `bauen` and `quer`.
+                'u' => !matches!(before, Some('a' | 'e' | 'q')),
+                _ => false,
+            };
+            if is_umlaut {
+                letters.next_if_eq(&'e');
+            }
+            before = Some(letter);
+        }
+    } else {
+        for letter in written.nfc().flat_map(char::to_lowercase) {
+            match letter {
+                'ä' => other.push_str("ae"),
+                'ö' => other.push_str("oe"),
+                'ü' => other.push_str("ue"),
+                _ => other.push(letter),
+            }
+        }
+        other = fold(&other).into_owned();
+    }
+    (other != folded).then_some(other)
+}
+
 /// Scripts written without spaces between words, for which text is indexed as character pairs.
 pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c,
@@ -58,6 +92,18 @@ mod tests {
         assert_eq!(fold("STRASSE"), fold("Straße"));
         assert_eq!(fold("ﬁle ① İ"), "file 1 i");
         assert_eq!(fold("Αθήνα"), "αθηνα");
+    }
+
+    #[test]
+    fn umlauts_have_two_spellings() {
+        let other = |word: &str| other_spelling(word, &fold(word));
+        assert_eq!(other("Müll").as_deref(), Some("muell"));
+        assert_eq!(other("Mu\u{308}ll").as_deref(), Some("muell"));
+        assert_eq!(other("Muell").as_deref(), Some("mull"));
+        assert_eq!(other("Oelwechsel").as_deref(), Some("olwechsel"));
+        for word in ["neue", "bauen", "quer", "Café", "Zug", ""] {
+            assert_eq!(other(word), None, "{word}");
+        }
     }
 
     #[test]
