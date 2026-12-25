@@ -52,7 +52,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   up another one are taken for it. Passages in other languages are not affected. Storing text costs more in such a
   store: 1.6 times the time and 11% more file with 100,000 turns of ordinary German, and 2.3 times and 44% when every
   fourth word is a compound. Searches take about as long as in version 0.1 with 100,000 turns, half of that with a
-  million, and up to half a millisecond longer with 5,000.
+  million, and up to half a millisecond longer with 5,000. One case is slower: a single very common noun in ordinary
+  German, 1.5 ms instead of 0.05 ms with 100,000 turns and 11.5 ms instead of 0.1 ms with a million, because version 0.1
+  mostly found nothing for it.
 - **A word of a text counts also when it is like the name of its author.** `baker` finds what Ann Baker says about a
   baker, and `Müll` what Jörg Müller says about it. The name alone still brings nothing up.
 - **Umlauts typed as two letters** find the word in a store with German, `muell` and `Müll`, and the other way round.
