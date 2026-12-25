@@ -21,6 +21,7 @@ from memoryd import (
     Context,
     Conversation,
     Deleted,
+    DetectedLanguage,
     Document,
     Edge,
     Entity,
@@ -38,6 +39,7 @@ from memoryd import (
     PassageSizes,
     PassageVector,
     PendingVector,
+    Phrasing,
     Query,
     RelationSpec,
     Rendering,
@@ -499,10 +501,31 @@ def test_stats_and_languages(store: Store) -> None:
     stats = store.stats()
     assert (stats.documents, stats.conversations, stats.turns, stats.passages) == (1, 0, 0, 1)
     assert (stats.entities, stats.observations, stats.edges) == (0, 0, 0)
-    assert stats.languages == ["en"] and stats.file_bytes > 0 and stats.schema_version > 0
+    assert stats.languages == ["auto"] and stats.detected == [DetectedLanguage(language="de", passages=1)]
+    assert stats.file_bytes > 0 and stats.schema_version > 0
     store.set_languages(["de", "en"])
     assert store.stats().languages == ["de", "en"]
     assert len(store.search(Query("Rechnung"))) == 1
+    with pytest.raises(memoryd.InvalidInputError):
+        store.set_languages(["auto", "de"])
+
+
+def test_a_question_in_several_phrasings(store: Store) -> None:
+    store.put_document(Document("dentist", "The check-up at the dentist was moved to September."))
+    store.put_document(Document("miete", "Die Miete wird am Dritten abgebucht."))
+    text = "Wann muss ich zum Zahnarzt?"
+    assert store.search(text) == []
+    [hit] = store.search(Query(text, phrasings=["When is the dentist appointment?"]))
+    assert (hit.source, hit.phrasing) == ("dentist", 1)
+    assert store.search("Miete")[0].phrasing is None
+
+    vector = array("f", [1, 0])
+    store.put_vectors("toy", [PassageVector("doc:miete#0", vector)])
+    [near] = store.search(Query("alquiler", phrasings=["rent", Phrasing("lease", vector=vector)], limit=1))
+    assert (near.source, near.phrasing, near.scores.similarity) == ("miete", 2, 1.0)
+    assert "Miete" in store.render([near]).text
+    with pytest.raises(memoryd.InvalidInputError):
+        store.search(Query("x", phrasings=["y"] * (Query.MAX_PHRASINGS + 1)))
 
 
 def test_the_stub_describes_the_extension() -> None:

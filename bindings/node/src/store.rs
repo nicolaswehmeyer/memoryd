@@ -187,7 +187,8 @@ impl Store {
         self.blocking(&env, |store| Ok(store.stats()?.into()))
     }
 
-    /// Changes the languages whose stemming and stop words apply, and builds the text index again if they differ.
+    /// Changes the languages, see `Options.languages`, and builds the text index again if they differ. Fails with
+    /// `INVALID_INPUT` when `'auto'` stands beside another one.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn set_languages(
         &self,

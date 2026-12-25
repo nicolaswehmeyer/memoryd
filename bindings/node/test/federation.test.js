@@ -50,7 +50,7 @@ test('a reranker orders the passages of all stores', async (t) => {
   await assert.rejects(both.searchReranked('harbour', reranker, 0.5), { code: 'INVALID_INPUT' })
 })
 
-test('statistics can be shared between stores with the same languages', async (t) => {
+test('statistics can be shared between stores', async (t) => {
   const { shared, own } = await scopes(t)
   const evidence = async (statistics) =>
     (await new Federation({ shared, own }, statistics).search('harbour Saturday')).map((hit) => hit.scores.evidence)
@@ -58,7 +58,7 @@ test('statistics can be shared between stores with the same languages', async (t
   assert.notDeepEqual(await evidence('shared'), await evidence('separate'))
   await own.setLanguages(['de'])
   assert.equal((await evidence('separate')).length, 2)
-  await assert.rejects(evidence('shared'), { code: 'INVALID_INPUT' })
+  assert.equal((await evidence('shared')).length, 2)
   await assert.rejects(evidence('some'), { code: 'INVALID_INPUT', message: /^invalid statistics: / })
 })
 

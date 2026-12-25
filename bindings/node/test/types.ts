@@ -3,7 +3,7 @@ import { EmbeddingWorker, Federation, MemorydError, Store, forContext } from 'me
 import type { Context, Document, Embedder, ErrorCode, FactObject, Hit, Item, Language, Observation, Options, Origin, Query, Reranker, SourceInfo, Statistics, WorkerStatus } from 'memoryd'
 
 const options: Options = {
-  languages: ['en', 'de'] satisfies Language[],
+  languages: ['auto'] satisfies Language[],
   redaction: (text) => text.replaceAll('secret', '[secret]'),
   busyTimeout: 500,
   embedHints: true,
@@ -27,7 +27,7 @@ export async function example(path: string): Promise<Hit[]> {
   await store.setPassageSizes({ max: max * 2 })
   for (let page = await store.entities(null, 10); page.length > 0; page = await store.entities(page.at(-1)!.id, 10));
 
-  const query: Query = { text: 'x', mode: 'inject', fusion: { kind: 'rrf', k: 10 }, filter: { kinds: ['turn'], metadata: { a: 1 } }, budget: null }
+  const query: Query = { text: 'x', mode: 'inject', fusion: { kind: 'rrf', k: 10 }, filter: { kinds: ['turn'], metadata: { a: 1 } }, budget: null, phrasings: ['y', { text: 'z', vector: new Float32Array(3) }] }
   return store.search(query)
 }
 

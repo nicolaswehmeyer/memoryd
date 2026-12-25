@@ -39,8 +39,9 @@ fn array<'py>(py: Python<'py>, vector: &[f32]) -> PyResult<Bound<'py, PyAny>> {
 /// A model that turns text into vectors, usable as the embedder of a memoryd store.
 ///
 /// ``model`` is the name of a known model, whose files have to be in ``folder`` already, see :func:`download`; without
-/// ``folder`` in the cache folder of the user. Raises :class:`ModelNotFoundError` when they are not, and
-/// :class:`WrongKindError` for a reranker. :meth:`from_files` takes a model of your own.
+/// ``folder`` in the cache folder of the user. By default it is ``compact``, which knows a hundred languages. Raises
+/// :class:`ModelNotFoundError` when the files are not there, and :class:`WrongKindError` for a reranker.
+/// :meth:`from_files` takes a model of your own.
 ///
 /// ``threads`` is the most threads at a time, from 1 to 16; a batch is divided among them, one text for each. By default
 /// half of the processors and at most 4, so that an application stays responsive. ``idle`` says how long the model stays in
@@ -54,7 +55,7 @@ pub struct LocalEmbedder(memoryd_models::LocalEmbedder);
 #[pymethods]
 impl LocalEmbedder {
     #[new]
-    #[pyo3(signature = (model, folder = None, *, threads = None, idle = IDLE))]
+    #[pyo3(signature = (model = Named::DEFAULT, folder = None, *, threads = None, idle = IDLE))]
     fn new(
         py: Python<'_>,
         model: Named,

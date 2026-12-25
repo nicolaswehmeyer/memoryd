@@ -2,8 +2,12 @@
 /* eslint-disable */
 /// <reference lib="esnext.disposable" />
 
-/** ISO 639-1 code of a language with a stemmer and stop words. Text in other languages is found by whole words. */
-export type Language = 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
+/**
+ * ISO 639-1 code of a language with a stemmer and stop words, or `'auto'`, which stands alone in a list: every text is then
+ * analysed in the language it is written in. Words of other languages are found as they are written, and long ones also with
+ * another ending.
+ */
+export type Language = 'auto' | 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
 
 /** The two kinds of sources. */
 export type SourceKind = 'document' | 'conversation'
@@ -60,7 +64,7 @@ export type RelationKind = 'state' | 'event'
  * With `'shared'`, how rare a word is and how long a passage is on average are counted over all stores together, as if
  * they were one. The order is about that of a single store with everything in it. But the order of the hits of one
  * store then depends on what the others contain: whoever sees them can learn how common a word is there. Only for
- * stores that all readers of the result may read. They need the same languages.
+ * stores that all readers of the result may read.
  */
 export type Statistics = 'separate' | 'shared'
 

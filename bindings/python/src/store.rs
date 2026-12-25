@@ -139,9 +139,9 @@ impl Store {
         self.call(py, memoryd::Store::stats)
     }
 
-    /// Changes the languages whose stemming and stop words apply.
+    /// Changes the languages, see :attr:`Options.languages`.
     ///
-    /// Builds the text index again if they differ.
+    /// Builds the text index again if they differ. Raises :class:`InvalidInputError` when ``"auto"`` stands beside another one.
     fn set_languages<'py>(&self, py: Python<'py>, languages: &Bound<'py, PyAny>) -> Returned<'py> {
         let languages = Vec::<Language>::from_python(languages, "languages")?;
         self.call(py, |store| store.set_languages(&languages))

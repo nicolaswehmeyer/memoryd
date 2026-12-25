@@ -5,7 +5,7 @@ use napi_derive::napi;
 
 use crate::call::promise;
 use crate::error::Error;
-use crate::types::{ModelInfo, model};
+use crate::types::{ModelInfo, model, model_or_default};
 
 /// Every model this package knows.
 #[napi]
@@ -13,7 +13,8 @@ pub fn models() -> Vec<ModelInfo> {
     Model::ALL.into_iter().map(Into::into).collect()
 }
 
-/// Downloads what is missing of a model from huggingface.co and compares the checksums. `folder` is that of
+/// Downloads what is missing of a model from huggingface.co and compares the checksums. Without `name` it is `'compact'`,
+/// 164 MB, which knows a hundred languages. `folder` is that of
 /// `Options.folder` and is created if needed. Nothing else in this package uses the network, and nothing downloads by
 /// itself.
 ///
@@ -22,11 +23,11 @@ pub fn models() -> Vec<ModelInfo> {
 #[napi(ts_return_type = "Promise<void>")]
 pub fn download<'env>(
     env: &'env Env,
-    #[napi(ts_arg_type = "Model")] name: String,
+    #[napi(ts_arg_type = "Model")] name: Option<String>,
     folder: Option<String>,
 ) -> napi::Result<Object<'env>> {
     promise(env, move || {
-        let name = model(&name)?;
+        let name = model_or_default(name)?;
         Ok(folder_or_default(folder)?.download(name)?)
     })
 }

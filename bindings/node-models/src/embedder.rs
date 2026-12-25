@@ -7,7 +7,7 @@ use napi_derive::napi;
 use crate::call::promise;
 use crate::error::{Error, thrown};
 use crate::folder::folder_or_default;
-use crate::types::{Options, Recipe, Settings, model};
+use crate::types::{Options, Recipe, Settings, model_or_default};
 
 /// A model that turns text into vectors, as `embedPending` and `EmbeddingWorker` of the package `memoryd` take it.
 ///
@@ -20,18 +20,18 @@ pub struct LocalEmbedder {
 
 #[napi]
 impl LocalEmbedder {
-    /// One of the known models.
+    /// One of the known models; without `name` it is `'compact'`, which knows a hundred languages.
     ///
     /// Fails with `MISSING` when its files are not in the folder, see `download`, and with `WRONG_KIND` for a reranker.
     #[napi(constructor)]
     pub fn new(
         env: Env,
-        #[napi(ts_arg_type = "Model")] name: String,
+        #[napi(ts_arg_type = "Model")] name: Option<String>,
         options: Option<Options>,
     ) -> napi::Result<Self> {
         let open = || {
             let (folder, settings) = options.unwrap_or_default().split();
-            let (name, settings) = (model(&name)?, settings.try_into()?);
+            let (name, settings) = (model_or_default(name)?, settings.try_into()?);
             let folder = folder_or_default(folder)?;
             Ok(memoryd_models::LocalEmbedder::new(&folder, name, settings)?)
         };

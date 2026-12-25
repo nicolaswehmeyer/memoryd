@@ -64,9 +64,8 @@ impl Federation {
     /// Searches every store and merges the hits into one list, the best first. See :meth:`Store.search`.
     ///
     /// Raises what :meth:`Store.search` raises, from whichever store has it; there is no partial result. Raises
-    /// :class:`InvalidInputError` when a store is there twice, and for the statistics ``"shared"`` between stores with
-    /// different languages, and :class:`ModelMismatchError` when the query has a vector and the stores have vectors of
-    /// different models.
+    /// :class:`InvalidInputError` when a store is there twice, and :class:`ModelMismatchError` when the query has a vector
+    /// and the stores have vectors of different models.
     fn search<'py>(&self, py: Python<'py>, query: Arg<Query>) -> Returned<'py> {
         self.call(py, |stores| stores.search(query.0))
     }

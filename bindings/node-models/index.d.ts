@@ -56,11 +56,11 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
  */
 export declare class LocalEmbedder {
   /**
-   * One of the known models.
+   * One of the known models; without `name` it is `'compact'`, which knows a hundred languages.
    *
    * Fails with `MISSING` when its files are not in the folder, see `download`, and with `WRONG_KIND` for a reranker.
    */
-  constructor(name: Model, options?: Options | undefined | null)
+  constructor(name?: Model, options?: Options | undefined | null)
   /**
    * A model of your own: a folder with `model.onnx`, which takes `input_ids`, `attention_mask` and optionally
    * `token_type_ids`, and the `tokenizer.json` that belongs to it. The files are read on first use.
@@ -112,14 +112,15 @@ export declare class LocalReranker {
 }
 
 /**
- * Downloads what is missing of a model from huggingface.co and compares the checksums. `folder` is that of
+ * Downloads what is missing of a model from huggingface.co and compares the checksums. Without `name` it is `'compact'`,
+ * 164 MB, which knows a hundred languages. `folder` is that of
  * `Options.folder` and is created if needed. Nothing else in this package uses the network, and nothing downloads by
  * itself.
  *
  * Fails with `FILE` when a file cannot be fetched, is not the expected one, or cannot be written. What was complete
  * before stays.
  */
-export declare function download(name: Model, folder?: string | undefined | null): Promise<void>
+export declare function download(name?: Model, folder?: string | undefined | null): Promise<void>
 
 /** Whether every file of a model is there in its full size. The checksum was compared before a file got its name. */
 export declare function has(name: Model, folder?: string | undefined | null): Promise<boolean>

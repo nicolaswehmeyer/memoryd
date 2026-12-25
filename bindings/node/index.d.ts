@@ -2,8 +2,12 @@
 /* eslint-disable */
 /// <reference lib="esnext.disposable" />
 
-/** ISO 639-1 code of a language with a stemmer and stop words. Text in other languages is found by whole words. */
-export type Language = 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
+/**
+ * ISO 639-1 code of a language with a stemmer and stop words, or `'auto'`, which stands alone in a list: every text is then
+ * analysed in the language it is written in. Words of other languages are found as they are written, and long ones also with
+ * another ending.
+ */
+export type Language = 'auto' | 'da' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'nl' | 'no' | 'pt' | 'sv'
 
 /** The two kinds of sources. */
 export type SourceKind = 'document' | 'conversation'
@@ -60,7 +64,7 @@ export type RelationKind = 'state' | 'event'
  * With `'shared'`, how rare a word is and how long a passage is on average are counted over all stores together, as if
  * they were one. The order is about that of a single store with everything in it. But the order of the hits of one
  * store then depends on what the others contain: whoever sees them can learn how common a word is there. Only for
- * stores that all readers of the result may read. They need the same languages.
+ * stores that all readers of the result may read.
  */
 export type Statistics = 'separate' | 'shared'
 
@@ -223,7 +227,7 @@ export declare class Federation {
    * Searches every store and merges the hits into one list, the best first. See `Store.search`.
    *
    * Fails like `Store.search` when one store does; there is no partial result. Fails with `INVALID_INPUT` when two
-   * names stand for the same store, and for `'shared'` statistics between stores with different languages, and with
+   * names stand for the same store, and with
    * `MODEL_MISMATCH` when the query has a vector and the stores have vectors of different models.
    */
   search(query: string | Query): Promise<Array<Hit>>
@@ -304,7 +308,10 @@ export declare class Store {
   stats(): Promise<Stats>
   /** Like `stats`, but blocks the event loop. */
   statsSync(): Stats
-  /** Changes the languages whose stemming and stop words apply, and builds the text index again if they differ. */
+  /**
+   * Changes the languages, see `Options.languages`, and builds the text index again if they differ. Fails with
+   * `INVALID_INPUT` when `'auto'` stands beside another one.
+   */
   setLanguages(languages: Array<Language>): Promise<void>
   /** Like `setLanguages`, but blocks the event loop. */
   setLanguagesSync(languages: Array<Language>): void
@@ -755,6 +762,17 @@ export interface Deleted {
   purged: boolean
 }
 
+/** How many passages are in a language, see `Stats.detected`. */
+export interface DetectedLanguage {
+  /**
+   * Missing for passages in a language without a stemmer, or in one that is not clear. A passage that tells nothing at
+   * all counts as English, or as the first one of the languages that were chosen.
+   */
+  language?: Language
+  /** Passages with at least a sentence in it. One in two languages counts for both. */
+  passages: number
+}
+
 /** A note, a wiki page, any Markdown or plain text. */
 export interface Document {
   /**
@@ -950,6 +968,11 @@ export interface Hit {
   truncated: boolean
   /** The channels that found it. */
   channels: Array<Channel>
+  /**
+   * Which phrasing gave it its place, in a search with `Query.phrasings`: 0 for the text of the query, 1 for the first of
+   * the others.
+   */
+  phrasing?: number
   /** The numbers behind its place. */
   scores: Scores
 }
@@ -1023,8 +1046,10 @@ export interface Observed {
 /** How a store is opened. What is left out has the default of the library. */
 export interface Options {
   /**
-   * Languages whose stemming and stop words apply. Used when the file is created; an existing store keeps its own,
-   * see `setLanguages`.
+   * Languages whose stemming and stop words apply. By default `['auto']`: every passage is analysed in the language it is
+   * written in. A list of others is a restriction to these; what does not tell its language is then in the first one. With
+   * an empty list there is no stemming. Used when the file is created; an existing store keeps its own, see
+   * `setLanguages`.
    */
   languages?: Array<Language>
   /**
@@ -1145,6 +1170,14 @@ export interface PendingVector {
   textToEmbed: string
 }
 
+/** Another way to ask what a `Query` asks. Only needed with a vector; without one a string does. */
+export interface Phrasing {
+  /** Like `Query.text`. */
+  text: string
+  /** Like `Query.vector`, for this text. */
+  vector?: Float32Array
+}
+
 /** A search. Only the text is needed. What is left out has the default of the library. */
 export interface Query {
   /** A question or keywords. Never interpreted as query syntax. */
@@ -1155,6 +1188,16 @@ export interface Query {
    * those that are similar enough, see `minSimilarity`. In both it takes part in the order.
    */
   vector?: Float32Array
+  /**
+   * The same question in other words or other languages, at most 7. Words cannot be found across languages, so whoever
+   * knows which languages the stored text may be in can ask in each of them.
+   *
+   * Every phrasing is searched on its own, as if it were the only one, and has to be good enough on its own: matches
+   * with several never add up. A hit has the best evidence, similarity and confidence that any phrasing gives it, so
+   * another phrasing never lowers them, and `Hit.phrasing` says which one it was. The limits count for the merged result.
+   * A search takes as long as one for each phrasing. Not for mode `'typeahead'`.
+   */
+  phrasings?: Array<string | Phrasing>
   /** How sure the search has to be; `'ask'` by default. */
   mode?: Mode
   /**
@@ -1307,8 +1350,10 @@ export interface Stats {
   vectorDimension?: number
   /** The value of `setMinSimilarity`. */
   vectorMinSimilarity?: number
-  /** Languages of the text index. */
+  /** The languages that passages are told apart into, see `Options.languages`. */
   languages: Array<Language>
+  /** The languages that passages were found to be in, the most frequent one first. */
+  detected: Array<DetectedLanguage>
   /** Whether there is an index for mode `'typeahead'`. */
   typeahead: boolean
   /** Sizes text is split into. */

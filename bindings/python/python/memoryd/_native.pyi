@@ -114,9 +114,9 @@ class Store:
         """Counts and sizes."""
 
     def set_languages(self, languages: Sequence[Language]) -> None:
-        """Changes the languages whose stemming and stop words apply.
+        """Changes the languages, see :attr:`Options.languages`.
 
-        Builds the text index again if they differ.
+        Builds the text index again if they differ. Raises :class:`InvalidInputError` when ``"auto"`` stands beside another one.
         """
 
     def set_typeahead(self, on: bool) -> None:
@@ -420,9 +420,8 @@ class Federation:
         """Searches every store and merges the hits into one list, the best first. See :meth:`Store.search`.
 
         Raises what :meth:`Store.search` raises, from whichever store has it; there is no partial result. Raises
-        :class:`InvalidInputError` when a store is there twice, and for the statistics ``"shared"`` between stores with
-        different languages, and :class:`ModelMismatchError` when the query has a vector and the stores have vectors of
-        different models.
+        :class:`InvalidInputError` when a store is there twice, and :class:`ModelMismatchError` when the query has a vector
+        and the stores have vectors of different models.
         """
 
     def search_reranked(self, query: str | Query, reranker: Reranker, depth: int) -> list[Hit]:

@@ -23,8 +23,10 @@ _QUERY = _DEFAULTS["query"]
 _WEIGHTS = _DEFAULTS["channel_weights"]
 _WORKER = _DEFAULTS["worker"]
 
-Language: TypeAlias = Literal["da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
-"""ISO 639-1 code of a language with a stemmer and stop words. Text in other languages is found by whole words."""
+Language: TypeAlias = Literal["auto", "da", "de", "en", "es", "fr", "it", "nl", "no", "pt", "sv"]
+"""ISO 639-1 code of a language with a stemmer and stop words, or ``"auto"``, which stands alone in a list: every text is
+then analysed in the language it is written in. Words of other languages are found as they are written, and long ones also
+with another ending."""
 
 SourceKind: TypeAlias = Literal["document", "conversation"]
 """The two kinds of sources."""
@@ -81,7 +83,7 @@ others. Whoever must not learn anything about a store must not get the result of
 ``"shared"``: how rare a word is and how long a passage is on average are counted over all stores together, as if they
 were one. The order is about that of a single store with everything in it. But the order of the hits of one store then
 depends on what the others contain: whoever sees them can learn how common a word is there. Only for stores that all
-readers of the result may read. They need the same languages.
+readers of the result may read.
 """
 
 
@@ -236,8 +238,10 @@ class Options:
 
     _: KW_ONLY
     languages: Sequence[Language] = tuple(_DEFAULTS["languages"])
-    """Languages whose stemming and stop words apply. Used when the file is created; an existing
-    store keeps its own, see :meth:`Store.set_languages`."""
+    """Languages whose stemming and stop words apply. By default ``"auto"`` alone: every passage is analysed in the
+    language it is written in. A list of others is a restriction to these; what does not tell its language is then in the
+    first one. With an empty list there is no stemming. Used when the file is created; an existing store keeps its own, see
+    :meth:`Store.set_languages`."""
     redaction: Literal["default", "off"] | Callable[[str], str] = "default"
     """What happens to secrets in text before it is stored.
 
@@ -405,6 +409,18 @@ class CollectionInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class DetectedLanguage:
+    """How many passages are in a language, see :attr:`Stats.detected`."""
+
+    _: KW_ONLY
+    language: Language | None
+    """``None`` for passages in a language without a stemmer, or in one that is not clear. A passage that tells nothing at
+    all counts as English, or as the first one of the languages that were chosen."""
+    passages: int
+    """Passages with at least a sentence in it. One in two languages counts for both."""
+
+
+@dataclass(frozen=True, slots=True)
 class Stats:
     """Sizes of a store."""
 
@@ -434,7 +450,9 @@ class Stats:
     vector_min_similarity: float | None
     """The value of :meth:`Store.set_min_similarity`."""
     languages: list[Language]
-    """Languages of the text index."""
+    """The languages that passages are told apart into, see :attr:`Options.languages`."""
+    detected: list[DetectedLanguage]
+    """The languages that passages were found to be in, the most frequent one first."""
     typeahead: bool
     """Whether there is an index for the mode ``"typeahead"``."""
     passage_sizes: PassageSizes
@@ -543,6 +561,17 @@ Fusion: TypeAlias = RrfFusion | WeightedFusion
 
 
 @dataclass(frozen=True, slots=True)
+class Phrasing:
+    """Another way to ask what a :class:`Query` asks. Only needed with a vector; without one a string does."""
+
+    text: str
+    """Like :attr:`Query.text`."""
+    _: KW_ONLY
+    vector: Buffer | None = None
+    """Like :attr:`Query.vector`, for this text."""
+
+
+@dataclass(frozen=True, slots=True)
 class Query:
     """A search. Only the text is needed."""
 
@@ -555,6 +584,14 @@ class Query:
 
     In mode ``"ask"`` it finds passages that have no word in common with the query, in mode ``"inject"`` only
     those that are similar enough, see ``min_similarity``. In both it takes part in the order."""
+    phrasings: Sequence[str | Phrasing] = ()
+    """The same question in other words or other languages, at most :attr:`MAX_PHRASINGS`. Words cannot be found across
+    languages, so whoever knows which languages the stored text may be in can ask in each of them.
+
+    Every phrasing is searched on its own, as if it were the only one, and has to be good enough on its own: matches with
+    several never add up. A hit has the best evidence, similarity and confidence that any phrasing gives it, so another
+    phrasing never lowers them, and :attr:`Hit.phrasing` says which one it was. The limits count for the merged result. A
+    search takes as long as one for each phrasing. Not for mode ``"typeahead"``."""
     mode: Mode = "ask"
     """How sure the search has to be."""
     budget: int | None = _QUERY["budget"]
@@ -600,6 +637,8 @@ class Query:
 
     MAX_LIMIT: ClassVar[int] = _DEFAULTS["max_limit"]
     """The highest ``limit``."""
+    MAX_PHRASINGS: ClassVar[int] = _DEFAULTS["max_phrasings"]
+    """The most ``phrasings`` besides the text itself."""
 
     def for_context(self) -> Query:
         """The same search for :meth:`Store.render`, which keeps to the budget itself.
@@ -676,6 +715,9 @@ class Hit:
     """True when the text was cut to fit the budget."""
     channels: list[Channel]
     """The channels that found it."""
+    phrasing: int | None
+    """Which phrasing gave it its place, in a search with :attr:`Query.phrasings`: 0 for the text of the query, 1 for the
+    first of the others."""
     scores: Scores
     """The numbers behind its place."""
 

@@ -57,6 +57,9 @@ def test_a_model_that_is_not_there_is_an_error_and_not_a_download(
     assert isinstance(error, LookupError) and isinstance(error, MemorydModelsError)
     assert pickle.loads(pickle.dumps(error)).folder == error.folder
     assert not has(name, tmp_path) and not has(name, str(tmp_path))
+    with pytest.raises(ModelNotFoundError) as raised:
+        LocalEmbedder(folder=tmp_path)
+    assert raised.value.model == "compact"
     assert list(tmp_path.iterdir()) == []
 
 

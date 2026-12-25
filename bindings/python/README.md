@@ -88,8 +88,8 @@ on the same machine:
 from memoryd import EmbeddingWorker, Query, Store
 from memoryd_models import LocalEmbedder, download
 
-download("multilingual")
-model = LocalEmbedder("multilingual")
+download()
+model = LocalEmbedder()
 with Store.open("memory.db") as store, EmbeddingWorker.start(store, model):
     question = "Where does Mira live?"
     hits = store.search(Query(question, vector=model.embed_query(question)))

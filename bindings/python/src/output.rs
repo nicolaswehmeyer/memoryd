@@ -1,11 +1,11 @@
 //! Results of the library as the dataclasses of `memoryd._types`.
 
 use memoryd::{
-    Channel, CollectionInfo, Context, Deleted, Document, Edge, EntityInfo, EntityItem,
-    HistoryEntry, Hit, Item, ItemKind, Language, Mention, Object, Observation, Observed, Origin,
-    Passage, PassageItem, PassageSizes, PendingHint, PendingVector, Reference, RelationKind,
-    RelationSpec, Scores, SourceInfo, SourceKind, Stats, Stored, StoredTurn, Timestamp, TurnItem,
-    WorkerStatus,
+    Channel, CollectionInfo, Context, Deleted, DetectedLanguage, Document, Edge, EntityInfo,
+    EntityItem, HistoryEntry, Hit, Item, ItemKind, Language, Mention, Object, Observation,
+    Observed, Origin, Passage, PassageItem, PassageSizes, PendingHint, PendingVector, Reference,
+    RelationKind, RelationSpec, Scores, SourceInfo, SourceKind, Stats, Stored, StoredTurn,
+    Timestamp, TurnItem, WorkerStatus,
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyNotImplementedError;
@@ -83,14 +83,15 @@ dataclass! {
         observations_removed, metadata_changed, redacted }
     Deleted { passages, turns, vectors, hints, observations, entities, purged }
     SourceInfo { id, kind, title, collection, created, updated, metadata }
+    DetectedLanguage { language, passages }
     Stats {
         documents, conversations, turns, passages, entities, observations, edges, vectors, hints, vector_model,
-        vector_dimension, vector_min_similarity, languages, typeahead, passage_sizes, schema_version, file_bytes
+        vector_dimension, vector_min_similarity, languages, detected, typeahead, passage_sizes, schema_version, file_bytes
     }
     Scores { fused, evidence, similarity, confidence, reranked }
     Hit {
         reference, merged, kind, source, title, heading, collection, store, time, role, author, key,
-        source_metadata, turn_metadata, text, truncated, channels, scores
+        source_metadata, turn_metadata, text, truncated, channels, phrasing, scores
     }
     EntityInfo { id, kind, name, aliases, attrs, merged }
     Observed { added, unchanged, entities_created, redacted }

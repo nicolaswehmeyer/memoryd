@@ -96,7 +96,7 @@ def test_a_file_from_a_newer_version_is_refused(path: Path) -> None:
 def test_an_older_store_is_only_upgraded_when_that_is_wanted(path: Path) -> None:
     shutil.copy(Path(__file__).parents[3] / "tests/fixtures/stores/0.1.0.store", path)
     careful = memoryd.Options(upgrade=False)
-    raises(memoryd.NeedsUpgradeError, lambda: Store.open(path, careful), found=3, supported=6)
+    raises(memoryd.NeedsUpgradeError, lambda: Store.open(path, careful), found=3, supported=7)
     Store.open(path).close()
     Store.open(path, careful).close()
 

@@ -144,6 +144,11 @@ impl From<Model> for ModelInfo {
     }
 }
 
+/// The default without a name.
+pub fn model_or_default(name: Option<String>) -> Result<Model, Error> {
+    name.map_or(Ok(Model::DEFAULT), |name| model(&name))
+}
+
 pub fn model(name: &str) -> Result<Model, Error> {
     Model::from_name(name).ok_or_else(|| {
         let known: Vec<_> = Model::ALL.iter().map(|model| model.name()).collect();

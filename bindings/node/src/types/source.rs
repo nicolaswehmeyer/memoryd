@@ -2,6 +2,7 @@ use memoryd::{Error, Result};
 use napi_derive::napi;
 use serde_json::Value;
 
+use super::all;
 use super::options::PassageSizes;
 use super::{name, names, strings};
 use crate::value::{Date, Json};
@@ -274,9 +275,11 @@ pub struct Stats {
     pub vector_dimension: Option<f64>,
     /// The value of `setMinSimilarity`.
     pub vector_min_similarity: Option<f64>,
-    /// Languages of the text index.
+    /// The languages that passages are told apart into, see `Options.languages`.
     #[napi(ts_type = "Array<Language>")]
     pub languages: Vec<String>,
+    /// The languages that passages were found to be in, the most frequent one first.
+    pub detected: Vec<DetectedLanguage>,
     /// Whether there is an index for mode `'typeahead'`.
     pub typeahead: bool,
     /// Sizes text is split into.
@@ -286,6 +289,26 @@ pub struct Stats {
     pub schema_version: u32,
     /// Size of the database file and its write-ahead log.
     pub file_bytes: f64,
+}
+
+/// How many passages are in a language, see `Stats.detected`.
+#[napi(object, object_from_js = false)]
+pub struct DetectedLanguage {
+    /// Missing for passages in a language without a stemmer, or in one that is not clear. A passage that tells nothing at
+    /// all counts as English, or as the first one of the languages that were chosen.
+    #[napi(ts_type = "Language")]
+    pub language: Option<String>,
+    /// Passages with at least a sentence in it. One in two languages counts for both.
+    pub passages: f64,
+}
+
+impl From<memoryd::DetectedLanguage> for DetectedLanguage {
+    fn from(detected: memoryd::DetectedLanguage) -> Self {
+        Self {
+            language: detected.language.map(|language| name(&language)),
+            passages: detected.passages as f64,
+        }
+    }
 }
 
 impl From<memoryd::Stats> for Stats {
@@ -304,6 +327,7 @@ impl From<memoryd::Stats> for Stats {
             vector_dimension: stats.vector_dimension.map(|dimension| dimension as f64),
             vector_min_similarity: stats.vector_min_similarity,
             languages: names(&stats.languages),
+            detected: all(stats.detected),
             typeahead: stats.typeahead,
             passage_sizes: stats.passage_sizes.into(),
             schema_version: stats.schema_version,

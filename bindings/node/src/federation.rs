@@ -71,7 +71,7 @@ impl Federation {
     /// Searches every store and merges the hits into one list, the best first. See `Store.search`.
     ///
     /// Fails like `Store.search` when one store does; there is no partial result. Fails with `INVALID_INPUT` when two
-    /// names stand for the same store, and for `'shared'` statistics between stores with different languages, and with
+    /// names stand for the same store, and with
     /// `MODEL_MISMATCH` when the query has a vector and the stores have vectors of different models.
     #[napi(ts_return_type = "Promise<Array<Hit>>")]
     pub fn search(&self, query: Either<String, Query>) -> Promised<Vec<Hit>> {

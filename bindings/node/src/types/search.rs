@@ -161,6 +161,27 @@ impl TryFrom<Filter> for memoryd::Filter {
     }
 }
 
+/// Another way to ask what a `Query` asks. Only needed with a vector; without one a string does.
+#[napi(object, object_to_js = false)]
+pub struct Phrasing {
+    /// Like `Query.text`.
+    pub text: String,
+    /// Like `Query.vector`, for this text.
+    #[napi(ts_type = "Float32Array")]
+    pub vector: Option<Vector>,
+}
+
+fn phrasing(given: Either<String, Phrasing>) -> memoryd::Phrasing {
+    match given {
+        Either::A(text) => text.into(),
+        Either::B(Phrasing { text, vector }) => {
+            let mut phrasing = memoryd::Phrasing::new(text);
+            phrasing.vector = vector.map(|vector| vector.0);
+            phrasing
+        }
+    }
+}
+
 /// A search. Only the text is needed. What is left out has the default of the library.
 #[napi(object, object_to_js = false)]
 pub struct Query {
@@ -171,6 +192,15 @@ pub struct Query {
     /// those that are similar enough, see `minSimilarity`. In both it takes part in the order.
     #[napi(ts_type = "Float32Array")]
     pub vector: Option<Vector>,
+    /// The same question in other words or other languages, at most 7. Words cannot be found across languages, so whoever
+    /// knows which languages the stored text may be in can ask in each of them.
+    ///
+    /// Every phrasing is searched on its own, as if it were the only one, and has to be good enough on its own: matches
+    /// with several never add up. A hit has the best evidence, similarity and confidence that any phrasing gives it, so
+    /// another phrasing never lowers them, and `Hit.phrasing` says which one it was. The limits count for the merged result.
+    /// A search takes as long as one for each phrasing. Not for mode `'typeahead'`.
+    #[napi(ts_type = "Array<string | Phrasing>")]
+    pub phrasings: Option<Vec<Either<String, Phrasing>>>,
     /// How sure the search has to be; `'ask'` by default.
     #[napi(ts_type = "Mode")]
     pub mode: Option<String>,
@@ -224,6 +254,8 @@ impl TryFrom<Query> for memoryd::Query {
     fn try_from(query: Query) -> Result<Self> {
         let mut q = Self::new(query.text);
         q.vector = query.vector.map(|vector| vector.0);
+        let phrasings = query.phrasings.unwrap_or_default().into_iter();
+        q.phrasings = phrasings.map(phrasing).collect();
         if let Some(mode) = query.mode {
             q.mode = parse("query.mode", mode)?;
         }
@@ -315,6 +347,9 @@ pub struct Hit {
     /// The channels that found it.
     #[napi(ts_type = "Array<Channel>")]
     pub channels: Vec<String>,
+    /// Which phrasing gave it its place, in a search with `Query.phrasings`: 0 for the text of the query, 1 for the first of
+    /// the others.
+    pub phrasing: Option<u32>,
     /// The numbers behind its place.
     pub scores: Scores,
 }
@@ -339,6 +374,7 @@ impl From<memoryd::Hit> for Hit {
             text: hit.text,
             truncated: hit.truncated,
             channels: names(&hit.channels),
+            phrasing: hit.phrasing.and_then(|phrasing| phrasing.try_into().ok()),
             scores: Scores {
                 fused: hit.scores.fused,
                 evidence: hit.scores.evidence,

@@ -12,8 +12,8 @@ dependencies.
 from memoryd import Document, Query, Store
 from memoryd_models import LocalEmbedder, download
 
-download("multilingual")
-model = LocalEmbedder("multilingual")
+download()
+model = LocalEmbedder()
 with Store.open("memory.db") as store:
     store.put_document(Document("fence", "Mira paints the fence blue."))
     store.embed_pending(model)

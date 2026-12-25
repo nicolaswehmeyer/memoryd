@@ -20,6 +20,7 @@ pub fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
         "fusion_k": Fusion::DEFAULT_K,
         "channel_weights": ChannelWeights::DEFAULT,
         "max_limit": Query::MAX_LIMIT,
+        "max_phrasings": Query::MAX_PHRASINGS,
         "rendering": Rendering::default(),
         "neighbor_query": NeighborQuery::default(),
         "worker": {"delay": worker.delay.as_secs_f64(), "interval": worker.interval.as_secs_f64()},

@@ -117,8 +117,7 @@ def test_what_does_not_fit_together_is_refused(shared: Store, private: Store, tm
     with Store.open(tmp_path / "german.db", Options(languages=["de"])) as german:
         stores = {"a": shared, "b": german}
         assert len(Federation(stores).search("harbour")) == 1
-        with pytest.raises(InvalidInputError):
-            Federation(stores, statistics="shared").search("harbour")
+        assert len(Federation(stores, statistics="shared").search("harbour")) == 1
 
     shared.put_vectors("one", [PassageVector("turn:standup#0", array("f", [1, 0]))])
     private.put_vectors("two", [PassageVector("turn:standup#0", array("f", [1, 0]))])

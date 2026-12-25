@@ -11,8 +11,10 @@ use crate::redactor::{JsRedactor, RedactFunction};
 #[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct Options {
-    /// Languages whose stemming and stop words apply. Used when the file is created; an existing store keeps its own,
-    /// see `setLanguages`.
+    /// Languages whose stemming and stop words apply. By default `['auto']`: every passage is analysed in the language it is
+    /// written in. A list of others is a restriction to these; what does not tell its language is then in the first one. With
+    /// an empty list there is no stemming. Used when the file is created; an existing store keeps its own, see
+    /// `setLanguages`.
     #[napi(ts_type = "Array<Language>")]
     pub languages: Option<Vec<String>>,
     /// What happens to secrets in text before it is stored. `'default'` replaces common secret formats: provider key

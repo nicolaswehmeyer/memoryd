@@ -6,8 +6,8 @@ use std::time::Duration;
 use memoryd::{
     Channel, ChannelWeights, Channels, ColumnWeights, Conversation, Document, Entity, Error,
     Filter, Fusion, Hint, Hit, ItemKind, Language, Mode, NeighborQuery, Object, Observation,
-    Options, Origin, PassageSizes, PassageVector, Query, Redaction, Reference, RelationKind,
-    RelationSpec, Rendering, Statistics, Timestamp, Tuning, Turn, WorkerOptions,
+    Options, Origin, PassageSizes, PassageVector, Phrasing, Query, Redaction, Reference,
+    RelationKind, RelationSpec, Rendering, Statistics, Timestamp, Tuning, Turn, WorkerOptions,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
@@ -400,6 +400,7 @@ impl FromPython for Query {
         expect(value, "Query")?;
         let mut query = Self::new(get::<String>(value, "query.text")?);
         query.vector = get::<Option<Vec32>>(value, "query.vector")?.map(|vector| vector.0);
+        query.phrasings = get(value, "query.phrasings")?;
         query.mode = get(value, "query.mode")?;
         query.budget = get(value, "query.budget")?;
         query.limit = get(value, "query.limit")?;
@@ -415,6 +416,19 @@ impl FromPython for Query {
         query.min_confidence = get(value, "query.min_confidence")?;
         query.now = get(value, "query.now")?;
         Ok(query)
+    }
+}
+
+impl FromPython for Phrasing {
+    fn from_python(value: &Bound<'_, PyAny>, _: &'static str) -> PyResult<Self> {
+        if let Ok(text) = value.extract::<String>() {
+            return Ok(text.into());
+        }
+        expect(value, "Phrasing")?;
+        let mut phrasing = Self::new(get::<String>(value, "query.phrasings.text")?);
+        let vector = get::<Option<Vec32>>(value, "query.phrasings.vector")?;
+        phrasing.vector = vector.map(|vector| vector.0);
+        Ok(phrasing)
     }
 }
 
@@ -542,6 +556,7 @@ impl FromPython for Hit {
             "text": get::<String>(value, "hits.text")?,
             "truncated": get::<bool>(value, "hits.truncated")?,
             "channels": get::<Vec<Channel>>(value, "hits.channels")?,
+            "phrasing": get::<Option<usize>>(value, "hits.phrasing")?,
             "scores": {
                 "fused": get::<f64>(&scores, "hits.scores.fused")?,
                 "evidence": get::<Option<f64>>(&scores, "hits.scores.evidence")?,

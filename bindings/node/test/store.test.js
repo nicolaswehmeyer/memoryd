@@ -556,12 +556,35 @@ test('stats and languages', async (t) => {
     edges: 0,
     vectors: 0,
     hints: 0,
-    languages: ['en'],
+    languages: ['auto'],
+    detected: [{ language: 'de', passages: 1 }],
     typeahead: false,
   })
+  assert.equal((await store.search('Rechnung')).length, 1)
+  await assert.rejects(store.setLanguages(['auto', 'de']), { code: 'INVALID_INPUT' })
   await store.setLanguages(['de', 'en'])
   assert.deepEqual((await store.stats()).languages, ['de', 'en'])
   assert.equal((await store.search({ text: 'Rechnung' })).length, 1)
+})
+
+test('a question in several phrasings', async (t) => {
+  const { store } = await open(t)
+  await store.putDocuments([
+    { id: 'dentist', text: 'The check-up at the dentist was moved to September.' },
+    { id: 'miete', text: 'Die Miete wird am Dritten abgebucht.' },
+  ])
+  const text = 'Wann muss ich zum Zahnarzt?'
+  assert.deepEqual(await store.search(text), [])
+  const [hit] = await store.search({ text, phrasings: ['When is the dentist appointment?'] })
+  assert.deepEqual([hit.source, hit.phrasing], ['dentist', 1])
+  assert.equal((await store.search('Miete'))[0].phrasing, undefined)
+
+  await store.putVectors('toy', [{ reference: 'doc:miete#0', vector: new Float32Array([1, 0]) }])
+  const phrasings = ['rent', { text: 'lease', vector: new Float32Array([1, 0]) }]
+  const [near] = await store.search({ text: 'alquiler', phrasings })
+  assert.deepEqual([near.source, near.phrasing, near.scores.similarity], ['miete', 2, 1])
+  assert.ok((await store.render([near], {})).text.includes('Miete'))
+  await assert.rejects(store.search({ text: 'x', phrasings: Array(8).fill('y') }), { code: 'INVALID_INPUT' })
 })
 
 test('the Sync form of every method does the same', (t) => {

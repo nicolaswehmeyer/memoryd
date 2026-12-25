@@ -55,6 +55,7 @@ test('a model that is not there is missing and is not downloaded', async (t) => 
   assert.equal(await has('english', path), false)
   const details = { model: 'english', folder: join(path, 'english') }
   assert.throws(() => new LocalEmbedder('english', { folder: path }), fails('MISSING', details))
+  assert.throws(() => new LocalEmbedder(undefined, { folder: path }), fails('MISSING', { model: 'compact', folder: join(path, 'compact') }))
   assert.throws(() => new LocalReranker('reranker', { folder: path }), fails('MISSING'))
   assert.equal(await has('english', path), false)
 })

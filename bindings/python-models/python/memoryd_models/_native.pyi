@@ -10,8 +10,10 @@ def models() -> list[ModelInfo]:
     """The known models in a fixed order."""
 
 
-def download(model: ModelName, folder: str | PathLike[str] | None = None) -> None:
+def download(model: ModelName = "compact", folder: str | PathLike[str] | None = None) -> None:
     """Downloads what is missing of a model from huggingface.co and compares the checksums.
+
+    Without ``model`` it is ``compact``, 164 MB, which knows a hundred languages.
 
     Nothing else in this package uses the network. Without ``folder`` the files go to ``memoryd/models`` in the cache
     folder of the user, which the command line tool of memoryd uses as well. Raises :class:`ModelFileError` when a file
@@ -30,8 +32,9 @@ class LocalEmbedder:
     """A model that turns text into vectors, usable as the embedder of a memoryd store.
 
     ``model`` is the name of a known model, whose files have to be in ``folder`` already, see :func:`download`; without
-    ``folder`` in the cache folder of the user. Raises :class:`ModelNotFoundError` when they are not, and
-    :class:`WrongKindError` for a reranker. :meth:`from_files` takes a model of your own.
+    ``folder`` in the cache folder of the user. By default it is ``compact``, which knows a hundred languages. Raises
+    :class:`ModelNotFoundError` when the files are not there, and :class:`WrongKindError` for a reranker.
+    :meth:`from_files` takes a model of your own.
 
     ``threads`` is the most threads at a time, from 1 to 16; a batch is divided among them, one text for each. By default
     half of the processors and at most 4, so that an application stays responsive. ``idle`` says how long the model stays in
@@ -43,7 +46,7 @@ class LocalEmbedder:
 
     def __init__(
         self,
-        model: ModelName,
+        model: ModelName = "compact",
         folder: str | PathLike[str] | None = None,
         *,
         threads: int | None = None,
