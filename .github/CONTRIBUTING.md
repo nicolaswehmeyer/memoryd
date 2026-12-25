@@ -30,8 +30,8 @@ cargo deny --all-features check
 actionlint
 ```
 
-`THIRD-PARTY-NOTICES` has the licences of everything that is compiled into the program, and each binding has such a file
-of its own. When a `Cargo.lock` changes, write them again with `scripts/notices.sh`, which needs
+`THIRD-PARTY-NOTICES` has the licences of everything that is compiled into the program, `crates/memoryd-cli/models` has such a file
+for the program with the feature `models`, and each binding has one of its own. When a `Cargo.lock` changes, write them again with `scripts/notices.sh`, which needs
 [cargo-about](https://github.com/EmbarkStudios/cargo-about), and commit them. CI fails if one is not current, also for
 the pull requests of Dependabot.
 

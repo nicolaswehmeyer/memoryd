@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes the files THIRD-PARTY-NOTICES, the licences of everything that is compiled into the program `memoryd`, the
-# addon for Node.js, the extension for Python, and the packages with the local models for both. Each has other
-# dependencies and so a file of its own.
+# addon for Node.js, the extension for Python, the packages with the local models for both, and the program built with the
+# feature `models`. Each has other dependencies and so a file of its own.
 #
 #   scripts/notices.sh           write the files
 #   scripts/notices.sh --check   fail if one of them is not current
@@ -16,11 +16,11 @@ new=$(mktemp)
 trap 'rm -f "$raw" "$new"' EXIT
 
 # Writes or checks the file $2 for the crate with the manifest $1. With `without-store` as $3 it has no part of the
-# library, and so neither SQLite nor the stemmers, which about.hbs adds by hand.
+# library, and so neither SQLite nor the stemmers, which about.hbs adds by hand. $4 is a feature of the crate.
 notices() {
   # --offline: only the licence files inside the crates count, so that the result is the same everywhere.
   cargo fetch --locked --manifest-path "$1"
-  cargo about generate --config about.toml --manifest-path "$1" --locked --offline --fail --output-file "$raw" about.hbs
+  cargo about generate --config about.toml --manifest-path "$1" --features "${4:-}" --locked --offline --fail --output-file "$raw" about.hbs
 
   # A crate without a licence file gets a text with a placeholder. The crates of napi-rs and of rten are such, and the
   # copyright line is that of the licence in their repository. It is filled in only where no other crate shares the text.
@@ -34,7 +34,7 @@ notices() {
       next
     }
     held != "" {
-      skipped = without_store != "" && (/^SQLite$/ || /^Snowball /)
+      skipped = without_store == "without-store" && (/^SQLite$/ || /^Snowball /)
       if (!skipped) print held
       held = ""
     }
@@ -64,6 +64,7 @@ notices() {
 
 mode=${1:-}
 notices crates/memoryd-cli/Cargo.toml THIRD-PARTY-NOTICES
+notices crates/memoryd-cli/Cargo.toml crates/memoryd-cli/models/THIRD-PARTY-NOTICES with-store models
 notices bindings/node/Cargo.toml bindings/node/THIRD-PARTY-NOTICES
 notices bindings/python/Cargo.toml bindings/python/THIRD-PARTY-NOTICES
 notices bindings/node-models/Cargo.toml bindings/node-models/THIRD-PARTY-NOTICES without-store

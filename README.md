@@ -343,7 +343,7 @@ sizes, the metrics and the tuning.
   on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.
 - **Turns that do not say what they are about.** memoryd does not rewrite what it stores, so "she" stays "she".
 - **Scope of the measurements.** Two benchmarks, both English conversations. Search in documents and other languages has
-  only been checked on small invented texts: 110 questions in [German, Spanish and French](docs/benchmarks.md#version-02). Version 0.1 is new and has not been used in production.
+  only been checked on small invented texts: 110 questions in [German, Spanish and French](docs/benchmarks.md#version-02). memoryd is new, and version 0.2 has not been used in production.
 
 ## Status
 

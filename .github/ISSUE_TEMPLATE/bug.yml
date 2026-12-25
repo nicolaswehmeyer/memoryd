@@ -30,6 +30,6 @@ body:
     id: version
     attributes:
       label: Version and system
-      placeholder: memoryd 0.1.0, Linux arm64, Python 3.14
+      placeholder: memoryd 0.2.0, Linux arm64, Python 3.14
     validations:
       required: true
