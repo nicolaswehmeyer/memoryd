@@ -64,18 +64,24 @@ fn the_server_gives_all_new_text_its_vectors() {
     let Some(folder) = std::env::var_os("MEMORYD_MODELS") else {
         return;
     };
-    if !std::path::Path::new(&folder)
-        .join("static/model.onnx")
-        .exists()
-    {
+    let folder = std::path::PathBuf::from(folder);
+    if !folder.join("static/model.onnx").exists() {
         return;
     }
+    let folder = folder.to_str().unwrap();
     let sandbox = sandbox();
-    sandbox.text(&["embed", "--model", "static"]);
+    sandbox.text(&["--models", folder, "embed", "--model", "static"]);
     let vectors = || sandbox.json(&["stats"])[0]["vectors"].as_u64().unwrap();
     assert_eq!(vectors(), 1);
+    let wait_for = |count: u64| {
+        let start = Instant::now();
+        while vectors() != count {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
 
-    let mut client = Client::modern(&sandbox, &["--model-idle", "0.01"]);
+    let mut client = Client::modern(&sandbox, &["--models", folder, "--model-idle", "0.01"]);
     let search = |client: &mut Client, query: &str| {
         let (_, result) = client.succeed("memory_search", json!({ "query": query }));
         result["hits"][0]["reference"]
@@ -92,11 +98,7 @@ fn the_server_gives_all_new_text_its_vectors() {
     let elsewhere = sandbox.path("no-models");
     let stored = sandbox.run(&["--models", elsewhere.to_str().unwrap(), "add", "c.md"]);
     assert_eq!(stored.code, 0);
-    let start = Instant::now();
-    while vectors() < 3 {
-        assert!(start.elapsed() < Duration::from_secs(60));
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(3);
     assert_eq!(search(&mut client, "a ship went down"), "doc:b#0");
 
     // The only document is replaced, and with it the last vector goes: the store still has a model afterwards.
@@ -107,7 +109,7 @@ fn the_server_gives_all_new_text_its_vectors() {
         "memory_add",
         json!({"id": "b", "text": "The barge was raised."}),
     );
-    assert_eq!(vectors(), 1);
+    wait_for(1);
 
     // What was said last has its vector when the server has ended.
     client.succeed(
