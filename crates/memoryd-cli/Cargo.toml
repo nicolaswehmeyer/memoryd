@@ -22,10 +22,12 @@ doc = false
 [features]
 # Search by meaning with small models that run on this machine. Off by default, because it brings a runtime for them and
 # the code to download them once. Nothing else in this program uses the network.
-models = ["dep:rten", "dep:rten-tensor", "dep:sha2", "dep:tokenizers", "dep:ureq"]
+models = ["dep:memoryd-models"]
 
 [dependencies]
 memoryd = { version = "0.1.0", path = "../memoryd" }
+# The models of the feature `models`, their runtime and the code that downloads them.
+memoryd-models = { version = "0.1.0", path = "../memoryd-models", optional = true }
 # Arguments, help texts and MEMORYD_STORE.
 clap = { version = "4.6", features = ["derive", "env"] }
 # Removes colours when stdout is not a terminal or NO_COLOR is set. Part of clap's own output.
@@ -41,16 +43,6 @@ serde_json = "1.0"
 rmcp = { version = "3.17", default-features = false, features = ["macros", "server"] }
 # The runtime rmcp needs, and stdin and stdout for it. Started only by `memoryd mcp`.
 tokio = { version = "1.55", features = ["io-std", "rt"] }
-# Runs the models. Written in Rust, reads ONNX files as they are published, and builds everywhere the rest does.
-rten = { version = "0.24", default-features = false, features = ["onnx_format"], optional = true }
-# The inputs and outputs of the models.
-rten-tensor = { version = "0.24", optional = true }
-# Checksums of the downloaded models.
-sha2 = { version = "0.11", optional = true }
-# Splits text the way each model was trained. `fancy-regex` is the regular expression engine without C code.
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
-# Downloads the models over HTTPS.
-ureq = { version = "3.6", optional = true }
 
 [dev-dependencies]
 # A fresh directory per test.

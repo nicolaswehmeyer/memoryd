@@ -11,9 +11,13 @@ repository.workspace = true
 [features]
 # The arms with vectors. They need the embedding models, see `memoryd-bench fetch models`.
 dense = ["dep:fastembed", "dep:model2vec-rs"]
+# Compares the models of `memoryd-models`.
+models = ["dep:memoryd-models"]
 
 [dependencies]
 memoryd = { version = "0.1.0", path = "../crates/memoryd" }
+# The models an application would use.
+memoryd-models = { version = "0.1.0", path = "../crates/memoryd-models", optional = true }
 # Errors with context on the way to the terminal.
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }

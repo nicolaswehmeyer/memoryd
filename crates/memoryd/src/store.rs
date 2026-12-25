@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
+use crate::background::Writes;
 use crate::calls::Calls;
 use crate::conversations::{self, CheckedTurns, Others};
 use crate::db::file::{Partial, with_suffix};
@@ -15,11 +16,12 @@ use crate::search::Volume;
 use crate::sources::CheckedDocument;
 use crate::vectors::{self, VectorCache};
 use crate::{
-    CollectionInfo, Context, Conversation, Deleted, Document, Edge, Entity, EntityInfo, Error,
-    Filter, Hint, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Object, Observation,
-    Observed, Options, Origin, PassageSizes, PassageVector, PendingHint, PendingVector, Query,
-    Reference, RelationSpec, Rendering, Reranker, Result, SourceInfo, Statistics, Stats, Stored,
-    StoredTurn, Turn, context, graph, hints, item, search, sources, transfer,
+    CollectionInfo, Context, Conversation, Deleted, Document, Edge, Embedder, Entity, EntityInfo,
+    Error, Filter, Hint, HistoryEntry, Hit, Item, Language, Mention, NeighborQuery, Object,
+    Observation, Observed, Options, Origin, PassageSizes, PassageVector, PendingHint,
+    PendingVector, Query, Reference, RelationSpec, Rendering, Reranker, Result, SourceInfo,
+    Statistics, Stats, Stored, StoredTurn, Turn, context, graph, hints, item, search, sources,
+    transfer,
 };
 
 /// How long a deletion waits for readers before it leaves the deleted text in the log for later. Longer than a search
@@ -99,6 +101,8 @@ impl Store {
     /// When no other process has the store open, everything is in the single database file afterwards.
     pub fn close(&self) -> Result<()> {
         self.calls.close()?;
+        // Whoever waits for a write learns that there will be none.
+        self.database.writes.interrupt();
         self.vectors.clear();
         self.database.close()
     }
@@ -586,6 +590,10 @@ impl Store {
         Ok(context::render(hits, &self.languages()?, rendering))
     }
 
+    pub(crate) fn writes(&self) -> &Writes {
+        &self.database.writes
+    }
+
     pub(crate) fn languages(&self) -> Result<Vec<Language>> {
         let _call = self.calls.enter()?;
         self.database.read(meta::languages)
@@ -682,12 +690,20 @@ impl Store {
     /// The vectors of texts that were handed out as pending. Returns how many were stored.
     pub(crate) fn put_embedded(
         &self,
-        model: &str,
+        embedder: &dyn Embedder,
         embedded: Vec<(PendingVector, Vec<f32>)>,
     ) -> Result<usize> {
+        // Asked for before the write begins, because it is code of the caller.
+        let (model, similarity) = (embedder.model(), embedder.min_similarity());
         let hints = self.options.embed_hints;
-        self.database
-            .write(|transaction| vectors::put_embedded(transaction, model, embedded, hints))
+        self.database.write(|transaction| {
+            let count = vectors::put_embedded(transaction, model, embedded, hints)?;
+            if count > 0 && similarity.is_some() && vectors::min_similarity(transaction)?.is_none()
+            {
+                vectors::set_min_similarity(transaction, similarity)?;
+            }
+            Ok(count)
+        })
     }
 
     /// Passages that have no vector yet, oldest first. A passage is also listed when it has one and what was embedded has

@@ -3,19 +3,14 @@
 //! A store without vectors is searched by words. `memoryd embed` gives it vectors, and from then on every command and the
 //! MCP server use the same model for new text and for questions.
 
-mod catalog;
-mod folder;
-mod runner;
-
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use clap::{Args, Subcommand};
-use memoryd::{Embedder, Error, Hit, Query, Store};
+use clap::builder::PossibleValue;
+use clap::{Args, Subcommand, ValueEnum};
+use memoryd::{Error, Hit, Query, Store};
+use memoryd_models::{LocalEmbedder, LocalReranker, Model, ModelFolder, Settings};
 use serde::Serialize;
-
-use catalog::Model;
-use folder::Folder;
-use runner::{LocalEmbedder, LocalReranker};
 
 use crate::failure::{Failure, warn};
 use crate::output::Output;
@@ -24,6 +19,69 @@ use crate::store::Location;
 
 /// The passages a reranker reads. Looking further down finds more and takes longer in proportion.
 const RERANK_DEPTH: usize = 50;
+
+#[derive(Args, Clone)]
+struct Folder {
+    /// Folder of the downloaded models [default: the cache folder of the user]
+    #[arg(
+        long = "models",
+        global = true,
+        value_name = "DIR",
+        env = "MEMORYD_MODELS",
+        hide_env_values = true,
+        display_order = 102
+    )]
+    models_folder: Option<PathBuf>,
+}
+
+impl Folder {
+    fn open(&self) -> memoryd_models::Result<ModelFolder> {
+        match &self.models_folder {
+            Some(folder) => Ok(ModelFolder::new(folder)),
+            None => ModelFolder::of_user(),
+        }
+    }
+}
+
+/// A model as the command line spells it.
+#[derive(Clone, Copy)]
+pub struct Named(Model);
+
+impl ValueEnum for Named {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[
+            Self(Model::English),
+            Self(Model::Multilingual),
+            Self(Model::Compact),
+            Self(Model::Static),
+            Self(Model::Reranker),
+        ]
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        let help = match self.0 {
+            Model::English => "English",
+            Model::Multilingual => "Around a hundred languages, English among them; the largest",
+            Model::Compact => "Around a hundred languages, with two thirds of the memory",
+            Model::Static => "40 languages; hundreds of times faster, small, and finds less",
+            Model::Reranker => {
+                "Reads questions and passages together to improve the order; English"
+            }
+            _ => return None,
+        };
+        Some(PossibleValue::new(self.0.name()).help(help))
+    }
+}
+
+/// The program has nothing else to do while a model runs. The MCP server lets go of it between two questions that are far
+/// apart.
+fn settings() -> Settings {
+    Settings::dedicated().idle(Some(Settings::DEFAULT_IDLE))
+}
+
+fn failed(error: memoryd_models::Error) -> Error {
+    Error::Model(error.into())
+}
 
 /// The models of one run of the program. Each is loaded when it is first needed.
 #[derive(Args)]
@@ -47,7 +105,7 @@ impl Models {
             && let Some(embedder) = self.embedder_of(&name)?
             && !query.text.trim().is_empty()
         {
-            let vector = embedder.embed_query(&query.text).map_err(Error::Model)?;
+            let vector = embedder.embed_query(&query.text).map_err(failed)?;
             query = query.vector(vector);
         }
         if rerank {
@@ -62,7 +120,7 @@ impl Models {
     pub fn keep_up(&self, store: &Store, before: Option<&str>) {
         let Some(name) = before else { return };
         let embedded = self.embedder_of(name).and_then(|embedder| match embedder {
-            Some(embedder) => embed(store, embedder),
+            Some(embedder) => store.embed_pending(embedder),
             None => Ok(0),
         });
         if let Err(error) = embedded {
@@ -77,7 +135,7 @@ impl Models {
         let Some(model) = Model::with_vectors_of(name) else {
             return Ok(None);
         };
-        if !self.folder.has(model) {
+        if !self.folder.open().map_err(failed)?.has(model) {
             warn(&missing(
                 model,
                 "until then only words count and new text gets no vectors",
@@ -91,11 +149,8 @@ impl Models {
         if let Some(loaded) = self.embedder.get() {
             return Ok(loaded);
         }
-        let embedding = model
-            .embedding()
-            .ok_or_else(|| Error::Model(format!("{} makes no vectors", model.name()).into()))?;
         let folder = self.folder(model)?;
-        let loaded = LocalEmbedder::load(&folder, embedding).map_err(Error::Model)?;
+        let loaded = LocalEmbedder::new(&folder, model, settings()).map_err(failed)?;
         Ok(self.embedder.get_or_init(|| loaded))
     }
 
@@ -104,16 +159,16 @@ impl Models {
             return Ok(loaded);
         }
         let folder = self.folder(Model::Reranker)?;
-        let loaded = LocalReranker::load(&folder).map_err(Error::Model)?;
+        let loaded = LocalReranker::new(&folder, Model::Reranker, settings()).map_err(failed)?;
         Ok(self.reranker.get_or_init(|| loaded))
     }
 
-    fn folder(&self, model: Model) -> memoryd::Result<std::path::PathBuf> {
-        if !self.folder.has(model) {
+    fn folder(&self, model: Model) -> memoryd::Result<ModelFolder> {
+        let folder = self.folder.open().map_err(failed)?;
+        if !folder.has(model) {
             return Err(Error::Model(missing(model, "it is needed for this").into()));
         }
-        let failed = |_| Error::Model("no folder for models".into());
-        self.folder.of(model).map_err(failed)
+        Ok(folder)
     }
 }
 
@@ -124,24 +179,15 @@ fn missing(model: Model, consequence: &str) -> String {
     )
 }
 
-/// Returns how many passages got a vector.
-fn embed(store: &Store, embedder: &LocalEmbedder) -> memoryd::Result<usize> {
-    let embedded = store.embed_pending(embedder)?;
-    if embedded > 0 && store.stats()?.vector_min_similarity.is_none() {
-        store.set_min_similarity(Some(embedder.min_similarity()))?;
-    }
-    Ok(embedded)
-}
-
 /// Search this store by meaning as well as by words
 ///
 /// Gives every passage a vector from a small model that runs on this machine. From then on every command and the MCP
 /// server do the same for new text and for questions. `memoryd models download` gets the model first.
 #[derive(Args)]
 pub struct Embed {
-    /// Which one: english or multilingual. Without it the one the store has, or english
+    /// Which one makes the vectors. Without it the one the store has, or english
     #[arg(long, value_enum)]
-    model: Option<Model>,
+    model: Option<Named>,
     /// Remove vectors that come from another model first
     #[arg(long)]
     replace: bool,
@@ -158,13 +204,14 @@ impl Embed {
         location.with(|store| {
             let stored = store.vector_model()?;
             let current = stored.as_deref().and_then(Model::with_vectors_of);
-            let model = self.model.or(current).unwrap_or(Model::English);
+            let asked = self.model.map(|named| named.0);
+            let model = asked.or(current).unwrap_or(Model::English);
             let embedder = location.models().embedder(model)?;
-            let model = embedder.model().to_owned();
+            let model = embedder.recipe().id.clone().into_owned();
             if self.replace && stored.is_some_and(|stored| stored != model) {
                 store.clear_vectors()?;
             }
-            let embedded = embed(store, embedder)?;
+            let embedded = store.embed_pending(embedder)?;
             output.one(&Embedded { model, embedded }, |done| {
                 let plural = if embedded == 1 { "" } else { "s" };
                 format!("{embedded} passage{plural} embedded with {}\n", done.model)
@@ -179,7 +226,7 @@ pub enum Command {
     Download {
         /// Which ones
         #[arg(required = true)]
-        models: Vec<Model>,
+        models: Vec<Named>,
     },
     /// Show the models, their licences and whether they are on this machine
     List,
@@ -196,29 +243,25 @@ pub struct Listed {
 
 impl Command {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
-        let folder = &location.models().folder;
-        let list = |model: Model| -> Result<Listed, Failure> {
-            Ok(Listed {
-                name: model.name(),
-                origin: model.origin(),
-                bytes: model.files().iter().map(|file| file.bytes).sum(),
-                downloaded: folder.has(model),
-                folder: folder.of(model)?.display().to_string(),
-            })
-        };
+        let stopped = |error: memoryd_models::Error| Failure::Failed(error.to_string());
+        let folder = location.models().folder.open().map_err(stopped)?;
         let models = match self {
             Self::Download { models } => {
-                for model in &models {
-                    folder.download(*model)?;
+                for Named(model) in &models {
+                    folder.download(*model).map_err(stopped)?;
                 }
-                models
+                models.into_iter().map(|named| named.0).collect()
             }
             Self::List => Model::ALL.to_vec(),
         };
-        let listed = models
-            .into_iter()
-            .map(list)
-            .collect::<Result<Vec<_>, _>>()?;
+        let list = |model: Model| Listed {
+            name: model.name(),
+            origin: model.origin(),
+            bytes: model.bytes(),
+            downloaded: folder.has(model),
+            folder: folder.path_of(model).display().to_string(),
+        };
+        let listed: Vec<Listed> = models.into_iter().map(list).collect();
         output.list(&listed, render::models)
     }
 }

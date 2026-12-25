@@ -61,6 +61,12 @@ pub trait Embedder {
     ///
     /// Whatever goes wrong in the model.
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, ModelError>;
+
+    /// The similarity that questions about something else stay below, see [`Store::set_min_similarity`]. When it is known,
+    /// [`Store::embed_pending`] records it in a store that has none yet. `None` unless a model says it.
+    fn min_similarity(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// A model that reads a question and a passage together and says how well the passage answers it, usually a cross-encoder.
@@ -92,17 +98,28 @@ impl Store {
     pub fn embed_pending(&self, embedder: &dyn Embedder) -> Result<usize> {
         let _call = self.calls.enter()?;
         let mut embedded = 0;
-        loop {
-            let pending = self.pending_vectors(EMBED_BATCH)?;
-            if pending.is_empty() {
-                return Ok(embedded);
-            }
-            let texts: Vec<String> = pending.iter().map(|p| p.text_to_embed()).collect();
-            let vectors = embedder.embed_passages(&texts).map_err(Error::Model)?;
-            check_count("vectors", vectors.len(), texts.len())?;
-            embedded +=
-                self.put_embedded(embedder.model(), pending.into_iter().zip(vectors).collect())?;
+        while let Some(more) = self.embed_some(embedder, EMBED_BATCH)? {
+            embedded += more;
         }
+        Ok(embedded)
+    }
+
+    /// Embeds the first `limit` pending passages. Returns how many got a vector, or `None` when nothing was pending.
+    pub(crate) fn embed_some(
+        &self,
+        embedder: &dyn Embedder,
+        limit: usize,
+    ) -> Result<Option<usize>> {
+        let _call = self.calls.enter()?;
+        let pending = self.pending_vectors(limit)?;
+        if pending.is_empty() {
+            return Ok(None);
+        }
+        let texts: Vec<String> = pending.iter().map(|p| p.text_to_embed()).collect();
+        let vectors = embedder.embed_passages(&texts).map_err(Error::Model)?;
+        check_count("vectors", vectors.len(), texts.len())?;
+        let embedded = pending.into_iter().zip(vectors).collect();
+        self.put_embedded(embedder, embedded).map(Some)
     }
 }
 

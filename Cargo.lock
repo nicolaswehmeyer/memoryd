@@ -1086,6 +1086,7 @@ dependencies = [
  "fastembed",
  "jiff",
  "memoryd",
+ "memoryd-models",
  "model2vec-rs",
  "rusqlite",
  "serde",
@@ -1103,15 +1104,25 @@ dependencies = [
  "anstyle",
  "clap",
  "memoryd",
+ "memoryd-models",
  "rmcp",
- "rten",
- "rten-tensor",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "memoryd-models"
+version = "0.1.0"
+dependencies = [
+ "memoryd",
+ "rten",
+ "rten-tensor",
  "sha2",
  "tempfile",
+ "thiserror",
  "tokenizers 0.22.2",
- "tokio",
  "ureq",
 ]
 

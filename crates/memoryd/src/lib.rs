@@ -52,7 +52,8 @@
 //! - Types that calls return, and enums, are marked `#[non_exhaustive]` and can gain fields or variants in a minor
 //!   release.
 //! - Types that calls take ([`Document`], [`Conversation`], [`Turn`], [`Hint`], [`Entity`], [`Observation`], [`RelationSpec`],
-//!   [`PassageVector`], [`Query`], [`Filter`], [`NeighborQuery`], [`Channels`], [`ChannelWeights`], [`Options`]) can get
+//!   [`PassageVector`], [`Query`], [`Filter`], [`NeighborQuery`], [`Channels`], [`ChannelWeights`], [`Options`],
+//!   [`WorkerOptions`]) can get
 //!   new fields in a minor release too. Build them with their constructor and the methods named like the fields. A
 //!   struct literal must end with `..` and such a value, for example `..Query::new("text")`.
 //! - [`Tuning`], [`PassageSizes`] and [`ColumnWeights`] are experimental and can change in any release.
@@ -67,6 +68,7 @@
 #[doc = include_str!("../README.md")]
 struct Readme;
 
+mod background;
 mod calls;
 mod context;
 mod conversations;
@@ -90,6 +92,7 @@ mod time;
 mod transfer;
 mod vectors;
 
+pub use background::{EmbeddingWorker, WorkerOptions, WorkerStatus};
 pub use context::{Context, Rendering};
 pub use error::{Error, Missing, Result, StorageError, StorageErrorKind};
 pub use federation::{Federation, Statistics};

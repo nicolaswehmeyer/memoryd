@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
+use crate::background::Writes;
 use crate::error::StorageErrorKind;
 use crate::{Error, Options, Result, text};
 
@@ -40,6 +41,7 @@ pub(crate) struct Database {
     readers: Mutex<Vec<Connection>>,
     /// `None` once the database is closed.
     writer: Mutex<Option<Connection>>,
+    pub(crate) writes: Writes,
 }
 
 impl Database {
@@ -57,6 +59,7 @@ impl Database {
             busy_timeout: options.busy_timeout,
             readers: Mutex::new(Vec::new()),
             writer: Mutex::new(Some(writer)),
+            writes: Writes::default(),
         };
         if database.read(|connection| Ok(!is_analysed_like_here(connection)?))? {
             database.write(|_| Ok(()))?;
@@ -70,9 +73,13 @@ impl Database {
 
     /// Runs `work` in one write transaction. An error or a panic rolls it back.
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
-        let mut writer = lock(&self.writer);
-        let writer = writer.as_mut().ok_or(Error::Closed)?;
-        write_with(writer, work).map_err(|error| error.in_file(&self.path))
+        let result = {
+            let mut writer = lock(&self.writer);
+            let writer = writer.as_mut().ok_or(Error::Closed)?;
+            write_with(writer, work).map_err(|error| error.in_file(&self.path))?
+        };
+        self.writes.add();
+        Ok(result)
     }
 
     /// Runs `work` on one consistent snapshot.

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use memoryd::{
-    Conversation, Document, Filter, Hint, Hit, Language, Mode, Options, Origin, Query, SourceKind,
-    Store, Timestamp, Turn,
+    Conversation, Document, Embedder, Filter, Hint, Hit, Language, Mode, Options, Origin, Query,
+    SourceKind, Store, Timestamp, Turn,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -131,6 +131,28 @@ impl Corpus {
         Ok(!hints.is_empty())
     }
 
+    /// Gives every passage a vector.
+    #[cfg(feature = "models")]
+    pub fn embed(&self, embedder: &dyn Embedder, min_similarity: Option<f64>) -> Result<()> {
+        self.store.clear_vectors()?;
+        self.store.embed_pending(embedder)?;
+        self.store.set_min_similarity(min_similarity)?;
+        Ok(())
+    }
+
+    /// The highest similarity of anything to each question that has no answer.
+    #[cfg(feature = "models")]
+    pub fn unanswerable_similarities(&self, embedder: &dyn Embedder) -> Result<Vec<f64>> {
+        let mut found = Vec::new();
+        for question in &self.questions {
+            if question.kind == UNANSWERABLE {
+                let vector = vector_of(embedder, &question.question)?;
+                found.extend(crate::models::nearest(&self.store, &vector)?);
+            }
+        }
+        Ok(found)
+    }
+
     /// The means by the kind of question, and over all that have an answer.
     pub fn measure(
         &self,
@@ -138,14 +160,28 @@ impl Corpus {
         part: Part,
         shown: Option<Mode>,
     ) -> Result<BTreeMap<String, Metrics>> {
+        self.measure_with(settings, part, shown, None)
+    }
+
+    /// The same with the vectors of a model, which [`embed`](Self::embed) has stored.
+    pub fn measure_with(
+        &self,
+        settings: &Settings,
+        part: Part,
+        shown: Option<Mode>,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<BTreeMap<String, Metrics>> {
         let mut by_kind: BTreeMap<String, Vec<Metrics>> = BTreeMap::new();
         for (index, question) in self.questions.iter().enumerate() {
             if !part.has(index) {
                 continue;
             }
-            let query = Query::new(question.question.as_str())
+            let mut query = Query::new(question.question.as_str())
                 .per_source(settings.per_source)
                 .fusion(settings.fusion());
+            if let Some(embedder) = embedder {
+                query = query.vector(vector_of(embedder, &question.question)?);
+            }
             let is_answerable = question.kind != UNANSWERABLE;
             let mut metrics = Metrics::new();
             for (mode, name) in [(Mode::Ask, "ask"), (Mode::Inject, "inject")] {
@@ -172,6 +208,11 @@ impl Corpus {
         let mean = |(kind, metrics): (String, Vec<Metrics>)| (kind, means(&metrics));
         Ok(by_kind.into_iter().map(mean).collect())
     }
+}
+
+fn vector_of(embedder: &dyn Embedder, question: &str) -> Result<Vec<f32>> {
+    let vector = embedder.embed_query(question);
+    vector.map_err(|error| anyhow::anyhow!("the model failed: {error}"))
 }
 
 /// Where the first hit with the answer is.

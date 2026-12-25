@@ -1,0 +1,42 @@
+[package]
+name = "memoryd-models"
+description = "Small embedding and reranking models that run on the CPU of the same machine, for memoryd and on their own"
+keywords = ["embeddings", "onnx", "search", "memory", "agents"]
+categories = ["science", "text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+
+[features]
+default = ["download", "memoryd"]
+# Fetches the files of a model, only when that is called for. The only network code.
+download = ["dep:ureq"]
+# Makes the models an `Embedder` and a `Reranker` of the library. The packages for Node.js and Python leave it out, because
+# a second copy of SQLite has no place in their process.
+memoryd = ["dep:memoryd"]
+
+[dependencies]
+memoryd = { version = "0.1.0", path = "../memoryd", optional = true }
+# Runs the models. Written in Rust, reads ONNX files as they are published, and builds everywhere the rest does.
+rten = { version = "0.24", default-features = false, features = ["onnx_format"] }
+# The inputs and outputs of the models.
+rten-tensor = "0.24"
+# Checksums of the downloaded models.
+sha2 = "0.11"
+# The error enum.
+thiserror = "2.0"
+# Splits text the way each model was trained. `fancy-regex` is the regular expression engine without C code.
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+# Downloads the models over HTTPS.
+ureq = { version = "3.6", optional = true }
+
+[dev-dependencies]
+# A fresh directory per test.
+tempfile = "3.27"
+
+[lints]
+workspace = true

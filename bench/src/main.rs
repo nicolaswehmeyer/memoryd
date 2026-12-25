@@ -12,6 +12,8 @@ mod locomo;
 mod longmemeval;
 mod memory;
 mod metrics;
+#[cfg(feature = "models")]
+mod models;
 mod multilingual;
 mod provenance;
 mod report;
@@ -93,6 +95,21 @@ enum Command {
         /// Only the questions of one half.
         #[arg(long)]
         half: Option<Split>,
+    },
+    /// Measure a local model on the notes in several languages and on the development halves.
+    #[cfg(feature = "models")]
+    Models {
+        /// `english`, `multilingual` or another name, or a folder with `model.onnx` and `tokenizer.json`.
+        model: String,
+        /// Where the known models are, if not in the cache folder of the user.
+        #[arg(long)]
+        folder: Option<PathBuf>,
+        /// The similarity from which a vector alone is enough, instead of that of the model.
+        #[arg(long)]
+        min_similarity: Option<f64>,
+        /// Leave out the benchmarks.
+        #[arg(long)]
+        fixtures_only: bool,
     },
     /// Measure the notes in German, Spanish and French: by words and with hints.
     Languages {
@@ -274,6 +291,22 @@ fn main() -> Result<()> {
                 .then(|| Embedder::load(&cli.cache, Model::Bge))
                 .transpose()?;
             federation::run(&datasets, embedder.as_ref())
+        }
+        #[cfg(feature = "models")]
+        Command::Models {
+            model,
+            folder,
+            min_similarity,
+            fixtures_only,
+        } => {
+            let mut datasets = Vec::new();
+            if !fixtures_only {
+                for benchmark in [Benchmark::Locomo, Benchmark::Longmemeval] {
+                    datasets.push(load(&cli.cache, benchmark, Some(Split::Development))?);
+                }
+            }
+            let embedder = models::load(&model, folder)?;
+            models::run(embedder, Path::new(FIXTURES), &datasets, min_similarity)
         }
         Command::Languages {
             settings,
