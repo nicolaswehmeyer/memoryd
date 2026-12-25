@@ -24,7 +24,7 @@ memoryd = { version = "0.2.0", path = "../memoryd", optional = true }
 # Runs the models. Written in Rust, reads ONNX files as they are published, and builds everywhere the rest does.
 rten = { version = "0.24", default-features = false, features = ["onnx_format"] }
 # The inputs and outputs of the models.
-rten-tensor = "0.24"
+rten-tensor = "0.28"
 # Checksums of the downloaded models.
 sha2 = "0.11"
 # The error enum.
