@@ -115,11 +115,13 @@ fn a_write_does_not_wait_and_the_text_is_found_meanwhile() {
         .search(Query::new("vessel").vector(vec![1.0, 1.0]))
         .unwrap();
     assert_eq!(hits.len(), 1);
+    // It may have seen the write before the store had counted it, and then looks once more.
+    while !worker.status().is_idle {
+        assert!(start.elapsed() < PATIENCE);
+        thread::sleep(Duration::from_millis(1));
+    }
     let status = worker.status();
-    assert_eq!(
-        (status.embedded, status.is_idle, status.last_error),
-        (1, true, None)
-    );
+    assert_eq!((status.embedded, status.last_error), (1, None));
 }
 
 #[test]

@@ -114,8 +114,12 @@ def test_a_write_does_not_wait_and_the_text_is_found_meanwhile(store: Store) -> 
         assert time.monotonic() - start < 0.3
         assert len(store.search("boat")) == 1
         assert worker.wait_until_idle(60)
+        # It may have seen the write before the store had counted it, and then looks once more.
+        while not worker.status().is_idle:
+            assert time.monotonic() - start < 60
+            time.sleep(0.001)
         status = worker.status()
-        assert (status.embedded, status.is_idle, status.last_error) == (1, True, None)
+        assert (status.embedded, status.last_error) == (1, None)
     stats = store.stats()
     assert (stats.vectors, stats.vector_min_similarity) == (1, 0.9)
     assert len(store.search(Query("vessel", vector=array("f", [1, 1])))) == 1

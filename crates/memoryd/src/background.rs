@@ -57,7 +57,9 @@ impl WorkerOptions {
 pub struct WorkerStatus {
     /// Passages that got a vector.
     pub embedded: u64,
-    /// Whether nothing was pending when it last looked, and nothing was written since.
+    /// Whether nothing was pending when it last looked, and nothing was written since. A write that it noticed while it was
+    /// at work can count as one since then until it looks again, which it does at once.
+    /// [`EmbeddingWorker::wait_until_idle`] does not have to wait for that.
     pub is_idle: bool,
     /// Why the last attempt failed; `None` when it did not. The worker tries again by itself, except after a panic of the
     /// embedder, which ends it.
