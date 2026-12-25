@@ -682,27 +682,29 @@ fn additions(speed: &Speed) -> String {
     let mut text = String::new();
     for size in &speed.sizes {
         let (Some(common), Some(typeahead), Some(hints)) =
-            (&size.common, &size.typeahead, size.hints_add_mib)
+            (&size.common, &size.typeahead, &size.hints)
         else {
             continue;
         };
         if text.is_empty() {
             text.push_str(
                 "\n| passages | five common words | typeahead index: built in, s | adds, MiB | start of a word | \
-                 word and start of another | ten words of hints for each passage add, MiB |\n\
-                 |---:|---:|---:|---:|---:|---:|---:|\n",
+                 word and start of another | ten words of hints for a passage, ms | bytes in the file |\n\
+                 |---:|---:|---:|---:|---:|---:|---:|---:|\n",
             );
         }
         push(
             &mut text,
             format_args!(
-                "| {} | {} | {:.1} | {:.0} | {} | {} | {hints:.0} |\n",
+                "| {} | {} | {:.1} | {:.0} | {} | {} | {:.2} | {:.0} |\n",
                 size.passages,
                 percentiles(common),
                 typeahead.build_seconds,
                 typeahead.adds_mib,
                 percentiles(&typeahead.starts),
                 percentiles(&typeahead.two_words),
+                hints.seconds * 1000.0 / hints.passages as f64,
+                hints.adds_mib * f64::from(1 << 20) / hints.passages as f64,
             ),
         );
     }

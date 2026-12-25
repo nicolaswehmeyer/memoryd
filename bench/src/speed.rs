@@ -34,6 +34,8 @@ const COMMON_QUERY_WORDS: usize = 5;
 /// The most frequent words. The rarest of them is in about one passage of forty.
 const COMMON_WORDS: usize = 400;
 const HINT_WORDS: usize = 10;
+/// Every hint writes the index entry of its passage again, which takes a while for a million of them.
+const HINTED_PASSAGES: usize = 20_000;
 const VECTOR_BATCH: usize = 4096;
 
 #[derive(Serialize, Deserialize)]
@@ -69,9 +71,17 @@ pub struct Measured {
     pub common: Option<Latency>,
     #[serde(default)]
     pub typeahead: Option<Typeahead>,
-    /// What ten words of hints for each passage add to the file.
     #[serde(default)]
-    pub hints_add_mib: Option<f64>,
+    pub hints: Option<Hints>,
+}
+
+/// Ten words of hints for each of some passages.
+#[derive(Serialize, Deserialize)]
+pub struct Hints {
+    pub passages: usize,
+    pub seconds: f64,
+    /// What they add to the file.
+    pub adds_mib: f64,
 }
 
 /// The index for search while somebody types.
@@ -307,7 +317,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
     let file_mib_with_vectors = mib(store.stats()?.file_bytes);
     // Last, because they leave free pages behind.
     let typeahead = typeahead(&store, &words)?;
-    let hints_add_mib = hints_add(&store, &words)?;
+    let hints = hints(&store, &words)?;
     Ok(Measured {
         passages: stored,
         text_mib: bytes as f64 / f64::from(1 << 20),
@@ -324,7 +334,7 @@ fn measure(passages: u64, reranker: Option<&Reranker>) -> Result<Measured> {
         turns_ingest_seconds: turns.2,
         common: Some(common),
         typeahead: Some(typeahead),
-        hints_add_mib: Some(hints_add_mib),
+        hints: Some(hints),
         dense: latency(&queries[1..], search)?,
     })
 }
@@ -367,20 +377,27 @@ fn compact_mib(store: &Store) -> Result<f64> {
     Ok(mib(fs::metadata(&copy)?.len()))
 }
 
-/// Gives every passage hints. Returns what that adds to the file.
-fn hints_add(store: &Store, words: &Words) -> Result<f64> {
+/// Gives the first passages hints.
+fn hints(store: &Store, words: &Words) -> Result<Hints> {
     let before = compact_mib(store)?;
     let mut random = Random::new(9);
-    let pending = store.pending_hints(&Filter::default(), usize::MAX)?;
-    for batch in pending.chunks(VECTOR_BATCH) {
+    let pending = store.pending_hints(&Filter::default(), HINTED_PASSAGES)?;
+    let mut seconds = 0.0;
+    for batch in pending.chunks(BATCH) {
         let hint = |item: &PendingHint| {
             let target = Origin::Item(item.reference.clone());
             Hint::new(target, words.text(&mut random, HINT_WORDS))
         };
         let hints: Vec<Hint> = batch.iter().map(hint).collect();
+        let start = Instant::now();
         store.put_hints(&hints)?;
+        seconds += start.elapsed().as_secs_f64();
     }
-    Ok(compact_mib(store)? - before)
+    Ok(Hints {
+        passages: pending.len(),
+        seconds,
+        adds_mib: compact_mib(store)? - before,
+    })
 }
 
 fn latency<T>(queries: &[T], search: impl Fn(&T) -> Result<()>) -> Result<Latency> {
