@@ -85,6 +85,10 @@ fn describe(error: &Error) -> (&'static str, String, Value) {
             "NEWER_SCHEMA",
             json!({ "found": found, "supported": supported }),
         ),
+        Error::NeedsUpgrade { found, supported } => (
+            "NEEDS_UPGRADE",
+            json!({ "found": found, "supported": supported }),
+        ),
         Error::NotEmpty(path) => ("NOT_EMPTY", json!({ "path": path.to_string_lossy() })),
         Error::Import { line, reason } => ("IMPORT", json!({ "line": line, "reason": reason })),
         Error::Busy => ("BUSY", json!({})),

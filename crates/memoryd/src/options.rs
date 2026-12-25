@@ -23,6 +23,10 @@ pub struct Options {
     /// then hands them out, and a passage whose hints change is pending again. Not recorded in the file, so everybody who
     /// writes hints or vectors has to open the store the same way. Off by default.
     pub embed_hints: bool,
+    /// Whether a store from an older version is brought up to date when it is opened, which that version cannot undo or
+    /// read afterwards. Without it opening such a store fails with [`Error::NeedsUpgrade`] and changes nothing, for a program
+    /// that only reads. On by default. A store that does not exist is created either way.
+    pub upgrade: bool,
     /// Sizes, weights and thresholds. Experimental, see [`Tuning`].
     pub tuning: Tuning,
 }
@@ -34,6 +38,7 @@ impl Default for Options {
             redaction: Redaction::Default,
             busy_timeout: Self::DEFAULT_BUSY_TIMEOUT,
             embed_hints: false,
+            upgrade: true,
             tuning: Tuning::default(),
         }
     }
@@ -72,6 +77,12 @@ impl Options {
     /// Sets [`embed_hints`](Self::embed_hints).
     pub fn embed_hints(mut self, embed: bool) -> Self {
         self.embed_hints = embed;
+        self
+    }
+
+    /// Sets [`upgrade`](Self::upgrade).
+    pub fn upgrade(mut self, upgrade: bool) -> Self {
+        self.upgrade = upgrade;
         self
     }
 

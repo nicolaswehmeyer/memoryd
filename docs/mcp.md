@@ -10,7 +10,8 @@ $ memoryd --store /absolute/path/memory.db mcp
 
 - **Store.** Give an absolute path with `--store`. Clients start the server in a directory of their choice, and some do
   not pass on `MEMORYD_STORE`. The server prints the path it uses to stderr. It creates the store if it does not exist.
-- **`--read-only`** offers only `memory_search`, `memory_open` and `memory_entity`. The store must exist.
+- **`--read-only`** offers only `memory_search`, `memory_open` and `memory_entity`. The store must exist, and one from an
+  older version is refused, because an upgrade writes to it; any other command upgrades it.
 - **Models.** In a [build with the feature `models`](cli.md#search-by-meaning) the server searches a store that has
   vectors by meaning too and gives new text vectors. `--rerank` lets a model order the best hits of every search.
 - **Several clients** can use one store together, each with a server of its own.

@@ -18,7 +18,8 @@ use server::Server;
 
 /// Serve the store to an MCP client over stdin and stdout
 ///
-/// Runs until stdin is closed. Creates the store if it does not exist, except with --read-only.
+/// Runs until stdin is closed. Creates the store if it does not exist, and upgrades one from an older version, except with
+/// --read-only.
 #[derive(Args)]
 pub struct Mcp {
     /// Offer only the tools that do not change the store
@@ -34,7 +35,7 @@ pub struct Mcp {
 impl Mcp {
     pub fn run(&self, location: Location) -> Result<(), Failure> {
         let store = if self.read_only {
-            location.open()?
+            location.open_read_only()?
         } else {
             location.open_or_create()?
         };

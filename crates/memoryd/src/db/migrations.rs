@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-use super::{enable_wal, meta};
+use super::{enable_wal, is_analysed_like_here, meta};
 use crate::{Error, Options, Result, text};
 
 /// Step `n` brings a file from version `n` to `n + 1`. Released steps never change; new ones are added at the end.
@@ -26,6 +26,12 @@ pub(super) fn run(connection: &mut Connection, path: &Path, options: &Options) -
     // may be creating the schema between the two things `version` reads.
     let version = version(&*connection.transaction()?, path)?;
     check_supported(version, STEPS)?;
+    if !options.upgrade && version != 0 && !is_current(connection, version)? {
+        return Err(Error::NeedsUpgrade {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
     enable_wal(connection, options.busy_timeout)?;
     if version < SCHEMA_VERSION {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -40,6 +46,10 @@ pub(super) fn run(connection: &mut Connection, path: &Path, options: &Options) -
         transaction.commit()?;
     }
     Ok(())
+}
+
+fn is_current(connection: &Connection, version: u32) -> Result<bool> {
+    Ok(version == SCHEMA_VERSION && is_analysed_like_here(connection)?)
 }
 
 /// Zero for an empty file.

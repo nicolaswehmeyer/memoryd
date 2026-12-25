@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import pickle
+import shutil
 import sqlite3
 from array import array
 from collections.abc import Callable
@@ -90,6 +91,14 @@ def test_a_file_from_a_newer_version_is_refused(path: Path) -> None:
     database.commit()
     database.close()
     raises(memoryd.NewerSchemaError, lambda: Store.open(path), found=999, supported=supported)
+
+
+def test_an_older_store_is_only_upgraded_when_that_is_wanted(path: Path) -> None:
+    shutil.copy(Path(__file__).parents[3] / "tests/fixtures/stores/0.1.0.store", path)
+    careful = memoryd.Options(upgrade=False)
+    raises(memoryd.NeedsUpgradeError, lambda: Store.open(path, careful), found=3, supported=5)
+    Store.open(path).close()
+    Store.open(path, careful).close()
 
 
 def test_a_closed_store_refuses_calls(path: Path) -> None:

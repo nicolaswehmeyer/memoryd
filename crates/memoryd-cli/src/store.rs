@@ -43,6 +43,12 @@ impl Location {
         open_existing(&self.path)
     }
 
+    /// The same for a caller that must not write anything, not even to upgrade the store.
+    pub fn open_read_only(&self) -> Result<Store, Failure> {
+        exists(&self.path)?;
+        Ok(Store::open(&self.path, Options::default().upgrade(false))?)
+    }
+
     pub fn open_or_create(&self) -> Result<Store, Failure> {
         Ok(Store::open(&self.path, Options::default())?)
     }
@@ -78,13 +84,18 @@ impl Location {
 }
 
 pub fn open_existing(path: &Path) -> Result<Store, Failure> {
+    exists(path)?;
+    Ok(Store::open(path, Options::default())?)
+}
+
+fn exists(path: &Path) -> Result<(), Failure> {
     if !path.exists() {
         return Err(Failure::Failed(format!(
             "no store at {}; name one with --store or MEMORYD_STORE, or create it with `memoryd add`",
             path.display()
         )));
     }
-    Ok(Store::open(path, Options::default())?)
+    Ok(())
 }
 
 /// Closes the store after `result` was worked out with it. Its own error matters more than one from closing.

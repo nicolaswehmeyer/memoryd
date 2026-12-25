@@ -101,6 +101,15 @@ class NewerSchemaError(MemorydError):
     """The newest version this build can read."""
 
 
+class NeedsUpgradeError(MemorydError):
+    """The file was written by an older version of memoryd, and the store was opened without :attr:`Options.upgrade`."""
+
+    found: int
+    """The version recorded in the file. The same as ``supported`` when only the text index has to be built again."""
+    supported: int
+    """The version this build writes."""
+
+
 class NotEmptyError(MemorydError):
     """An import needs an empty store."""
 

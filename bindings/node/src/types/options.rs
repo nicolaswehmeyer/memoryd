@@ -31,6 +31,10 @@ pub struct Options {
     /// change is pending again. Not recorded in the file, so everybody who writes hints or vectors has to open the
     /// store the same way. Off by default.
     pub embed_hints: Option<bool>,
+    /// Whether a store from an older version is brought up to date when it is opened, which that version cannot undo or
+    /// read afterwards. With `false` opening such a store fails with `NEEDS_UPGRADE` and changes nothing, for a program
+    /// that only reads. On by default. A store that does not exist is created either way.
+    pub upgrade: Option<bool>,
     /// Sizes, weights and thresholds. Experimental.
     pub tuning: Option<Tuning>,
 }
@@ -61,6 +65,7 @@ impl TryFrom<Options> for memoryd::Options {
             converted.busy_timeout = milliseconds("busy_timeout", timeout)?;
         }
         set(&mut converted.embed_hints, options.embed_hints);
+        set(&mut converted.upgrade, options.upgrade);
         if let Some(tuning) = options.tuning {
             converted.tuning = tuning.try_into()?;
         }

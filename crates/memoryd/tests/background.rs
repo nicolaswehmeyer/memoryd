@@ -64,6 +64,37 @@ fn started(
     (store, toy, worker, directory)
 }
 
+struct Panicking;
+
+impl Embedder for Panicking {
+    fn model(&self) -> &str {
+        "panicking"
+    }
+
+    fn embed_passages(&self, _: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
+        panic!("a bug in a model");
+    }
+
+    fn embed_query(&self, _: &str) -> Result<Vec<f32>, ModelError> {
+        Ok(vec![1.0])
+    }
+}
+
+/// The store stays usable, and the status says why there are no vectors.
+#[test]
+fn a_panic_of_the_model_is_reported() {
+    let (store, _directory) = store().into_parts();
+    let store = Arc::new(store);
+    let worker = EmbeddingWorker::start(Arc::clone(&store), Arc::new(Panicking), quick());
+    let said = [turn("user", day(1), "The boat is red.")];
+    store.put_turns("a", &said).unwrap();
+    assert!(!worker.wait_until_idle(PATIENCE));
+    let status = worker.status();
+    assert!(status.last_error.unwrap().contains("panicked"));
+    assert!(!status.is_idle);
+    assert_eq!(store.search("boat").unwrap().len(), 1);
+}
+
 #[test]
 fn a_write_does_not_wait_and_the_text_is_found_meanwhile() {
     let toy = Toy {

@@ -112,6 +112,8 @@ export type ErrorCode =
   | 'NOT_A_STORE'
   /** The file was written by a newer version of memoryd. `details`: `found`, `supported`. */
   | 'NEWER_SCHEMA'
+  /** The file was written by an older version, and `Options.upgrade` is false. `details`: `found`, `supported`. */
+  | 'NEEDS_UPGRADE'
   /** An import needs an empty store. `details`: `path`. */
   | 'NOT_EMPTY'
   /** A line of an import is damaged. Nothing was imported. `details`: `line`, `reason`. */

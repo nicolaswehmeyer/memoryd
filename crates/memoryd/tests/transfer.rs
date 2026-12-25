@@ -295,6 +295,40 @@ fn version_3_of_the_format_is_written_and_read_as_ever() {
     assert_eq!(hits[0].reference.to_string(), "doc:note#0");
 }
 
+#[test]
+fn an_older_store_is_left_alone_when_it_must_not_be_upgraded() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = store_path(directory.path());
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/stores/0.1.0.store"
+    );
+    std::fs::copy(old, &path).unwrap();
+    let careful = || Options::default().upgrade(false);
+    let error = Store::open(&path, careful()).unwrap_err();
+    assert!(
+        matches!(error, Error::NeedsUpgrade { found: 3, supported } if supported > 3),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(old).unwrap());
+    Store::open(&path, Options::default())
+        .unwrap()
+        .close()
+        .unwrap();
+    let store = Store::open(&path, careful()).unwrap();
+    assert!(!store.search("dishwasher hose").unwrap().is_empty());
+    store.close().unwrap();
+
+    // The index of another analysis has to be built again, which is a change too.
+    let database = rusqlite::Connection::open(&path).unwrap();
+    database
+        .execute("UPDATE meta SET value = 'other' WHERE key = 'analysis'", [])
+        .unwrap();
+    database.close().unwrap();
+    let error = Store::open(&path, careful()).unwrap_err();
+    assert!(matches!(error, Error::NeedsUpgrade { found, supported } if found == supported));
+}
+
 /// `0.1.0.store` was written by the command line tool of that version.
 #[test]
 fn a_store_of_version_0_1_is_upgraded_with_all_it_has() {

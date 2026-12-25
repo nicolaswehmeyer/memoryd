@@ -59,7 +59,8 @@ pub struct WorkerStatus {
     pub embedded: u64,
     /// Whether nothing was pending when it last looked, and nothing was written since.
     pub is_idle: bool,
-    /// Why the last attempt failed; `None` when it did not. The worker tries again by itself.
+    /// Why the last attempt failed; `None` when it did not. The worker tries again by itself, except after a panic of the
+    /// embedder, which ends it.
     pub last_error: Option<String>,
 }
 
@@ -223,7 +224,13 @@ struct Ending<'a>(&'a Shared);
 
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        lock(&self.0.status).has_ended = true;
+        let mut progress = lock(&self.0.status);
+        progress.has_ended = true;
+        if thread::panicking() {
+            let what = "the embedder panicked, and the worker has ended";
+            progress.status.last_error = Some(what.to_owned());
+        }
+        drop(progress);
         self.0.changed.notify_all();
     }
 }

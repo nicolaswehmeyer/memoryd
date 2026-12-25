@@ -100,6 +100,19 @@ pub enum Error {
         supported: u32,
     },
 
+    /// The file was written by an older version of memoryd, and the store was opened without
+    /// [`Options::upgrade`](crate::Options::upgrade). It is unchanged.
+    #[error(
+        "the store has to be upgraded first (schema version {found}, this build writes {supported}), and was opened \
+         without that"
+    )]
+    NeedsUpgrade {
+        /// The version recorded in the file. The same as `supported` when only the text index has to be built again.
+        found: u32,
+        /// The version this build writes.
+        supported: u32,
+    },
+
     /// An import needs an empty store.
     #[error("the store at {} is not empty", .0.display())]
     NotEmpty(PathBuf),

@@ -199,6 +199,7 @@ impl FromPython for Options {
             .redaction(get(value, "redaction")?)
             .busy_timeout(get(value, "busy_timeout")?)
             .embed_hints(get(value, "embed_hints")?)
+            .upgrade(get(value, "upgrade")?)
             .tuning(get(value, "tuning")?))
     }
 }

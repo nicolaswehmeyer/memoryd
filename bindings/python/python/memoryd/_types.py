@@ -252,6 +252,10 @@ class Options:
     """Whether hints are part of the text to embed. :meth:`Store.pending_vectors` then hands them out, and a passage whose
     hints change is pending again. Not recorded in the file, so everybody who writes hints or vectors has to open the
     store the same way."""
+    upgrade: bool = True
+    """Whether a store from an older version is brought up to date when it is opened, which that version cannot undo or
+    read afterwards. Without it opening such a store raises :class:`NeedsUpgradeError` and changes nothing, for a program
+    that only reads. A store that does not exist is created either way."""
     tuning: Tuning = Tuning()
     """Sizes, weights and thresholds. Experimental."""
 

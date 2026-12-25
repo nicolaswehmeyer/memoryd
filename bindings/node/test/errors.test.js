@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { readFileSync, writeFileSync } = require('node:fs')
+const { copyFileSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const { test } = require('node:test')
@@ -99,6 +99,16 @@ test('a file from a newer version is refused', async (t) => {
   database.close()
   const details = { found: 999, supported: schemaVersion }
   await fails(() => Store.open(path), () => Store.openSync(path), 'NEWER_SCHEMA', details)
+})
+
+test('an older store is only upgraded when that is wanted', async (t) => {
+  const path = join(folder(t), 'memory.db')
+  copyFileSync(join(__dirname, '../../../tests/fixtures/stores/0.1.0.store'), path)
+  const options = { upgrade: false }
+  const details = { found: 3, supported: 5 }
+  await fails(() => Store.open(path, options), () => Store.openSync(path, options), 'NEEDS_UPGRADE', details)
+  closing(t, await Store.open(path)).closeSync()
+  closing(t, await Store.open(path, options))
 })
 
 test('a store locked by another writer is busy', async (t) => {

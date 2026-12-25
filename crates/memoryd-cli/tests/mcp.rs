@@ -458,6 +458,22 @@ fn wrong_input_says_what_is_wrong() {
 }
 
 #[test]
+fn read_only_does_not_upgrade() {
+    let sandbox = Sandbox::new();
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/stores/0.1.0.store"
+    );
+    std::fs::copy(old, sandbox.path("memory.db")).unwrap();
+    let refused = sandbox.run(&["mcp", "--read-only"]);
+    refused.fails(1, "has to be upgraded first");
+    sandbox.text(&["stats"]);
+    let mut client = Client::modern(&sandbox, &["--read-only"]);
+    assert_eq!(client.tool_names().len(), 3);
+    client.close();
+}
+
+#[test]
 fn read_only_cannot_write() {
     let sandbox = Sandbox::new();
     sandbox.write("a.md", "Rye bread.");

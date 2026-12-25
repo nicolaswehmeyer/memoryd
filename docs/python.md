@@ -65,6 +65,7 @@ Options(
     redaction: Literal["default", "off"] | Callable[[str], str] = "default",
     busy_timeout: float = ...,
     embed_hints: bool = False,
+    upgrade: bool = True,
     tuning: Tuning = Tuning(),
 )
 Tuning(
@@ -160,7 +161,8 @@ opened the same file on its own can read it, and gets a `BusyError` when it writ
   File](https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application). Other
   processes may read the file with any SQLite.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
-  (`NewerSchemaError`). The schema version is 5: 2 came with metadata for turns, 4 with hints and 5 with keys of
+  (`NewerSchemaError`). Stop its processes first: they can still read, but their writes fail from then on. With
+  `upgrade=False` an older store is an error instead (`NeedsUpgradeError`) and stays as it is. The schema version is 5: 2 came with metadata for turns, 4 with hints and 5 with keys of
   turns. The text index of an older store is built again once, which takes a moment in a large store. Exports have
   format version 3; versions 1 and 2 can still be imported.
 - **Permissions.** On Unix a new store and a backup can only be read and written by their owner. On Windows they get the
@@ -695,8 +697,8 @@ hits = store.search_reranked(query, reranker, depth=50)
 |---|---|
 | `english` | Vectors for English. |
 | `multilingual` | Vectors for around a hundred languages, English among them; larger. |
-| `compact` | The same from a newer and smaller network. Finds about as much with two thirds of the memory. |
-| `static` | Vectors for 40 languages from a table of words. Hundreds of times faster than the others, and finds less. |
+| `compact` | The same from a newer and smaller network. Finds nearly as much with less memory. |
+| `static` | Vectors for 40 languages from a table of words. At least fifty times faster with passages than the others, and finds less. |
 | `reranker` | Scores for a question and a passage in English. |
 
 ```python
@@ -740,8 +742,8 @@ Recipe(
 ```
 
 Only `download` uses the network, from pinned revisions and compared with a checksum. A model is loaded by its first
-call and leaves the memory after `idle` seconds without one, five minutes by default; `None` keeps it. Both classes also
-have `is_loaded()` and `unload()`. `from_files` takes a model of your own in the ONNX format. Every failure is a
+call and leaves the memory after `idle` seconds without one, five minutes by default; `None` keeps it. The memory goes
+back to the system, see [decisions.md](decisions.md#models-of-the-command-line-tool). Both classes also have `is_loaded()` and `unload()`. `from_files` takes a model of your own in the ONNX format. Every failure is a
 subclass of `MemorydModelsError`: `ModelNotFoundError` when the files are not there, `NoFolderError`, `WrongKindError`
 for a reranker that should make vectors or the other way round, `ModelFileError` or `ModelRuntimeError`. An unknown name
 is a `ValueError`.
@@ -886,6 +888,7 @@ Every failure of the library is a subclass of `MemorydError`.
 | `ModelError` | | An embedder or a reranker returned another number of results than expected, or one that is not a number. |
 | `NotAStoreError` | `path` | The file is not a memoryd store. |
 | `NewerSchemaError` | `found`, `supported` | The file was written by a newer version. |
+| `NeedsUpgradeError` | `found`, `supported` | The file was written by an older version, and `Options.upgrade` is false. |
 | `NotEmptyError` | `path` | An import needs an empty store. |
 | `ImportFailedError` | `line`, `reason` | A line of an import is damaged. Nothing was imported. |
 | `BusyError` | | Another writer held the store for longer than `busy_timeout`. |

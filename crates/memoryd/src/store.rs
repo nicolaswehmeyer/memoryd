@@ -81,7 +81,11 @@ impl Store {
     /// Opens the store at `path`, creating it if there is no file and upgrading it if it is from an older version.
     ///
     /// Fails with [`Error::NewerSchema`] for a file from a newer version and with [`Error::NotAStore`] for any other
-    /// file; neither is changed.
+    /// file; neither is changed. With [`Options::upgrade`] switched off a file from an older version is an
+    /// [`Error::NeedsUpgrade`].
+    ///
+    /// Before a store is upgraded, stop the programs of the older version that have it open: they can still read it, but
+    /// their writes fail from then on.
     pub fn open(path: impl AsRef<Path>, options: Options) -> Result<Self> {
         options.validate()?;
         Ok(Self {

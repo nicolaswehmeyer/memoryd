@@ -112,6 +112,8 @@ export type ErrorCode =
   | 'NOT_A_STORE'
   /** The file was written by a newer version of memoryd. `details`: `found`, `supported`. */
   | 'NEWER_SCHEMA'
+  /** The file was written by an older version, and `Options.upgrade` is false. `details`: `found`, `supported`. */
+  | 'NEEDS_UPGRADE'
   /** An import needs an empty store. `details`: `path`. */
   | 'NOT_EMPTY'
   /** A line of an import is damaged. Nothing was imported. `details`: `line`, `reason`. */
@@ -1044,6 +1046,12 @@ export interface Options {
    * store the same way. Off by default.
    */
   embedHints?: boolean
+  /**
+   * Whether a store from an older version is brought up to date when it is opened, which that version cannot undo or
+   * read afterwards. With `false` opening such a store fails with `NEEDS_UPGRADE` and changes nothing, for a program
+   * that only reads. On by default. A store that does not exist is created either way.
+   */
+  upgrade?: boolean
   /** Sizes, weights and thresholds. Experimental. */
   tuning?: Tuning
 }

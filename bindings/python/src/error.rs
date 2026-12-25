@@ -97,6 +97,12 @@ fn describe<'py>(py: Python<'py>, error: &Error) -> PyResult<Bound<'py, PyAny>> 
             exception.setattr("supported", supported)?;
             exception
         }
+        Error::NeedsUpgrade { found, supported } => {
+            let exception = new("NeedsUpgradeError")?;
+            exception.setattr("found", found)?;
+            exception.setattr("supported", supported)?;
+            exception
+        }
         Error::NotEmpty(path) => {
             let exception = new("NotEmptyError")?;
             exception.setattr("path", path.as_os_str())?;
