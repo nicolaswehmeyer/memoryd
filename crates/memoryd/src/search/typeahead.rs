@@ -51,8 +51,11 @@ pub(super) fn find(
         .iter()
         .map(|title| format!("\"{title}\""))
         .collect();
-    for source in newest(reading, &typed, &whole.join(" OR "), Part::Titles, depth)? {
-        add_title(reading, &mut found, source, WHOLE_TITLE)?;
+    // A query with too many words is no title.
+    if !whole.is_empty() {
+        for source in newest(reading, &typed, &whole.join(" OR "), Part::Titles, depth)? {
+            add_title(reading, &mut found, source, WHOLE_TITLE)?;
+        }
     }
     for (share, source) in ranked(reading, &typed, Part::Titles, depth)? {
         add_title(reading, &mut found, source, TITLE + share)?;

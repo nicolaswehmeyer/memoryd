@@ -172,6 +172,29 @@ fn letters_digits_and_signs_can_be_words() {
     assert_eq!(fixture.references("Küche"), ["doc:ascii#0"]);
 }
 
+/// The first words count, and more of them are no error.
+#[test]
+fn a_long_query_is_searched_too() {
+    let fixture = store_with(Options::default().languages([Language::German]));
+    let s = &fixture.store;
+    s.set_typeahead(true).unwrap();
+    let words: Vec<String> = (0..50).map(|n| format!("wort{n}")).collect();
+    let title = words[..13].join(" ");
+    s.put_document(&document("long", &title, &words.join(" ")))
+        .unwrap();
+    s.put_document(&document("short", "wort0", "wort1"))
+        .unwrap();
+    for count in [12, 13, 50] {
+        assert_eq!(
+            find(&fixture, &words[..count].join(" ")),
+            ["doc:long#0"],
+            "{count}"
+        );
+        assert!(find(&fixture, &"ü ".repeat(count)).is_empty(), "{count}");
+        assert!(find(&fixture, &"… ".repeat(count)).is_empty(), "{count}");
+    }
+}
+
 #[test]
 fn a_store_without_the_index_is_named() {
     let (first, second) = (filled(), store());
