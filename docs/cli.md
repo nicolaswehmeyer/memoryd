@@ -549,22 +549,22 @@ Everything else works offline, and a command that needs a missing model says so 
 
 ```console
 $ memoryd models list
-english       35 MB   BAAI/bge-small-en-v1.5, MIT                      not downloaded
-multilingual  136 MB  intfloat/multilingual-e5-small, MIT              not downloaded
-compact       165 MB  hotchpotch/bekko-embedding-v1-a8m, MIT           not downloaded
-static        58 MB   hotchpotch/bekko-static-embedding-v1, MIT        not downloaded
-reranker      24 MB   cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0  not downloaded
+english       35 MB   BAAI/bge-small-en-v1.5, converted by Xenova, MIT                      not downloaded
+multilingual  135 MB  intfloat/multilingual-e5-small, converted by Xenova, MIT              not downloaded
+compact       164 MB  hotchpotch/bekko-embedding-v1-a8m, MIT                                not downloaded
+static        57 MB   hotchpotch/bekko-static-embedding-v1, MIT                             not downloaded
+reranker      24 MB   cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, Apache-2.0  not downloaded
 ```
 
-For other languages than English there are three. `compact` is the one to choose for a new store: it finds as much as
-`multilingual` with a third less memory. `static` needs less than a fifth of the memory of `multilingual`, is hundreds of
-times faster, and finds less. [decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server
-lets go of a model that nobody has needed for five minutes. The models are kept in the
+For other languages than English there are three. `compact` is the one to choose for a new store: it finds nearly as
+much as `multilingual` with less memory. `static` needs less than a fifth of the memory of `multilingual`, is many times
+faster, and finds less. [decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server lets go
+of a model that nobody has needed for five minutes, and its memory goes back to the system. The models are kept in the
 cache folder of the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
 
 ```console
 $ memoryd models download english
-english  35 MB  BAAI/bge-small-en-v1.5, MIT  models/english
+english  35 MB  BAAI/bge-small-en-v1.5, converted by Xenova, MIT  models/english
 ```
 
 `embed` gives every passage of a store a vector. From then on every command that stores text, and the MCP server, do it

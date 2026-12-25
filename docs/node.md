@@ -693,7 +693,7 @@ const hits = await store.searchReranked(query, reranker.score, 50)
 | `english` | Vectors for English. |
 | `multilingual` | Vectors for around a hundred languages, English among them; larger. |
 | `compact` | The same from a newer and smaller network. Finds nearly as much with less memory. |
-| `static` | Vectors for 40 languages from a table of words. At least fifty times faster with passages than the others, and finds less. |
+| `static` | Vectors for 40 languages from a table of words. Many times faster than the others, and finds less. |
 | `reranker` | Scores for a question and a passage in English. |
 
 ```ts

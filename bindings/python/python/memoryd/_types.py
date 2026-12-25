@@ -187,15 +187,15 @@ class Tuning:
     """A stem with at least this many characters also matches longer words that start with it. ``None`` turns prefixes
     off."""
     min_part_chars: int | None = _TUNING["min_part_chars"]
-    """In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
-    Swedish, a word with at least this many characters is also found as the first or the last part of a longer one, and a
-    compound of the query as two words. ``None`` turns it off."""
+    """Finds ``Mietvertrag`` with ``Vertrag``: the fewest characters of each part of a compound. ``None`` turns it off.
+    It applies to text in a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+    Swedish, in a store with that language. The other part has to be a word of the store or of the query as well,
+    without letters that join the two. A compound of the query is found as two whole words in one passage."""
     prefix_weight: float = _TUNING["prefix_weight"]
-    """What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to
-    1."""
+    """What a passage that only has a longer word starting with the stem counts, compared with one that has the stem
+    itself, from 0 to 1."""
     part_weight: float = _TUNING["part_weight"]
-    """The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
-    which says more about the word it starts or ends with."""
+    """The same for a passage that only has the word as a part of a compound, or a compound as its two words."""
     min_collection: int = _TUNING["min_collection"]
     """The evidence in a store with fewer passages is worked out as if it had this many."""
     evidence_terms: int = _TUNING["evidence_terms"]

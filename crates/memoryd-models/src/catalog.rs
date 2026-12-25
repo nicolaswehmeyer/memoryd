@@ -83,8 +83,8 @@ pub enum Model {
     /// Vectors for around a hundred languages from a newer and smaller network. Finds nearly as much as
     /// [`Multilingual`](Self::Multilingual) with less memory.
     Compact,
-    /// Vectors for 40 languages from a table of words, without a network. At least fifty times faster with passages than the
-    /// others, needs about as little memory as [`English`](Self::English), and finds less.
+    /// Vectors for 40 languages from a table of words, without a network. Many times faster than the others, needs about as
+    /// little memory as [`English`](Self::English), and finds less.
     Static,
     /// Scores for a question and a passage in English.
     Reranker,

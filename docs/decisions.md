@@ -544,8 +544,8 @@ Numbers that explain a choice compare it with the search as it was then, so they
 ### Hints are a column of the index and never part of a result
 
 - **Decision:** `put_hints` attaches text to a passage, a turn or a source. It is searched in a column of its own with a
-  weight (`ColumnWeights::hints`, 1 by default), counts as evidence, and is returned by `hint` and an export only. The
-  hints of a source count for each of its passages, like its title; those of a long turn stand with its first piece.
+  weight (`ColumnWeights::hints`, 1 by default), counts as evidence, and is returned by `hint` and an export only, and with
+  `Options::embed_hints` by `pending_vectors`, for the model. The hints of a source count for each of its passages, like its title; those of a long turn stand with its first piece.
 - **Length:** they do not count for the length of a passage. Otherwise good hints would make its own words count less.
 - **They go with the text they are about.** A passage that is replaced loses them, because they may not hold any more. An
   empty hint says that there is nothing to add, so that `pending_hints` does not hand out the item again.
@@ -562,11 +562,12 @@ Numbers that explain a choice compare it with the search as it was then, so they
   | | first | among 5 | injected | for nothing |
   |---|---:|---:|---:|---:|
   | no hints | 0.814 | 0.900 | 0.300 | 0.000 |
-  | written from the passages alone, by a rule | 0.971 | 1.000 | 0.729 | 0.000 |
+  | written from the passages alone | 0.971 | 1.000 | 0.729 | 0.000 |
   | written with the questions in mind | 0.971 | 0.986 | 0.843 | 0.000 |
 
-  The second row is what to expect of a program that writes up to eight keywords and two questions for each passage. The
-  third one only shows that the mechanism works. All of it is a small invented corpus.
+  The hints of the second row are up to eight keywords and two questions for each passage, by somebody who had not seen
+  the questions. They were written once, no program makes them again, and other hints will do better or worse. The third
+  row only shows that the mechanism works. All of it is a small invented corpus.
 
 ### Several stores are ranked apart and merged by their best passage
 

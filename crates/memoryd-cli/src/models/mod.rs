@@ -63,7 +63,7 @@ impl ValueEnum for Named {
             Model::English => "English",
             Model::Multilingual => "Around a hundred languages, English among them; the largest",
             Model::Compact => "Around a hundred languages, with less memory",
-            Model::Static => "40 languages; much faster, small, and finds less",
+            Model::Static => "40 languages; many times faster, small, and finds less",
             Model::Reranker => {
                 "Reads questions and passages together to improve the order; English"
             }

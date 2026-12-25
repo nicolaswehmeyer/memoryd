@@ -110,8 +110,8 @@ prefix, where `/` separates the levels.
   `unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'`. The additional token characters keep identifiers whole:
   `exact` holds them unsplit (paths, symbols, version numbers, error codes), so `parse_config` or `E0502` match as
   typed.
-- `ends` has long words with their letters reversed, for languages that write compounds as one word. It and `hints` do not
-  count for the length of a passage.
+- `ends` has the long words of passages in languages that write compounds as one word, as they are written and with their
+  letters reversed. It and `hints` do not count for the length of a passage.
 - An index for typeahead, with words as they are written, exists only in a store that has asked for it.
 - Text is stored once. The FTS table is an external-content index over a view of the passages.
 - Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model name,
@@ -134,8 +134,10 @@ prefix, where `/` separates the levels.
   words, so that "May 2026" finds "repainted the hull last week" said on the 20th. Only what has one meaning is
   resolved: `next Friday` said on a Monday, `the last week` and `in two weeks` are left alone. The stored text is not
   changed.
-- In languages that write compounds as one word, a word also finds those it starts or ends, and a compound of the query is
-  found as two words.
+- In languages that write compounds as one word, a word also finds the compounds it is the first or the last part of, if
+  the other part is a word of the store or of the query. A compound of the query is found as two words. A passage is in
+  such a language when it has more of their stop words than of the others.
+- In a store with German a query is looked up with `ü` and with `ue`, whichever it was typed with.
 - Stop words per language from a small built-in list; a query that consists only of stop words is searched by their
   stems.
 - Query terms that occur in more than a quarter of all passages are no evidence while a rarer term remains. They still
@@ -236,7 +238,8 @@ supports it; for injection it also needs the evidence `Mode::Ask` wants.
 
 The models of the command line tool come with theirs: 0.72 for `english`, 0.875 for `multilingual`, 0.52 for `compact`
 and 0.53 for `static`. The first two are the lowest of the values tried that kept 95% of the unrelated questions silent on
-both benchmarks in version 0.1. `decisions.md` has what they do on short notes in other languages, where a lower one is
+both benchmarks in version 0.1. Since then a short passage needs less to be injected. With any of the last three 92 to 94%
+stay silent on LongMemEval and 99% on LoCoMo, a little less than step 4 asks for. `decisions.md` has what they do on short notes in other languages, where a lower one is
 better for `multilingual`.
 
 ### How sure a hit is

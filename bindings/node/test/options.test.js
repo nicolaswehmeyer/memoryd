@@ -129,7 +129,7 @@ test('parts of compounds are found, and can be turned off', async (t) => {
   const found = async (minPartChars) => {
     const { store } = await open(t, { languages: ['de'], tuning: { minPartChars } })
     await store.putDocument({ id: 'a', text: 'Der Kellerschlüssel hängt am Haken.' })
-    return (await store.search('Schlüssel')).length
+    return (await store.search('Schlüssel im Keller')).length
   }
   assert.equal(await found(4), 1)
   assert.equal(await found(null), 0)

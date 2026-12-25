@@ -113,15 +113,16 @@ pub struct Tuning {
     /// off.
     #[napi(ts_type = "number | null")]
     pub min_prefix_chars: Option<Either<f64, Null>>,
-    /// In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
-    /// Swedish, a word with at least this many characters is also found as the first or the last part of a longer one,
-    /// and a compound of the query as two words. `null` turns it off.
+    /// Finds `Mietvertrag` with `Vertrag`: the fewest characters of each part of a compound. `null` turns it off. It
+    /// applies to text in a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+    /// Swedish, in a store with that language. The other part has to be a word of the store or of the query as well,
+    /// without letters that join the two. A compound of the query is found as two whole words in one passage.
     #[napi(ts_type = "number | null")]
     pub min_part_chars: Option<Either<f64, Null>>,
-    /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
+    /// What a passage that only has a longer word starting with the stem counts, compared with one that has the stem
+    /// itself, from 0 to 1.
     pub prefix_weight: Option<f64>,
-    /// The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
-    /// which says more about the word it starts or ends with.
+    /// The same for a passage that only has the word as a part of a compound, or a compound as its two words.
     pub part_weight: Option<f64>,
     /// The evidence in a store with fewer passages is worked out as if it had this many.
     pub min_collection: Option<f64>,

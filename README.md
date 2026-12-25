@@ -39,8 +39,9 @@ a tie: the 95% interval of the difference is −0.014 to +0.027.
 - **Median search** includes embedding the question. For memoryd the search and the embedding were measured apart and
   are added; the embedding took 15.3 ms on one CPU thread. *CPU* and *GPU* say where the embedding model ran; for
   MemPalace and Basic Memory this was not recorded. The times of mem0 are mostly those of a hosted service.
-- **Versions.** The first row is the released code (`96b82c0`). The accuracies of the other two rows of memoryd are from
-  one version earlier (`4906079`) and were not measured again; all its times are from the released code.
+- **Versions.** The first row is version 0.1.0 (`96b82c0`), and so are all times of memoryd. The accuracies of its other
+  two rows are from shortly before (`4906079`). For version 0.2 the answers were not measured again: in English it [finds
+  the same](docs/benchmarks.md#version-02) when it is asked.
 - **Models.** memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version,
   with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in [a test with an earlier
   search](docs/decisions.md#models-of-the-command-line-tool).
@@ -343,7 +344,8 @@ sizes, the metrics and the tuning.
   on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.
 - **Turns that do not say what they are about.** memoryd does not rewrite what it stores, so "she" stays "she".
 - **Scope of the measurements.** Two benchmarks, both English conversations. Search in documents and other languages has
-  only been checked on small invented texts: 110 questions in [German, Spanish and French](docs/benchmarks.md#version-02). memoryd is new, and version 0.2 has not been used in production.
+  only been checked on small invented texts: 110 questions in [German, Spanish and
+  French](docs/benchmarks.md#version-02). memoryd is new, and version 0.2 has not been used in production.
 
 ## Status
 

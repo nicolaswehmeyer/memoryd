@@ -17,8 +17,8 @@ use crate::memory::Settings;
 use crate::metrics::{Metrics, flag, means};
 
 pub const LANGUAGES: [Language; 3] = [Language::German, Language::Spanish, Language::French];
-/// The hints there are, and what a row with them is called. The first were written from the notes alone, by a rule, without
-/// sight of the questions. The second were written with the questions in mind and only show that the mechanism works.
+/// The hints there are, and what a row with them is called. The first were written once from the notes alone, up to eight
+/// keywords and two questions for each, by somebody who had not seen the questions. No program makes them again. The second were written with the questions in mind and only show that the mechanism works.
 pub const HINTS: [(&str, &str); 2] = [
     (
         "hints-from-passages.jsonl",

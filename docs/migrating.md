@@ -14,6 +14,7 @@ named below; [api-conventions.md](api-conventions.md) has the sources.
 | [Anthropic's memory tool](#anthropics-memory-tool) | `memoryd.integrations.anthropic`, `memoryd/integrations/memory-tool` | the handler |
 | [Zep, Graphiti, Letta](#zep-graphiti-and-letta) | the API of memoryd | the calls, see the tables |
 | [MCP reference memory server](#the-mcp-reference-memory-server) | `memoryd mcp` | the names of the tools |
+| [Version 0.1 of memoryd](#version-01-of-memoryd) | the same files | none for most programs |
 
 In Python the frameworks are optional: `pip install "memoryd[langgraph]"` installs the one of that name. The extras are
 `anthropic`, `langchain`, `langgraph`, `llama-index` and `openai-agents`. The mem0 interface needs neither an extra nor
@@ -373,3 +374,23 @@ other tools, described in [mcp.md](mcp.md), so a prompt that names the tools of 
 | `delete_entities` | `memory_forget` |
 | `delete_observations`, `delete_relations` | delete the source of the fact with `memory_forget`, or a single fact with `delete_observation` of the API |
 | `read_graph` | no counterpart; a search with a budget instead of the whole graph |
+
+## Version 0.1 of memoryd
+
+Version 0.2 opens a store of version 0.1 and brings it up to date, from schema version 3 to 5. It happens in one
+transaction when the store is opened for the first time, by any command and by any program with the library, and builds the
+text index again. That took 5 seconds for 200,000 turns. A process that is stopped in the middle leaves the old store or
+the new one without its index, which the next one builds.
+
+1. **Keep a copy.** `memoryd backup before.db` with version 0.1, or a copy of the file while nothing has it open. Version
+   0.1 refuses the file after the upgrade, and it cannot read an export of version 0.2.
+2. **Stop every process of version 0.1** that has the store open: servers, agents, applications. One that goes on can still
+   read, but its writes fail with "no such function: memoryd_hints".
+3. **Open the store** with version 0.2, for example with `memoryd stats`.
+
+Nothing in the store is lost or changes its reference, and vectors stay. What a search finds in English is the same, except
+that `inject` brings up more, see the [changelog](../CHANGELOG.md). In German, Dutch, Danish, Norwegian and Swedish it finds
+more.
+
+`memoryd mcp --read-only` does not upgrade a store and ends with an error, because it promises not to write. A program can
+ask for the same: `Options::upgrade(false)` in Rust, `upgrade: false` in Node.js, `Options(upgrade=False)` in Python.

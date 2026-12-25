@@ -1,8 +1,8 @@
 # Use cases
 
-Eight things memoryd can be used for today, each with a small example. The commands and programs run as shown. Those
-under [A private and a shared memory](#a-private-and-a-shared-memory-in-german) need what comes after version 0.1. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The
-time of a document is that of its file, so yours will differ from the ones shown.
+Eight things memoryd can be used for today, each with a small example. The commands and programs run as shown, with
+version 0.2. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The time
+of a document is that of its file, so yours will differ from the ones shown.
 
 The packages for Python and Node.js are built [from source](../bindings/python/README.md#install-from-source) until they
 are published.
@@ -55,8 +55,9 @@ user: No, I stay with my sister.
 ## A private and a shared memory, in German
 
 An assistant that knows a person has things nobody else may read. Two files keep them apart, and a search over both says
-which one a hit is from. The order of the hits of the shared store does not depend on what is in the private one, only how many of them fit. The languages are
-chosen when a store is created; German is one of those that find a word in its compounds.
+which one a hit is from. The order of the hits of the shared store does not depend on what is in the private one, only
+how many of them fit. The languages are chosen when a store is created. In German a word also finds the compounds it is a
+part of, if the other part is a word of the store or the question too: `Miete` and `Vertrag` the `Mietvertrag`.
 
 ```python
 from memoryd import Federation, Hint, ItemOrigin, Options, Query, Store, Turn
@@ -70,7 +71,7 @@ with Store.open("family.db", german) as family, Store.open("mira.db", german) as
     mira.put_hints([Hint(ItemOrigin(turn), "Umzug, Kündigung, Wohnung, Vertrag")])
 
     both = Federation({"family": family, "mira": mira})
-    for hit in both.search(Query("Wann endet der Vertrag für die Wohnung?")):
+    for hit in both.search(Query("Wann endet der Vertrag für die Miete der Wohnung?")):
         print(hit.store, hit.key, hit.text)
 
     # While somebody types.

@@ -3,33 +3,72 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), with the exceptions the documentation of the crate names.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
 
-For version 0.2.0. A store of version 0.1 is upgraded when it is opened, which builds its text index again; version 0.1
-refuses it afterwards. An export has format version 3; versions 1 and 2 are still read.
+### Before you upgrade
+
+- **There is no way back.** Version 0.2 upgrades a store of version 0.1 when it opens it, also for a plain search, and builds
+  its text index again. Version 0.1 refuses the file afterwards. Keep a copy, or an export made with version 0.1.
+- **Version 0.1 cannot read an export of version 0.2,** which has format version 3 even when it uses nothing new. Version 0.2
+  reads the formats 1, 2 and 3.
+- **Stop the processes of version 0.1 first.** One that stays open during the upgrade can still read, but every write fails
+  with "no such function: memoryd_hints". Nothing is damaged.
+- To look at an old store without upgrading it, open it with `Options::upgrade` switched off. It is then an error,
+  `Error::NeedsUpgrade`, and the file stays as it is. `memoryd mcp --read-only` does this now.
+
+[Coming from version 0.1](docs/migrating.md#version-01-of-memoryd) has the steps.
 
 ### Added
 
-- **Hints**: text of the caller for a passage, a turn or a source that is searched and never returned.
-- **Several stores searched as one** with `Federation`. By default the order of a store's hits among each other, and their
-  evidence and confidence, do not depend on the other stores; how many of them fit within limit, budget and `recent` does.
-- **Typeahead**: `Mode::Typeahead` with an index that a store has on request.
-- **An id of the caller for a turn**, `Turn::key`: `turn` finds it, and storing it again replaces it in its place.
-  `replace_turns` brings a conversation in line with a log that was edited elsewhere.
-- **Metadata on hits**, with `Query::metadata`, and `recent_collections` for the sources that `recent` adds.
-- **Vectors in the background** with `EmbeddingWorker`. An `Embedder` can name the similarity that is enough for it.
-- **The crate `memoryd-models`** with the local models, which lets go of a model after five idle minutes, and optional
-  packages with them for Node.js and Python. Two more multilingual models, `compact` and `static`.
+- **Hints**: text of the caller for a passage, a turn or a source that is searched and never shown. `Hint`, `PendingHint`,
+  `Store::put_hints`, `delete_hints`, `hint` and `pending_hints`. With `Options::embed_hints` they are part of the text to
+  embed too, and `PendingVector::hints` hands them out for that.
+- **Several stores searched as one** with `Federation` and `Statistics`; `Hit::store` names the store of a hit. By default
+  the order of a store's hits among each other, and their evidence, confidence and similarity, do not depend on the other
+  stores; how many of them fit within limit, budget and `recent` does, and so does their fused score.
+- **Typeahead**: `Mode::Typeahead`, with an index that `Store::set_typeahead` builds on request.
+- **An id of the caller for a turn**, `Turn::key`: `Store::turn` finds it, and storing it again replaces it in its place.
+  `Store::replace_turns` brings a conversation in line with a log that was edited elsewhere. `Hit::key` and `Missing::Key`
+  have it too.
+- **Metadata on hits**, `Hit::source_metadata` and `turn_metadata`, when `Query::metadata` asks for it, and
+  `Query::recent_collections` for the sources that `recent` adds first.
+- **Vectors in the background** with `EmbeddingWorker`, `WorkerOptions` and `WorkerStatus`. `Embedder::min_similarity` names
+  the similarity that is enough for a model.
+- **The crate `memoryd-models`** with the local models, and optional packages with them for Node.js and Python. Two more
+  multilingual models, `compact` and `static`. A model is let go after five idle minutes, and with the
+  `ReleasingAllocator` of the crate, which the packages and the command line tool use, its memory goes back to the system.
+- `Options::upgrade` and `Error::NeedsUpgrade`, see above.
 - In the command line tool `hints`, `typeahead`, `search --also`, `--shared-statistics`, `--with-metadata` and
   `--recent-collection`, and `import-chat --replace`. In the MCP server `hints`, `recent_collections` and `with_metadata`.
 
 ### Changed
 
-- **Languages that write compounds as one word** find a word in the compounds it starts or ends, and a compound as two
-  words. The stop lists other than the English one know many more function words.
-- **`Mode::Inject`** wants less evidence of a short passage with several words of the query, so it brings up more.
+- **German, Dutch, Danish, Norwegian and Swedish** find a word in the compounds that start or end with it, `Vertrag` in
+  `Mietvertrag`, when the other part is a word of the store or of the query too, and a compound of the query as its two
+  words. A compound whose other part occurs nowhere on its own is not found that way, and two words that happen to make up
+  another one are taken for it. Passages in other languages are not affected.
+- **Umlauts typed as two letters** find the word in a store with German, `muell` and `Müll`, and the other way round.
+- **The stop lists** other than the English one know many more function words.
+- **`Mode::Inject`** wants less evidence of a passage of at most 60 words that has two words of the query. It brings up
+  more that is wanted and a little more that is not. On the development halves some evidence comes up for 0.456 of the
+  questions instead of 0.367 on LongMemEval and for 0.333 instead of 0.243 on LoCoMo. Of the unrelated questions 0.962
+  instead of 0.983 and 0.994 instead of 1.000 still bring up nothing. With `Tuning::inject_gate_short` set to the value of
+  `inject_gate` it is as before.
+- **`Mode::Ask` in English** ranks as before. Hits with equal scores, or scores that differ by less than the old way of
+  counting could tell, may come in another order.
 - **Search is faster**, most of all for common words in large stores.
-- `Deleted`, `Stats`, `Stored`, `Hit`, `PendingVector` and their JSON have new fields.
+- **`Store::pending_vectors`** also lists passages that have a vector which is out of date: the author of a turn has changed,
+  or with `Options::embed_hints` its hints.
+- **The MCP server** lets go of a model that nobody has needed for five minutes. With `--read-only` it refuses a store that
+  has to be upgraded.
+- **The files of a downloaded model** are compared with their checksums whenever the model is loaded.
+
+### Breaks a build
+
+A program that builds one of these types with a struct literal needs the new fields or `..Default::default()`: `Turn`
+(`key`), `Query` (`metadata`, `recent_collections`), `Options` (`embed_hints`, `upgrade`), and the experimental `Tuning` and
+`ColumnWeights`, see below. The documentation of the crate names them as types that can get fields. `Hit`,
+`PendingVector`, `Stored`, `Deleted` and `Stats` and their JSON have new fields as well.
 
 ### Experimental
 
@@ -74,4 +113,5 @@ The first version.
 
 - `Tuning`, `PassageSizes` and `ColumnWeights` can change in any release.
 
+[0.2.0]: https://github.com/nicolaswehmeyer/memoryd/releases/tag/v0.2.0
 [0.1.0]: https://github.com/nicolaswehmeyer/memoryd/releases/tag/v0.1.0

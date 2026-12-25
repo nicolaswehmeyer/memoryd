@@ -38,7 +38,7 @@
   "image": "https://nicolaswehmeyer.github.io/memoryd/social.png",
   "codeRepository": "https://github.com/nicolaswehmeyer/memoryd",
   "programmingLanguage": "Rust",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": [
     "https://spdx.org/licenses/MIT.html",
     "https://spdx.org/licenses/Apache-2.0.html"
@@ -173,7 +173,7 @@
 </div>
   <p class="note">Accuracy is a decimal from 0 to 1: 0.786 is 78.6%. The 95% interval is in brackets. Model calls are calls to a language model while the ten conversations are stored. mem0 ran with <code>gpt-6-luna</code>, because its default model has been retired, and the date was written in front of its messages, because its open-source version accepts none. Where the comparison has two rows for a system, this is the better one.</p>
   <p class="note">The search includes embedding the question. For memoryd the two were measured apart and are added; the embedding took 15.3 ms on one CPU thread. CPU and GPU say where the embedding model ran; for MemPalace and Basic Memory this was not recorded. The times of mem0 are mostly those of a hosted service.</p>
-  <p class="note">The first row is the released code (<code>96b82c0</code>). The accuracies of the other two rows of memoryd are from one version earlier (<code>4906079</code>); all its times are from the released code. memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version, with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/decisions.md#models-of-the-command-line-tool">a test with an earlier search</a>.</p>
+  <p class="note">The first row is version 0.1.0 (<code>96b82c0</code>), and so are all times of memoryd. The accuracies of its other two rows are from shortly before (<code>4906079</code>). For version 0.2 the answers were not measured again: in English it <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md#version-02">finds the same</a> when it is asked. memoryd was measured with the full-precision bge-small. The command line tool downloads an 8-bit version, with which 4,000 characters held 0.792 of the evidence on LoCoMo instead of 0.801, in <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/decisions.md#models-of-the-command-line-tool">a test with an earlier search</a>.</p>
   <p class="note">We made these measurements ourselves, on a public benchmark. <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md">The comparison</a> describes the setup of each system, all results, where memoryd loses, and the commands to repeat them.</p>
 </div>
 
@@ -348,6 +348,10 @@ deleted 3 turns
 <dl>
 <dt>Hybrid search</dt>
 <dd>Words (BM25 with stemming for ten languages), vectors if there are any, and the graph each find passages. A weighted sum of their scores merges them. Passages from a time or a speaker named in the question, and recent sources, are ranked higher.</dd>
+<dt>Hints</dt>
+<dd>Words of your own, or of a model you ask, by which an item is found and which are never shown.</dd>
+<dt>Typeahead</dt>
+<dd>A second kind of search for a field somebody types into, with an index a store has on request.</dd>
 <dt>Neighbours</dt>
 <dd>An answer such as “Loud.” shares no word with a question about it. The turns beside a hit are returned with it.</dd>
 <dt>Evidence and confidence</dt>
@@ -456,11 +460,11 @@ deleted 3 turns
   <div class="body">
 <dl>
 <dt>Network</dt>
-<dd>memoryd sends nothing. The library, the packages and the default command line tool have no network code and no telemetry. A build with the feature <code>models</code> uses the network in one command, <code>models download</code>, which fetches the files of a model from huggingface.co and the hosts it redirects to. What a search returns goes to the model your agent uses, and texts go to an embedding service if you connect one; both are your choice.</dd>
+<dd>memoryd sends nothing. The library, the packages and the default command line tool have no network code and no telemetry. A build with the feature <code>models</code> uses the network in one command, <code>models download</code>, which fetches the files of a model from huggingface.co and the hosts it redirects to. The optional packages with the local models can do that too, when their <code>download</code> is called. What a search returns goes to the model your agent uses, and texts go to an embedding service if you connect one; both are your choice.</dd>
 <dt>Where data lives</dt>
 <dd>In one file, which on Unix only its owner can read. On Windows it has the permissions of its folder. memoryd does not encrypt it; use the encryption of the disk.</dd>
 <dt>Separation</dt>
-<dd>One file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a file.</dd>
+<dd>One file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a file. A search can span several files. By default the order of a file’s hits does not depend on the others, only how many of them fit.</dd>
 <dt>Deletion</dt>
 <dd><code>delete</code> removes a document, a conversation or a single turn with everything derived from it, and overwrites the text in the file. If another process is reading at that moment, it reports that the log still has the text, and <code>purge</code> empties the log. Earlier copies made with <code>backup</code> or <code>export</code> are not touched.</dd>
 <dt>Redaction</dt>
@@ -484,6 +488,7 @@ deleted 3 turns
 <li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/use-cases.md#a-store-for-an-agent-framework-without-a-server">A store for LangGraph</a>, or the interface of mem0, without a server</li>
 <li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/use-cases.md#edge-and-offline-devices">Edge and offline devices</a></li>
 <li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/use-cases.md#research-notes-in-which-every-fact-names-its-source">Research notes</a> in which every fact names its source</li>
+<li><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/use-cases.md#a-private-and-a-shared-memory-in-german">A private and a shared memory</a>, in German</li>
 </ul>
   </div>
 </section>
@@ -508,7 +513,7 @@ memoryd embed</code></pre>
   <figcaption>Rust library</figcaption>
   <pre><code>cargo add memoryd --git https://github.com/nicolaswehmeyer/memoryd</code></pre>
 </figure>
-<p>The packages are built in their folders: <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/python/README.md#install-from-source">Python 3.11 or later</a>, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/node/README.md#install-from-source">Node.js 22 or later</a>. CI tests on Linux, macOS and Windows; <a href="https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml">its current state</a> is on GitHub.</p>
+<p>The packages are built in their folders: <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/python/README.md#install-from-source">Python 3.11 or later</a>, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/node/README.md#install-from-source">Node.js 22 or later</a>. Two more have the local models, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/python-models/README.md">for Python</a> and <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/bindings/node-models/README.md">for Node.js</a>. CI tests on Linux, macOS and Windows; <a href="https://github.com/nicolaswehmeyer/memoryd/actions/workflows/ci.yml">its current state</a> is on GitHub.</p>
   </div>
 </section>
 
@@ -682,7 +687,7 @@ m.close()</code></pre>
 <li>Questions that assume something false. The answering model should decline the adversarial questions of LoCoMo. It declined 0.321 of them with memoryd and 0.496 with mem0. Preferring the speaker a question names did not change that, and the effect of <code>min_confidence</code> on the answers was not measured.</li>
 <li>Dates and open questions about a person. mem0 writes resolved dates and names into its memories. It reaches 0.813 on temporal questions against 0.801, and 0.521 on open-domain ones against 0.438.</li>
 <li>Turns that do not say what they are about. memoryd does not rewrite what it stores, so “she” stays “she”.</li>
-<li>Scope of the measurements. Two benchmarks, both English conversations. Search in documents and other languages has only been checked on small invented texts. Version 0.1 is new and has not been used in production.</li>
+<li>Scope of the measurements. Two benchmarks, both English conversations. Search in documents and other languages has only been checked on small invented texts: 110 questions in German, Spanish and French. memoryd is new, and version 0.2 has not been used in production.</li>
 <li>Not included: extraction of facts by a model, an approximate vector index, sync between devices, a server with authentication, a hosted service.</li>
 </ul>
   </div>
