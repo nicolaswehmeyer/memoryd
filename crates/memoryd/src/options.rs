@@ -127,16 +127,24 @@ pub struct Tuning {
     /// A stem with at least this many characters also matches longer words that start with it. Shorter stems must match
     /// a whole word, because `car` as a prefix would also find `carbon`. `None` turns prefixes off.
     pub min_prefix_chars: Option<usize>,
-    /// In a store with a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
-    /// Swedish, a word with at least this many characters is also found as the first or the last part of a longer one, and
-    /// a compound of the query as two words. `None` turns it off.
+    /// Finds `Mietvertrag` with `Vertrag`: the fewest characters of each part of a compound. `None` turns it off.
+    ///
+    /// It applies to text in a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
+    /// Swedish, in a store with that language. A word is found as the first or the last part of a longer one if the rest
+    /// of that one, without letters that join the parts, is a word too: one that occurs in the store or in the query. A
+    /// compound of the query is found as two whole words in one passage.
+    ///
+    /// Limits: there is no dictionary, so a compound whose other part occurs nowhere on its own is not found by its parts,
+    /// which is common in a small store. Two words that happen to make up a third are taken for its parts: `Zeitschrift`
+    /// also finds a text with `Zeit` and `Schrift`. Which language a passage is in is told by its stop words. One without
+    /// any has no compounds, unless the store has no other language.
     pub min_part_chars: Option<usize>,
-    /// What a passage that only has such a longer word counts, compared with one that has the stem itself, from 0 to 1.
-    /// Applies to its rank and to its evidence.
+    /// What a passage that only has a longer word starting with the stem counts, compared with one that has the stem
+    /// itself, from 0 to 1. Applies to its rank and to its evidence.
     pub prefix_weight: f64,
-    /// The same in a store with a language that writes compounds as one word. There a longer word is mostly a compound,
-    /// which says more about the word it starts or ends with. Below [`inject_gate`](Self::inject_gate), so that a part of
-    /// a word alone brings nothing up that nobody asked for.
+    /// The same for a passage that only has the word as a part of a compound, or a compound as its two words, see
+    /// [`min_part_chars`](Self::min_part_chars). More than a longer word that is no compound of it, and below
+    /// [`inject_gate`](Self::inject_gate), so that a part of a word alone brings nothing up that nobody asked for.
     pub part_weight: f64,
     /// The evidence in a store with fewer passages is worked out as if it had this many. Without it a word that is in most memories of a new
     /// store, such as the name of the only user, would weigh nothing, and a question with that name and a word nobody

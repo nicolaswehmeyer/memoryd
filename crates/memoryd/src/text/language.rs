@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use rust_stemmers::{Algorithm, Stemmer};
 use serde::{Deserialize, Serialize};
@@ -105,9 +107,23 @@ impl Language {
     }
 
     pub(super) fn is_stop_word(self, word: &str) -> bool {
-        self.stop_words()
-            .split_ascii_whitespace()
-            .any(|stop| stop == word)
+        /// For every stop word, the languages that have it, one bit for each.
+        static STOP_WORDS: LazyLock<HashMap<&str, u16>> = LazyLock::new(|| {
+            let mut all = HashMap::new();
+            for language in Language::ALL {
+                for word in language.stop_words().split_ascii_whitespace() {
+                    *all.entry(word).or_default() |= language.bit();
+                }
+            }
+            all
+        });
+        STOP_WORDS
+            .get(word)
+            .is_some_and(|languages| languages & self.bit() != 0)
+    }
+
+    fn bit(self) -> u16 {
+        1 << self as u16
     }
 
     /// The names of the months, folded, from January on.

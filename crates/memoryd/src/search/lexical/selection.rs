@@ -1,9 +1,10 @@
 //! Which terms of a query are worth reading, and what they and their mentions weigh.
 
 use super::Shelf;
+use super::compounds::Compounds;
 use super::postings::{self, Mention};
 use crate::db::index::{self, Totals};
-use crate::text::Term;
+use crate::text::{Form, Term};
 use crate::{Language, Result, Tuning};
 
 /// A store with fewer passages is ranked as if it had this many, so that a word in two of three passages has some weight.
@@ -17,8 +18,6 @@ pub(super) struct Scoring<'a> {
     average_length: f64,
     /// Size of the store for the evidence.
     collection: f64,
-    /// What a match counts that is not the word itself but one it starts or ends.
-    longer_weight: f64,
     tuning: &'a Tuning,
 }
 
@@ -36,11 +35,7 @@ pub(super) struct Selected {
 }
 
 impl<'a> Scoring<'a> {
-    pub(super) fn new(
-        shelves: &[Shelf<'_>],
-        languages: &[Language],
-        tuning: &'a Tuning,
-    ) -> Result<Self> {
+    pub(super) fn new(shelves: &[Shelf<'_>], tuning: &'a Tuning) -> Result<Self> {
         let (mut passages, mut words) = (0, 0);
         for shelf in shelves {
             let totals = index::totals(shelf.connection)?;
@@ -52,11 +47,6 @@ impl<'a> Scoring<'a> {
             // A store can have passages with nothing but hints.
             average_length: (words as f64 / passages.max(1) as f64).max(1.0),
             collection: passages.max(tuning.min_collection) as f64,
-            longer_weight: if languages.iter().any(|language| language.joins_words()) {
-                tuning.part_weight
-            } else {
-                tuning.prefix_weight
-            },
             tuning,
         })
     }
@@ -65,8 +55,13 @@ impl<'a> Scoring<'a> {
         index::totals(shelf.connection)
     }
 
-    pub(super) fn longer_weight(&self) -> f64 {
-        self.longer_weight
+    /// What a term counts that a passage has in this form.
+    pub(super) fn weight_of(&self, form: Form) -> f64 {
+        match form {
+            Form::Same => 1.0,
+            Form::Part => self.tuning.part_weight,
+            Form::Longer => self.tuning.prefix_weight,
+        }
     }
 
     /// The size of the store for the order.
@@ -83,7 +78,12 @@ impl<'a> Scoring<'a> {
 
     /// The rarest terms. While a rarer one remains, a common one is dropped, or only helps with the order if it has so few
     /// matches that reading them costs next to nothing.
-    pub(super) fn select(&self, shelves: &[Shelf<'_>], terms: Vec<Term>) -> Result<Selected> {
+    pub(super) fn select(
+        &self,
+        shelves: &[Shelf<'_>],
+        terms: Vec<Term>,
+        languages: &[Language],
+    ) -> Result<Selected> {
         let common = self.common();
         let cheap = i64::try_from(self.tuning.common_matches).unwrap_or(i64::MAX);
         // Counting a common term to the end would cost more than searching the rare ones.
@@ -94,8 +94,11 @@ impl<'a> Scoring<'a> {
         };
         let mut unknown = 0;
         let mut counted = Vec::with_capacity(terms.len());
+        let mut compounds = Compounds::new(shelves, languages, self.tuning, &terms);
         for mut term in terms {
-            keep_one_split(shelves, &mut term)?;
+            if let Some(compounds) = &mut compounds {
+                compounds.settle(&mut term)?;
+            }
             match count(&term, enough)? {
                 0 => unknown += 1,
                 matches => counted.push((matches, term)),
@@ -165,20 +168,11 @@ impl<'a> Scoring<'a> {
         words as f64 / self.average_length
     }
 
-    /// What a mention counts: less when it is only a longer word.
-    pub(super) fn weight_of(&self, mention: &Mention) -> f64 {
-        if mention.is_exact {
-            1.0
-        } else {
-            self.longer_weight
-        }
-    }
-
     /// The part of the score of a term that comes from the passage, between 0 and `k1 + 1`. With no length it is the
     /// most that the mention can give.
     pub(super) fn frequency(&self, mention: &Mention, is_counted: bool, length: f64) -> f64 {
         if is_counted {
-            self.weight_of(mention) * self.saturated(mention.times, length)
+            self.weight_of(mention.form) * self.saturated(mention.times, length)
         } else {
             1.0
         }
@@ -210,19 +204,6 @@ pub(super) fn idf(matches: f64, collection: f64) -> f64 {
     ((collection - matches + 0.5) / (matches + 0.5)).ln_1p()
 }
 
-/// Takes a compound of the query apart where there is a passage with both sides, and nowhere else.
-fn keep_one_split(shelves: &[Shelf<'_>], term: &mut Term) -> Result<()> {
-    for split in std::mem::take(&mut term.splits) {
-        for shelf in shelves {
-            if postings::has_both(shelf.connection, &split)? {
-                term.splits.push(split);
-                return Ok(());
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,7 +213,6 @@ mod tests {
             passages,
             average_length: 100.0,
             collection: passages,
-            longer_weight: tuning.prefix_weight,
             tuning,
         }
     }

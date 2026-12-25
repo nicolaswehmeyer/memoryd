@@ -348,17 +348,25 @@ Numbers that explain a choice compare it with the search as it was then, so they
 ### Compounds are found by their parts
 
 - **Decision:** in a store with Danish, Dutch, German, Norwegian or Swedish a word of four letters or more also finds
-  longer words that start or end with it, `Miete` and `Vertrag` the `Mietvertrag`, and a compound of the query is also
-  found as two words, `Zahnkrone` as the `Krone` of a `Zahn`. That counts 0.7 of the word itself (`Tuning::part_weight`),
-  just below the strict gate, so a part alone brings nothing up that nobody asked for.
-- **How:** words of nine letters or more have a second entry with their letters reversed, which turns the search for an end
-  into one for a start. Where a compound of the query is joined is tried out: the most even place at which some passage has
-  both sides. No dictionary is needed, and the same text always gives the same entries.
-- **Alternatives:** a dictionary for each language; an index of all pieces of three letters, which finds what is in the
-  middle of a word too and is much larger; splitting words of the text by what else the store has, which would make an entry
-  depend on other text.
-- **Measured** on the German questions by words, without and with it: among the first five 0.786 and 0.900, and 0.800 and
-  0.914 on the half on which it was chosen. Other languages are not affected.
+  compounds that start or end with it, `Miete` and `Vertrag` the `Mietvertrag`, if the other part is a word too: one that
+  occurs somewhere in the store, or in the query. A compound of the query is also found as two whole words in one
+  passage, `Zahnkrone` as the `Krone` of a `Zahn`. That counts 0.7 of the word itself (`Tuning::part_weight`), just below
+  the strict gate, so a part alone brings nothing up that nobody asked for.
+- **How:** words of nine letters or more have entries of their own in the index, one from the start on and one from the
+  end on, which turns the search for an end into one for a start. Which of the longer words are compounds is decided
+  while searching, so an entry never depends on other text. Stop words are no parts, so there is no `nehmen` in
+  `Unternehmen`. Only passages in one of these languages have such entries, which their stop words tell, so English words
+  are never taken apart, in a store with both languages neither.
+- **Alternatives:** every longer word that starts or ends like the one asked for. A review tried 24 pairs of a word and an
+  unrelated sentence, such as `Tisch` and `automatisch`, and 22 of them matched. A dictionary for each language, which
+  costs megabytes and does not know names. An index of all pieces of three letters, which finds what is in the middle of
+  a word too and is much larger.
+- **Limits:** of the 24 pairs 2 are left, `Feierabend` for a text with `Feier` and `Abend`, and `Zeitschrift` for one with
+  `Zeit` and `Schrift`. Nothing but meaning tells these from `Zahnkrone`. And a compound is not found by its parts while
+  its other part occurs nowhere on its own, which is common in a small store.
+- **Measured** on the 70 answerable German questions by words, first / among the first five / unasked: 0.671 / 0.786 /
+  0.214 without it, 0.771 / 0.843 / 0.257 with it, and 0.814 / 0.900 / 0.300 with every longer word. Other languages are
+  not affected.
 
 ### A short passage needs less to be injected
 

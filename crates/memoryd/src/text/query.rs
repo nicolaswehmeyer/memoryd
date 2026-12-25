@@ -1,8 +1,9 @@
 use std::ops::Range;
 
+use super::compound::{self, Side};
 use super::fold::fold;
 use super::token::{TokenKind, identifiers as identifiers_of, tokens};
-use super::{Language, compound, is_stop_word, pairs, stems};
+use super::{Language, is_stop_word, joining, pairs, stems};
 
 /// Distinct terms looked at before the rarest are chosen. Bounds the work for a pasted page.
 const MAX_ANALYSED_TERMS: usize = 48;
@@ -21,117 +22,167 @@ pub(crate) struct Matching {
 }
 
 /// One thing a query looks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Term {
-    /// Any of these is a match. More than one when the stems of a word differ between the languages of the store, or when
-    /// it can be a part of a compound.
+    /// Any of these is a match. More than one when the stems of a word differ between the languages of the store.
     pub(crate) variants: Vec<Variant>,
-    /// When it can be a compound itself: the variants that find its two parts, for every place where it may be joined,
-    /// the likeliest first. A passage has the term when it has both.
+    /// Where it can be in a compound. Which compounds there are is for the store to say, see [`Variant::Entries`].
+    pub(crate) sides: Vec<Side>,
+    /// When it can be a compound itself: its two words, for every place where it may be joined, the likeliest first. A
+    /// passage has the term when it has both.
     pub(crate) splits: Vec<[Variant; 2]>,
 }
 
-/// A word, or a phrase of words separated by spaces, as the index has it.
+/// One way to find a term.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Variant {
-    words: String,
-    reach: Reach,
+pub(crate) enum Variant {
+    /// A word, or a phrase of words separated by spaces, as the index has it.
+    Words { words: String, reach: Reach },
+    /// The entries of compounds that the term is a part of, with the sum of the passages that each of them has.
+    Entries { entries: Vec<String>, passages: i64 },
+}
+
+/// How a passage has a term, from the least on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Form {
+    /// As a longer word that starts like it.
+    Longer,
+    /// As a part of a compound, or as the two words that it is made of.
+    Part,
+    Same,
 }
 
 impl Term {
+    /// Its words as the index has them.
+    pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
+        self.variants.iter().filter_map(|variant| match variant {
+            Variant::Words { words, .. } => Some(words.as_str()),
+            Variant::Entries { .. } => None,
+        })
+    }
+
     /// The number of ways to find it.
     pub(crate) fn alternatives(&self) -> usize {
-        self.variants.len() + self.splits.len()
+        let ways = |variant: &Variant| match variant {
+            Variant::Words { .. } => 1,
+            Variant::Entries { entries, .. } => entries.len(),
+        };
+        self.variants.iter().map(ways).sum::<usize>() + self.splits.len()
     }
 }
 
 /// Words of the index, by their bytes.
-pub(crate) enum WordRange {
-    One(String),
+pub(crate) enum WordRange<'a> {
+    Each(&'a [String]),
     /// Those from the first to the last, both included.
     From {
-        first: String,
+        first: &'a str,
         last: String,
     },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reach {
+pub(crate) enum Reach {
     /// Exactly these words.
     Whole,
     /// Also longer words that start with this stem, which counts less.
     Stem,
     /// A single character of a script without spaces. The index has it as the start of a pair.
     Character,
-    /// Longer words that have this at the start or, for a reversed word, at the end.
-    Part,
 }
 
 impl Variant {
-    /// The FTS5 expression for everything this variant finds.
-    pub(crate) fn expression(&self) -> String {
-        match self.reach {
-            Reach::Whole => quote(&self.words),
-            Reach::Stem | Reach::Character | Reach::Part => format!("{} *", quote(&self.words)),
+    pub(crate) fn whole(words: impl Into<String>) -> Self {
+        Self::Words {
+            words: words.into(),
+            reach: Reach::Whole,
         }
     }
 
-    /// The FTS5 expression for the word itself, without longer ones.
+    /// The FTS5 expression for everything this variant finds.
+    pub(crate) fn expression(&self) -> String {
+        match self {
+            Self::Words { words, reach } => match reach {
+                Reach::Whole => quote(words),
+                Reach::Stem | Reach::Character => format!("{} *", quote(words)),
+            },
+            Self::Entries { entries, .. } => {
+                let entries: Vec<_> = entries.iter().map(|entry| quote(entry)).collect();
+                format!("({})", entries.join(" OR "))
+            }
+        }
+    }
+
+    /// The FTS5 expression for the phrase itself, without longer words.
     pub(crate) fn whole_expression(&self) -> String {
-        quote(&self.words)
+        match self {
+            Self::Words { words, .. } => quote(words),
+            Self::Entries { .. } => self.expression(),
+        }
     }
 
     /// The words of the index it finds. `None` when that is not known here: for a phrase, and outside of ASCII, because
     /// the tokenizer of FTS5 splits some words where this crate does not, for example at the vowel signs of Hindi.
-    pub(crate) fn range(&self) -> Option<WordRange> {
-        if !self.words.is_ascii() || self.words.contains(' ') {
-            return None;
+    pub(crate) fn range(&self) -> Option<WordRange<'_>> {
+        match self {
+            // They were read from the index.
+            Self::Entries { entries, .. } => Some(WordRange::Each(entries)),
+            Self::Words { words, .. } if !words.is_ascii() || words.contains(' ') => None,
+            Self::Words {
+                words,
+                reach: Reach::Whole,
+            } => Some(WordRange::Each(std::slice::from_ref(words))),
+            Self::Words { words, .. } => Some(WordRange::From {
+                first: words,
+                last: format!("{words}{}", char::MAX),
+            }),
         }
-        let first = self.words.clone();
-        Some(match self.reach {
-            Reach::Whole => WordRange::One(first),
-            Reach::Stem | Reach::Character | Reach::Part => WordRange::From {
-                last: format!("{first}{}", char::MAX),
-                first,
-            },
-        })
     }
 
-    /// Whether it also finds words that count less.
+    /// Whether it also finds longer words that count less.
     pub(crate) fn finds_longer(&self) -> bool {
-        matches!(self.reach, Reach::Stem | Reach::Part)
+        matches!(
+            self,
+            Self::Words {
+                reach: Reach::Stem,
+                ..
+            }
+        )
     }
 
-    /// Whether a word that it finds is the one that was asked for, and not a longer one that counts less.
-    pub(crate) fn is_exactly(&self, word: &str) -> bool {
-        match self.reach {
-            Reach::Whole | Reach::Character => true,
-            Reach::Stem => word == self.words,
-            Reach::Part => false,
+    /// What a word that it finds is to the one that was asked for.
+    pub(crate) fn form(&self, word: &str) -> Form {
+        match self {
+            Self::Words {
+                words,
+                reach: Reach::Stem,
+            } if word != words => Form::Longer,
+            Self::Words { .. } => Form::Same,
+            Self::Entries { .. } => Form::Part,
         }
     }
 
     /// Whether it finds an indexed word.
     pub(crate) fn finds(&self, word: &str) -> bool {
-        match self.reach {
-            Reach::Whole => word == self.words,
-            Reach::Stem | Reach::Character | Reach::Part => word.starts_with(&self.words),
+        match self {
+            Self::Words { words, reach } => match reach {
+                Reach::Whole => word == words,
+                Reach::Stem | Reach::Character => word.starts_with(words.as_str()),
+            },
+            Self::Entries { entries, .. } => entries.iter().any(|entry| entry == word),
         }
     }
 }
 
 /// The distinct terms of a query in the order they appear. Stop words are left out unless there is nothing else.
 pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching) -> Vec<Term> {
-    let whole = |words: &str| Variant {
-        words: words.to_owned(),
-        reach: Reach::Whole,
-    };
+    let joining = joining(languages);
     let mut terms = Vec::new();
     let mut stop_words = Vec::new();
 
     let mut identifiers: Vec<_> = Vec::new();
     for (start, identifier) in identifiers_of(text) {
-        add(&mut terms, vec![whole(&fold(identifier))]);
+        add(&mut terms, vec![Variant::whole(fold(identifier))]);
         identifiers.push(start..start + identifier.len());
     }
     // Both lists are in the order of the text, so one pass over the identifiers is enough.
@@ -152,7 +203,7 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
                 let mut variants = Vec::new();
                 stems(&token.text, languages, |stem| {
                     let is_long = is_long(stem, matching.min_prefix_chars);
-                    variants.push(Variant {
+                    variants.push(Variant::Words {
                         words: stem.to_owned(),
                         reach: if is_long { Reach::Stem } else { Reach::Whole },
                     });
@@ -163,12 +214,14 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
                 }
                 let mut term = Term {
                     variants,
-                    splits: Vec::new(),
+                    ..Term::default()
                 };
                 if let Some(min) = matching.min_part_chars
-                    && languages.iter().any(|language| language.joins_words())
+                    && !joining.is_empty()
                 {
-                    add_compounds(&mut term, &token.text, min, languages);
+                    term.sides = compound::sides(&token.text, min, &joining);
+                    let splits = compound::splits(&token.text, min, &joining).into_iter();
+                    term.splits = splits.map(|split| split.map(Variant::whole)).collect();
                 }
                 add_term(&mut terms, term);
             }
@@ -179,7 +232,7 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
                         .peek()
                         .is_some_and(|identifier| identifier.contains(&token.start));
                 if !is_fragment {
-                    add(&mut terms, vec![whole(&token.text)]);
+                    add(&mut terms, vec![Variant::whole(token.text)]);
                 }
             }
             TokenKind::Cjk => {
@@ -187,16 +240,16 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
                 if pairs.is_empty() {
                     add(
                         &mut terms,
-                        vec![Variant {
+                        vec![Variant::Words {
                             words: token.text.into_owned(),
                             reach: Reach::Character,
                         }],
                     );
                 } else if pairs.len() < MAX_CJK_PHRASE_CHARS {
-                    add(&mut terms, vec![whole(&pairs.join(" "))]);
+                    add(&mut terms, vec![Variant::whole(pairs.join(" "))]);
                 } else {
                     for pair in pairs {
-                        add(&mut terms, vec![whole(pair)]);
+                        add(&mut terms, vec![Variant::whole(pair)]);
                     }
                 }
             }
@@ -205,39 +258,10 @@ pub(crate) fn query_terms(text: &str, languages: &[Language], matching: Matching
     if terms.is_empty() { stop_words } else { terms }
 }
 
-/// Lets a word find the compounds it is a part of, and a compound the words it is made of.
-fn add_compounds(term: &mut Term, word: &str, min: usize, languages: &[Language]) {
-    let part = |words: String| Variant {
-        words,
-        reach: Reach::Part,
-    };
-    let start = compound::first_part(word);
-    let is_long = start.chars().count() >= min;
-    let start = if is_long { start } else { word };
-    let mut parts = vec![start.to_owned(), compound::reversed(word)];
-    for language in languages.iter().filter(|language| language.joins_words()) {
-        parts.push(compound::reversed(&language.stem(word)));
-    }
-    for words in parts {
-        let chars = words.trim_start_matches(compound::REVERSED).chars().count();
-        if chars < min {
-            continue;
-        }
-        match term.variants.iter_mut().find(|known| known.words == words) {
-            Some(known) => known.reach = Reach::Stem,
-            None => term.variants.push(part(words)),
-        }
-    }
-    let splits = compound::splits(word, min, languages).into_iter();
-    term.splits = splits
-        .map(|(first, second)| [part(first), part(second)])
-        .collect();
-}
-
 fn add(terms: &mut Vec<Term>, variants: Vec<Variant>) {
     let term = Term {
         variants,
-        splits: Vec::new(),
+        ..Term::default()
     };
     add_term(terms, term);
 }

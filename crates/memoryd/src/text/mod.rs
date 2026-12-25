@@ -11,9 +11,10 @@ mod query;
 mod spoken;
 mod token;
 
+pub(crate) use compound::Side;
 pub(crate) use dates::{date, day_of, days_meant};
 pub use language::Language;
-pub(crate) use query::{Matching, Term, Variant, WordRange, content_words, query_terms};
+pub(crate) use query::{Form, Matching, Term, Variant, WordRange, content_words, query_terms};
 pub(crate) use spoken::{Spoken, spoken};
 #[cfg(test)]
 pub(crate) use token::JOINERS;
@@ -24,7 +25,7 @@ use fold::fold;
 use token::{TokenKind, identifier_parts, identifiers, tokens};
 
 /// Raise this with every change to this module that changes what is written to the index.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// Words with the endings the stemmers treat, to notice when a stemmer changes its rules.
 const STEMMED: &str = "retrying payments nationality happily organisations houses \
@@ -82,32 +83,56 @@ pub(crate) fn index_body(text: &str, time: Option<i64>, languages: &[Language]) 
     words
 }
 
-/// The long words of some texts under their ends, in languages that write compounds as one word.
-pub(crate) fn index_ends<'a>(
-    texts: impl IntoIterator<Item = &'a str>,
+/// The long words of some texts under their starts and their ends, when the texts are in a language that writes compounds
+/// as one word.
+pub(crate) fn index_compounds<'a>(
+    texts: impl IntoIterator<Item = &'a str> + Clone,
     languages: &[Language],
 ) -> String {
     let mut out = String::new();
-    let languages: Vec<Language> = languages
-        .iter()
-        .copied()
-        .filter(|language| language.joins_words())
-        .collect();
-    if languages.is_empty() {
+    let joining = joining(languages);
+    if joining.is_empty() || !joins_its_words(texts.clone(), languages) {
         return out;
     }
     for token in texts.into_iter().flat_map(tokens) {
-        if token.kind == TokenKind::Plain && compound::is_long(&token.text) {
-            push(&mut out, &compound::reversed(&token.text));
-            // A stemmer can take the end of a compound for an ending, as in `Hafenfest`, so both forms are there.
-            stems(&token.text, &languages, |stem| {
-                if stem != token.text {
-                    push(&mut out, &compound::reversed(stem));
-                }
-            });
+        if token.kind == TokenKind::Plain {
+            compound::entries(&token.text, &joining, |entry| push(&mut out, entry));
         }
     }
     out
+}
+
+/// Those of the languages that write compounds as one word.
+pub(crate) fn joining(languages: &[Language]) -> Vec<Language> {
+    let languages = languages.iter().copied();
+    languages
+        .filter(|language| language.joins_words())
+        .collect()
+}
+
+/// Whether texts are in a language that writes compounds as one word, by the stop words that only such languages of the
+/// store have and those that only the others have. English counts as one of the others even if the store does not have
+/// it. Texts that do not tell are in such a language when the store has no other.
+fn joins_its_words<'a>(texts: impl IntoIterator<Item = &'a str>, languages: &[Language]) -> bool {
+    let (joining, mut others): (Vec<_>, Vec<_>) = languages
+        .iter()
+        .partition(|language| language.joins_words());
+    let has_others = !others.is_empty();
+    if !others.contains(&Language::English) {
+        others.push(Language::English);
+    }
+    let (mut for_it, mut against) = (0, 0);
+    for token in texts.into_iter().flat_map(tokens) {
+        match (
+            is_stop_word(&token.text, &joining),
+            is_stop_word(&token.text, &others),
+        ) {
+            (true, false) => for_it += 1,
+            (false, true) => against += 1,
+            _ => {}
+        }
+    }
+    for_it > against || (for_it == against && !has_others)
 }
 
 /// The identifiers of some texts as the index stores them.
@@ -279,7 +304,28 @@ mod tests {
     #[test]
     fn the_analysis_is_the_one_stores_were_written_with() {
         let (_, stems) = fingerprint().rsplit_once(' ').unwrap();
-        assert_eq!((VERSION, stems), (3, "d64c59481b6e4305"));
+        assert_eq!((VERSION, stems), (4, "d64c59481b6e4305"));
+    }
+
+    #[test]
+    fn only_text_that_joins_its_words_has_their_parts() {
+        const BOTH: &[Language] = &[Language::English, Language::German];
+        const DE: &[Language] = &[Language::German];
+        let german = "Der Mietvertrag ist da";
+        let english = "The cardboard box is in the attic";
+        let parts = "~~mietvertrag ~gartrevteim";
+        for (text, languages, expected) in [
+            (german, DE, parts),
+            (german, BOTH, parts),
+            (german, EN, ""),
+            (english, DE, ""),
+            (english, BOTH, ""),
+            // Nothing tells what this is, and it could be English.
+            ("Mietvertrag", BOTH, ""),
+            ("Mietvertrag", DE, parts),
+        ] {
+            assert_eq!(index_compounds([text], languages), expected, "{text}");
+        }
     }
 
     #[test]

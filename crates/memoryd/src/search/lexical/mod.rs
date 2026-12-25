@@ -42,6 +42,7 @@
 //! A term of the query that occurs nowhere counts below the line, as heavy as one that occurs once: a question that is
 //! mostly about things the store has never heard of is not answered by the one word it knows.
 
+mod compounds;
 mod postings;
 mod selection;
 
@@ -54,7 +55,7 @@ use rusqlite::{Connection, params};
 use super::candidates::{Candidate, Scored};
 use crate::db::index::Tokens;
 use crate::sources::Scope;
-use crate::text::{Matching, Term, index_words, query_terms};
+use crate::text::{Form, Matching, Term, index_words, query_terms};
 use crate::{Language, Result, Tuning};
 
 use postings::{Mention, Passages};
@@ -76,9 +77,14 @@ struct Match {
     passage: i64,
     /// Its score if it had no length, which is more than it can have.
     bound: f64,
-    /// Terms found as they are, and terms of which only a longer word was found.
-    exact: TermSet,
-    longer: TermSet,
+    /// The terms it has in each [`Form`].
+    terms: [TermSet; 3],
+}
+
+impl Match {
+    fn all(&self) -> TermSet {
+        self.terms.iter().fold(0, |all, terms| all | terms)
+    }
 }
 
 /// How much of the query a passage contains.
@@ -125,12 +131,13 @@ impl<'a> Matches<'a> {
         needed: f64,
         tuning: &'a Tuning,
     ) -> Result<Vec<Self>> {
-        let scoring = Scoring::new(shelves, languages, tuning)?;
+        let scoring = Scoring::new(shelves, tuning)?;
         let matching = Matching {
             min_prefix_chars: tuning.min_prefix_chars,
             min_part_chars: tuning.min_part_chars,
         };
-        let selected = scoring.select(shelves, query_terms(text, languages, matching))?;
+        let selected =
+            scoring.select(shelves, query_terms(text, languages, matching), languages)?;
         let mut all: Vec<Self> = shelves.iter().map(|_| Self::nothing(&scoring)).collect();
         if scoring.best_evidence(&selected) < needed {
             return Ok(all);
@@ -204,17 +211,12 @@ impl<'a> Matches<'a> {
                     Match {
                         passage: mention.passage,
                         bound: 0.0,
-                        exact: 0,
-                        longer: 0,
+                        terms: [0; 3],
                     }
                 }
             };
             entry.bound += weight * self.scoring.frequency(mention, posting.is_counted, 0.0);
-            if mention.is_exact {
-                entry.exact |= term;
-            } else {
-                entry.longer |= term;
-            }
+            entry.terms[mention.form as usize] |= term;
             merged.push(entry);
         }
         merged.extend(known);
@@ -279,7 +281,7 @@ impl<'a> Matches<'a> {
         let length = self.scoring.length(words);
         let terms = self.postings.iter().zip(&self.weights).enumerate();
         terms
-            .filter(|(index, _)| (found.exact | found.longer) & (1 << index) != 0)
+            .filter(|(index, _)| found.all() & (1 << index) != 0)
             .filter_map(|(_, (posting, weight))| {
                 let mention = posting.mention(found.passage)?;
                 Some(weight * self.scoring.frequency(mention, posting.is_counted, length))
@@ -317,7 +319,7 @@ impl<'a> Matches<'a> {
             .map(|(posting, weight)| {
                 let mentions = pieces.iter().filter_map(|piece| {
                     let mention = posting.mention(piece.passage)?;
-                    Some(mention.times * self.scoring.weight_of(mention))
+                    Some(mention.times * self.scoring.weight_of(mention.form))
                 });
                 weight * self.scoring.saturated(mentions.sum(), length)
             })
@@ -366,12 +368,17 @@ impl<'a> Matches<'a> {
         let found = self.get(passage)?;
         let names = author.map_or(0, |author| self.terms_in(&index_words(author, languages)));
         let telling = !(names | self.common);
-        let (exact, longer) = (found.exact & telling, found.longer & telling);
-        let terms = (exact | longer).count_ones();
+        let terms = (found.all() & telling).count_ones();
         if terms == 0 {
             return None;
         }
-        let weight = self.weight(exact) + self.scoring.longer_weight() * self.weight(longer);
+        let forms = [Form::Longer, Form::Part, Form::Same].into_iter();
+        let weight: f64 = forms
+            .map(|form| {
+                let terms = found.terms[form as usize] & telling;
+                self.scoring.weight_of(form) * self.weight(terms)
+            })
+            .sum();
         Some(Evidence {
             share: (weight / self.asked).min(1.0),
             terms,

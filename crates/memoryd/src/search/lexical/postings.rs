@@ -4,11 +4,11 @@
 //! looked at again, so the mentions of a word are read from the vocabulary of the index instead, and a length only where
 //! it decides something.
 
-use rusqlite::{CachedStatement, Connection, params};
+use rusqlite::{CachedStatement, Connection, Rows, params};
 
 use crate::db::index::{Tokens, Totals};
 use crate::db::vocabulary::VOCABULARY;
-use crate::text::{Term, Variant, WordRange};
+use crate::text::{Form, Term, Variant, WordRange};
 use crate::{ColumnWeights, Result};
 
 /// The parameters that are compiled into the `bm25()` of FTS5.
@@ -23,8 +23,15 @@ pub(super) struct Mention {
     pub(super) passage: i64,
     /// How often, weighted by column.
     pub(super) times: f64,
-    /// Whether it has the word itself and not only a longer one.
-    pub(super) is_exact: bool,
+    /// The best form in which it has it.
+    pub(super) form: Form,
+}
+
+impl Mention {
+    fn add(&mut self, times: f64, form: Form) {
+        self.times += times;
+        self.form = self.form.max(form);
+    }
 }
 
 /// Every passage with a term, in the order of the passages.
@@ -47,16 +54,13 @@ pub(super) fn mentions(
         let once = |passage| Mention {
             passage,
             times: weights.body,
-            is_exact: false,
+            form: Form::Part,
         };
         all.extend(passages(connection, &both_expression(both))?.map(once));
     }
     if term.variants.len() + term.splits.len() > 1 {
         all.sort_by(|a, b| {
-            let best = b
-                .is_exact
-                .cmp(&a.is_exact)
-                .then(b.times.total_cmp(&a.times));
+            let best = b.form.cmp(&a.form).then(b.times.total_cmp(&a.times));
             a.passage.cmp(&b.passage).then(best)
         });
         all.dedup_by_key(|mention| mention.passage);
@@ -75,16 +79,26 @@ pub(super) fn once_each(connection: &Connection, term: &Term) -> Result<Vec<Ment
     let once = |passage| Mention {
         passage,
         times: 1.0,
-        is_exact: true,
+        form: Form::Same,
     };
     Ok(all.into_iter().map(once).collect())
 }
 
 /// Number of passages with a term, but no more than `enough` for each variant.
 pub(super) fn count(connection: &Connection, term: &Term, enough: i64) -> Result<i64> {
-    expressions(term)
-        .map(|expression| count_expression(connection, &expression, enough))
-        .sum()
+    let variants = term.variants.iter().map(|variant| match variant {
+        Variant::Entries { passages, .. } => Ok(*passages),
+        Variant::Words { .. } => count_expression(connection, &variant.expression(), enough),
+    });
+    let splits = term.splits.iter().map(both_expression);
+    let splits = splits.map(|both| count_expression(connection, &both, enough));
+    variants.chain(splits).sum()
+}
+
+/// Whether any passage has a word.
+pub(super) fn has(connection: &Connection, word: &str) -> Result<bool> {
+    let word = Variant::whole(word);
+    Ok(count_expression(connection, &word.expression(), 1)? > 0)
 }
 
 /// Whether a passage has both parts of a compound.
@@ -126,48 +140,48 @@ fn from_vocabulary(
     weights: &ColumnWeights,
 ) -> Result<Vec<Mention>> {
     let mut found: Vec<Mention> = Vec::new();
-    let mut statement = match range {
-        WordRange::One(_) => connection.prepare_cached(&format!(
-            "SELECT doc, col FROM temp.{VOCABULARY} WHERE term = ?1"
-        )),
-        WordRange::From { .. } => connection.prepare_cached(&format!(
-            "SELECT doc, col, term FROM temp.{VOCABULARY} WHERE term >= ?1 AND term <= ?2"
-        )),
-    }?;
-    let (mut rows, many) = match range {
-        WordRange::One(word) => (statement.query([word])?, false),
-        WordRange::From { first, last } => (statement.query([first, last])?, true),
-    };
-    while let Some(row) = rows.next()? {
-        let passage = row.get(0)?;
-        let column = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-        let is_exact = if many {
-            let term = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-            variant.is_exactly(term)
-        } else {
-            true
-        };
-        let times = weight_of(weights, column);
-        match found.last_mut() {
-            Some(last) if last.passage == passage => {
-                last.times += times;
-                last.is_exact |= is_exact;
+    let mut add = |mut rows: Rows<'_>| -> Result<()> {
+        while let Some(row) = rows.next()? {
+            let passage = row.get(0)?;
+            let column = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let word = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            let (times, form) = (weight_of(weights, column), variant.form(word));
+            match found.last_mut() {
+                Some(last) if last.passage == passage => last.add(times, form),
+                _ => found.push(Mention {
+                    passage,
+                    times,
+                    form,
+                }),
             }
-            _ => found.push(Mention {
-                passage,
-                times,
-                is_exact,
-            }),
         }
-    }
-    if many {
+        Ok(())
+    };
+    let is_one = match range {
+        WordRange::Each(words) => {
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT doc, col, term FROM temp.{VOCABULARY} WHERE term = ?1"
+            ))?;
+            for word in *words {
+                add(statement.query([word])?)?;
+            }
+            words.len() == 1
+        }
+        WordRange::From { first, last } => {
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT doc, col, term FROM temp.{VOCABULARY} WHERE term >= ?1 AND term <= ?2"
+            ))?;
+            add(statement.query([first, last.as_str()])?)?;
+            false
+        }
+    };
+    if !is_one {
         // One word after the other, each in the order of the passages.
         found.sort_by_key(|mention| mention.passage);
         found.dedup_by(|later, first| {
             let is_same = later.passage == first.passage;
             if is_same {
-                first.times += later.times;
-                first.is_exact |= later.is_exact;
+                first.add(later.times, later.form);
             }
             is_same
         });
@@ -224,10 +238,11 @@ fn from_phrase(
     .peekable();
     let mention = |(passage, score, tokens)| {
         while exact.next_if(|earlier| *earlier < passage).is_some() {}
+        let is_longer = variant.finds_longer() && exact.peek() != Some(&passage);
         Mention {
             passage,
             times: times(score / idf, tokens as f64 / average),
-            is_exact: !variant.finds_longer() || exact.peek() == Some(&passage),
+            form: if is_longer { Form::Longer } else { Form::Same },
         }
     };
     Ok(found.into_iter().map(mention).collect())
@@ -313,10 +328,7 @@ mod tests {
                 assert!(!words.is_empty());
                 assert_eq!(words.len(), scores.len());
                 for (word, score) in words.iter().zip(&scores) {
-                    assert_eq!(
-                        (word.passage, word.is_exact),
-                        (score.passage, score.is_exact)
-                    );
+                    assert_eq!((word.passage, word.form), (score.passage, score.form));
                     assert!(
                         (word.times - score.times).abs() < 1e-3,
                         "{word:?} {score:?}"

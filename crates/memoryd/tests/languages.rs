@@ -24,10 +24,19 @@ const CELLAR: [(&str, &str); 4] = [
     ("fair", "Das Hafenfest beginnt um zehn."),
     ("crown", "Die Krone am Zahn oben links ist neu."),
 ];
+/// The words that the compounds above are made of.
+const WORDS: [(&str, &str); 3] = [
+    (
+        "words1",
+        "Die Miete steigt, und ein Vertrag ist ein Vertrag.",
+    ),
+    ("words2", "Im Keller war ein Schlüssel."),
+    ("words3", "Am Hafen war ein Fest."),
+];
 
 #[test]
 fn a_word_is_found_in_the_compounds_it_is_part_of() {
-    let fixture = notes(&[Language::German], &CELLAR);
+    let fixture = notes(&[Language::German], &[&CELLAR[..], &WORDS].concat());
     for (word, id) in [
         ("Vertrag", "contract"),
         ("Verträge", "contract"),
@@ -37,13 +46,84 @@ fn a_word_is_found_in_the_compounds_it_is_part_of() {
         ("Fest", "fair"),
         ("Hafen", "fair"),
     ] {
-        assert_eq!(fixture.references(word), [format!("doc:{id}#0")], "{word}");
+        // The word itself comes first.
+        let compound = format!("doc:{id}#0");
+        assert_eq!(fixture.references(word)[1..], [compound.clone()], "{word}");
         // A part of a word is not the word: alone it brings nothing up that nobody asked for.
         let unasked = Query::new(word).mode(Mode::Inject);
-        assert!(fixture.store.search(unasked).unwrap().is_empty(), "{word}");
+        let unasked = common::references(&fixture.store.search(unasked).unwrap());
+        assert!(!unasked.contains(&compound), "{word}");
     }
     // What a word contains in its middle is no part of it.
     assert!(fixture.search("Etage").is_empty());
+}
+
+/// Nothing says that a word is a compound when its other part is no word of the store.
+#[test]
+fn a_compound_needs_both_its_parts_as_words() {
+    let fixture = notes(&[Language::German], &CELLAR);
+    assert!(fixture.search("Vertrag").is_empty());
+    // The query has words too.
+    assert_eq!(fixture.references("Vertrag zur Miete"), ["doc:contract#0"]);
+}
+
+/// Words that only look like a part of another one, in stores that have many other words.
+#[test]
+fn a_word_that_ends_like_another_is_not_its_compound() {
+    let unrelated = [
+        (
+            "Tisch",
+            "Das Tool läuft automatisch und ist sehr praktisch.",
+        ),
+        ("Ente", "Die Dokumente und Medikamente liegen im Schrank."),
+        ("Reis", "Der Kaufpreis wurde im Landkreis festgelegt."),
+        ("Kunde", "Die Antwort kam nach einer Millisekunde."),
+        ("Stern", "Meine Schwestern kommen morgen zu Besuch."),
+        ("Dung", "Die Entscheidung über die Einladung steht aus."),
+        ("Ring", "Das Monitoring im Engineering wurde verbessert."),
+        ("Essen", "Seine Interessen sind Musik und Sport."),
+        ("Elle", "Die Schnittstelle an der Haltestelle ist defekt."),
+        ("Ende", "Die entsprechende Folie ist spannende Lektüre."),
+        ("Interesse", "Im Internet stand, wo wir heute essen gehen."),
+        ("Kontrolle", "Das Konto spielt dabei keine Rolle."),
+        ("Urinstinkt", "Die Urinprobe stinkt nicht."),
+        ("Staubecken", "Staub liegt in allen Ecken."),
+        (
+            "Alternative",
+            "Im Alter helfen native Sprecher beim Lernen.",
+        ),
+        ("Dokumente", "Die Doku über Mentoren lief gestern."),
+        ("Nehmen", "Das Unternehmen liegt unter dem Durchschnitt."),
+        ("Bank", "Das Bankett war ein Erfolg."),
+    ];
+    for languages in [
+        &[Language::German][..],
+        &[Language::English, Language::German],
+    ] {
+        for (word, text) in unrelated {
+            let mut all = CELLAR.to_vec();
+            all.extend(WORDS);
+            all.push(("unrelated", text));
+            let fixture = notes(languages, &all);
+            assert!(fixture.search(word).is_empty(), "{word}: {text}");
+        }
+    }
+}
+
+#[test]
+fn english_words_have_no_parts() {
+    let english = [
+        ("box", "The cardboard box is in the attic."),
+        ("card", "This is the card, and that is the board."),
+    ];
+    for languages in [
+        &[Language::German][..],
+        &[Language::English, Language::German],
+    ] {
+        let fixture = notes(languages, &english);
+        assert_eq!(fixture.references("card"), ["doc:card#0"]);
+        assert_eq!(fixture.references("board"), ["doc:card#0"]);
+    }
 }
 
 #[test]
@@ -59,6 +139,7 @@ fn the_word_itself_comes_before_a_compound() {
     let text = [
         ("long", "Der Arbeitsvertrag ist da."),
         ("short", "Der Vertrag ist da."),
+        ("work", "Die Arbeit ist getan."),
     ];
     let fixture = notes(&[Language::English, Language::German], &text);
     assert_eq!(fixture.references("Vertrag"), ["doc:short#0", "doc:long#0"]);
@@ -155,7 +236,7 @@ fn measure(fixture: &Fixture, questions: &[Question], query: Query) -> (f64, f64
 #[test]
 fn questions_in_other_languages_are_answered() {
     for (language, asked, unasked) in [
-        (Language::German, 0.87, 0.28),
+        (Language::German, 0.82, 0.24),
         (Language::Spanish, 0.9, 0.5),
         (Language::French, 0.85, 0.45),
     ] {

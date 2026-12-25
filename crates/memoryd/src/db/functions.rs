@@ -39,7 +39,7 @@ pub(super) fn register(connection: &Connection) -> rusqlite::Result<()> {
             argument(context, 1)?,
             argument(context, 2)?,
         ];
-        Ok(text::index_ends(texts, &languages))
+        Ok(text::index_compounds(texts, &languages))
     })?;
     connection.create_scalar_function("memoryd_identifiers", 3, flags, |context| {
         Ok(text::index_identifiers([
