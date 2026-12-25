@@ -245,6 +245,71 @@ ruled out.
 - **Not a full measure of long turns.** A turn counts as found with any of its pieces, which need not be the one with
   the answer.
 
+## Version 0.2
+
+Measured on 2026-12-25, before and after the changes for version 0.2, on the development halves and never on the test
+halves. The tables below this section are those of version 0.1.0 and stay as they are. The files are in
+`bench/results/2026-12-25-version-0.2`.
+
+**English did not change when somebody asks.** Every number of `Mode::Ask` is the same to three decimals, by words, with the
+graph and with the vectors of all three models. `Mode::Inject` brings up more, because a short passage needs less:
+
+| | some evidence injected | unrelated questions left alone |
+|---|---:|---:|
+| LongMemEval | 0.367 → 0.456 | 0.983 → 0.962 |
+| LoCoMo | 0.243 → 0.333 | 1.000 → 0.994 |
+
+**German, Spanish and French**, by words, on invented notes in `tests/fixtures/multilingual` with 70, 20 and 20 questions
+and 30, 10 and 10 that have no answer. Settings were chosen on half of the German questions; the numbers are over all.
+
+| | first hit | among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|
+| German | 0.671 → 0.814 | 0.771 → 0.900 | 0.086 → 0.300 | 0 → 0 |
+| German, with hints written from the passages alone | 0.971 | 1.000 | 0.729 | 0 |
+| Spanish | 0.900 → 0.900 | 0.950 → 0.950 | 0.150 → 0.600 | 0 → 0 |
+| French | 0.850 → 0.850 | 0.900 → 0.900 | 0.150 → 0.500 | 0 → 0 |
+
+These corpora are small and were written for this library. They say which way something goes, not how far. In a large store
+more questions about something else will bring something up.
+
+**Speed**, words only, p50 / p95 / p99 in milliseconds, on the generated text described above:
+
+| passages | | short query | long query | five common words |
+|---:|---|---:|---:|---:|
+| 5,000 | 0.1.0 | 0.41 / 1.77 / 4.62 | 2.10 / 3.96 / 4.74 | 1.23 / 1.99 / 2.19 |
+| | 0.2 | 0.33 / 0.75 / 3.64 | 1.06 / 1.39 / 1.57 | 0.57 / 0.70 / 0.75 |
+| 100,000 | 0.1.0 | 3.93 / 25.96 / 70.02 | 28.89 / 59.44 / 67.15 | 24.02 / 39.85 / 43.51 |
+| | 0.2 | 1.57 / 6.44 / 35.11 | 6.69 / 10.75 / 11.78 | 3.76 / 5.65 / 6.61 |
+| 1,000,000 | 0.1.0 | 35.71 / 170.08 / 333.23 | 205.39 / 257.69 / 272.37 | 177.45 / 215.61 / 217.98 |
+| | 0.2 | 11.14 / 59.18 / 254.21 | 50.45 / 73.15 / 82.18 | 28.74 / 38.24 / 43.31 |
+
+Storing takes as long as before, 10,206 instead of 10,085 passages per second with a million of them, and the file has 1,206
+instead of 1,204 MiB. In a German store the entries for compounds make it about 9% larger. The peak memory of a process
+that searches 100,000 turns by words fell from 88 to 48 MiB, with a million from 746 to 555 MiB.
+
+**Typeahead**, 20 hits, and what its index costs:
+
+| passages | start of a word | a word and the start of another | built in, s | adds, MiB |
+|---:|---:|---:|---:|---:|
+| 5,000 | 0.21 / 0.25 / 0.26 | 0.25 / 0.43 / 0.50 | 0.1 | 2 |
+| 100,000 | 0.37 / 0.45 / 0.48 | 0.88 / 2.35 / 2.72 | 2.8 | 34 |
+| 1,000,000 | 0.42 / 0.51 / 0.57 | 2.17 / 16.79 / 21.78 | 34.4 | 321 |
+
+**Metadata on hits** adds 0.006 ms to a query in a store of 5,000 turns and 0.03 ms with 100,000, for 13 hits each. It
+adds itself to the result: with an object of three small fields for each source and each turn, a hit has 766 instead of
+613 bytes of JSON. So switch it on where it is used, and mind its size where a result goes to a model.
+
+Several stores searched as one, and the local models, are compared in
+[decisions.md](decisions.md#several-stores-are-ranked-apart-and-merged-by-their-best-passage). The commands:
+
+```console
+$ cargo run --release -p memoryd-bench --features dense -- run --dense --half development
+$ cargo run --release -p memoryd-bench -- languages
+$ cargo run --release -p memoryd-bench -- federation --half development
+$ cargo run --release -p memoryd-bench --features models -- models compact
+$ cargo run --release -p memoryd-bench -- speed --passages 5000,100000,1000000
+```
+
 ## Results
 
 `current` are the defaults of the library, `fixed` has no settings. In the tables of gates, `foreign` are questions

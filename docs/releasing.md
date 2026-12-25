@@ -20,7 +20,10 @@ GitHub.
 
 ## Once: the registries
 
-Check first that the names are free: `memoryd` and `memoryd-cli` on crates.io, `memoryd` and the eight
+The crate `memoryd-models` goes to crates.io with the other two, between them, because the command line tool depends on it.
+The packages `memoryd-models` for npm and PyPI are built and tested by CI, but no workflow publishes them yet.
+
+Check first that the names are free: `memoryd`, `memoryd-models` and `memoryd-cli` on crates.io, `memoryd` and the eight
 `memoryd-<platform>` on npm, `memoryd` on PyPI.
 
 All three registries support trusted publishing: they accept the identity of a workflow instead of a token. PyPI does so

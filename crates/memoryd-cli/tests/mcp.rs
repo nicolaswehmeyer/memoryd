@@ -262,6 +262,35 @@ fn a_memory_is_added_found_opened_and_forgotten() {
 }
 
 #[test]
+fn hints_and_preferred_collections_are_understood() {
+    let sandbox = Sandbox::new();
+    let mut client = Client::modern(&sandbox, &[]);
+    for (id, text, collection, hints) in [
+        (
+            "trip",
+            "We take the 7:40 from platform 3.",
+            "travel",
+            json!("train, railway"),
+        ),
+        ("bread", "Feed the starter on Sunday.", "home", json!(null)),
+    ] {
+        let mut add = json!({"id": id, "text": text, "collection": collection, "hints": hints});
+        if hints.is_null() {
+            add.as_object_mut().unwrap().remove("hints");
+        }
+        client.succeed("memory_add", add);
+    }
+    let search = json!({"query": "When does the train leave?"});
+    let (text, found) = client.succeed("memory_search", search);
+    assert_eq!(found["hits"][0]["reference"], "doc:trip#0");
+    assert!(!text.contains("railway") && !found.to_string().contains("railway"));
+    let search = json!({"query": "zebra", "recent": 1, "recent_collections": ["travel"], "with_metadata": true});
+    let (_, found) = client.succeed("memory_search", search);
+    assert_eq!(found["hits"][0]["reference"], "doc:trip#0");
+    client.close();
+}
+
+#[test]
 fn facts_are_observed_and_looked_up() {
     let sandbox = Sandbox::new();
     sandbox.text(&["relation", "declare", "lives_in", "state"]);

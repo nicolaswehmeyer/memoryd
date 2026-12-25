@@ -543,6 +543,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
   empty hint says that there is nothing to add, so that `pending_hints` does not hand out the item again.
 - **Vectors** are made without them unless a store is opened with `Options::embed_hints`. Then a passage whose hints
   change is pending again and keeps its old vector until there is a new one.
+- **Cost:** writing a hint writes the index entry of the whole passage again, with what was there overwritten: 1.3 ms for
+  each in a store of 5,000 passages, 1.8 ms with 100,000 and 2.8 ms with a million, 1,000 in a call. Next to a model that
+  thinks of them this is little; for a large store it is work for the background.
 - **Alternatives:** a second index, which costs two queries for each word and needs its own rules for merging; hints in the
   text, which would show them; keywords in `metadata`, which is not searched.
 - **Measured** on the 100 German questions in `tests/fixtures/multilingual`, by words, as first hit / among five / injected
@@ -595,8 +598,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
 - **Alternatives:** the starts of stems in the main index, which has no entry for `happier` that starts with `happie`; a
   prefix index for the main table, which every store would pay for; no prefix index, with which two letters took 13 ms in
   100,000 passages and 134 ms in a million.
-- **Cost**, measured with generated text: between a quarter and a third more file, and 0.2 ms more to store a turn when
-  ten are stored at a time. `benchmarks.md` has the times.
+- **Cost**, measured with generated text: between a quarter and a third more file, and 0.2 to 0.3 ms more to store a turn
+  when ten are stored at a time. With a million passages a word and the start of another take 2 ms at the median and 22 ms
+  in one of a hundred cases. `benchmarks.md` has the times.
 
 ### A turn can have an id of the caller
 
@@ -695,9 +699,9 @@ optional package.
   texts, and harms the order of short turns of people who know each other. For English alone `english` needs 89 MB and is
   the best of them on LongMemEval. Of the eight-bit versions of `compact` only the default one runs in `rten`, and 512
   dimensions of `static` found no more than 256 on the notes.
-- **The thresholds for injection** are 0.875, 0.52 and 0.53. They keep 94% of the unrelated questions silent on
-  LongMemEval, 98 to 99% on LoCoMo, and all but one of the 50 unanswerable questions of the notes. For `multilingual` 0.85
-  is better in a store of short notes: it answers 0.714 of the German questions unasked instead of 0.443 and none of the
+- **The thresholds for injection** are 0.875, 0.52 and 0.53. They keep 92 to 94% of the unrelated questions silent
+  on LongMemEval, 99% on LoCoMo, and all but at most one of the 50 unanswerable questions of the notes. For `multilingual`
+  0.85 is better in a store of short notes: it answers 0.700 of the German questions unasked instead of 0.429 and none of the
   unanswerable ones, but on the long English texts of LongMemEval it speaks up for a quarter of the unrelated questions.
 - **The multilingual model** is `multilingual-e5-small`, for the same reason. On the German and Spanish notes in
   `tests/fixtures/languages`, 16 questions share no word with their answer. The search by words finds none of these

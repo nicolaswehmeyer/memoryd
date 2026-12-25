@@ -1,0 +1,128 @@
+
+# multilingual
+
+de (unanswerable questions: 95% below 0.847, highest 0.848)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.886 | 0.971 | 1.000 | 0.875 | 0.429 | 0.000 |
+
+es (unanswerable questions: 95% below 0.842, highest 0.842)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 1.000 | 1.000 | 1.000 | 1.000 | 0.750 | 0.000 |
+
+fr (unanswerable questions: 95% below 0.834, highest 0.834)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.950 | 1.000 | 1.000 | 1.000 | 0.600 | 0.000 |
+
+### locomo (questions about something else: 95% below 0.814)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.823 | 0.750 | 0.608 | 0.831 | 0.352 | 0.993 |
+
+### longmemeval (questions about something else: 95% below 0.872)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.903 | 0.855 | 0.726 | 0.838 | 0.532 | 0.940 |
+
+# compact
+
+de (unanswerable questions: 95% below 0.495, highest 0.551)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.886 | 0.957 | 0.986 | 0.875 | 0.486 | 0.033 |
+
+es (unanswerable questions: 95% below 0.363, highest 0.363)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 1.000 | 1.000 | 1.000 | 1.000 | 0.750 | 0.000 |
+
+fr (unanswerable questions: 95% below 0.388, highest 0.388)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.900 | 1.000 | 1.000 | 1.000 | 0.700 | 0.000 |
+
+### locomo (questions about something else: 95% below 0.450)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.817 | 0.756 | 0.613 | 0.838 | 0.655 | 0.986 |
+
+### longmemeval (questions about something else: 95% below 0.470)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.895 | 0.860 | 0.717 | 0.840 | 0.570 | 0.940 |
+
+# static
+
+de (unanswerable questions: 95% below 0.508, highest 0.597)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.829 | 0.971 | 0.986 | 0.875 | 0.314 | 0.033 |
+
+es (unanswerable questions: 95% below 0.362, highest 0.362)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.900 | 1.000 | 1.000 | 1.000 | 0.650 | 0.000 |
+
+fr (unanswerable questions: 95% below 0.334, highest 0.334)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.900 | 0.950 | 1.000 | 0.667 | 0.550 | 0.000 |
+
+### locomo (questions about something else: 95% below 0.388)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.772 | 0.676 | 0.538 | 0.780 | 0.434 | 0.993 |
+
+### longmemeval (questions about something else: 95% below 0.524)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.882 | 0.861 | 0.713 | 0.842 | 0.544 | 0.925 |
+
+# english
+
+de (unanswerable questions: 95% below 0.754, highest 0.774)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.800 | 0.914 | 0.957 | 0.688 | 0.386 | 0.067 |
+
+es (unanswerable questions: 95% below 0.634, highest 0.634)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.900 | 0.950 | 1.000 | 0.833 | 0.750 | 0.000 |
+
+fr (unanswerable questions: 95% below 0.695, highest 0.695)
+
+| | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
+|---|---:|---:|---:|---:|---:|---:|
+| words and vectors | 0.900 | 0.950 | 1.000 | 0.667 | 0.600 | 0.000 |
+
+### locomo (questions about something else: 95% below 0.631)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.821 | 0.756 | 0.606 | 0.845 | 0.430 | 0.993 |
+
+### longmemeval (questions about something else: 95% below 0.707)
+
+| sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any | foreign silent |
+|---:|---:|---:|---:|---:|---:|
+| 0.920 | 0.872 | 0.724 | 0.860 | 0.595 | 0.940 |

@@ -24,7 +24,7 @@ pub enum Mode {
     ///
     /// Titles come first, then passages with more of the words in full, and newer ones before older ones. A title is shown
     /// with the start of its document or the last turn of its conversation. Only the matches stored last are looked at, a
-    /// few hundred of them, so that a store of any size answers at once. Vectors, channels, fusion and thresholds have no
+    /// few hundred of them, which bounds the time in a large store. Vectors, channels, fusion and thresholds have no
     /// effect; filters, limits and [`Query::recent`] do. Set [`Query::per_source`] to 1 for one hit per source.
     ///
     /// Needs an index that a store has [only on request](crate::Store::set_typeahead).

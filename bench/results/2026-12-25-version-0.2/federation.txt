@@ -1,0 +1,50 @@
+
+### longmemeval
+
+| stores | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any |
+|---|---:|---:|---:|---:|---:|
+| one | 0.831 | 0.832 | 0.700 | 0.809 | 0.456 |
+| every other session, separate numbers | 0.819 | 0.839 | 0.705 | 0.807 | 0.460 |
+| every other session, shared numbers | 0.831 | 0.832 | 0.700 | 0.809 | 0.456 |
+| one session of ten, separate numbers | 0.806 | 0.814 | 0.688 | 0.785 | 0.439 |
+| one session of ten, shared numbers | 0.831 | 0.832 | 0.700 | 0.809 | 0.456 |
+| one turn of three, separate numbers | 0.827 | 0.845 | 0.699 | 0.807 | 0.473 |
+| one turn of three, shared numbers | 0.823 | 0.848 | 0.705 | 0.803 | 0.460 |
+
+### locomo
+
+| stores | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any |
+|---|---:|---:|---:|---:|---:|
+| one | 0.800 | 0.694 | 0.577 | 0.780 | 0.333 |
+| every other session, separate numbers | 0.801 | 0.703 | 0.576 | 0.785 | 0.341 |
+| every other session, shared numbers | 0.800 | 0.694 | 0.577 | 0.780 | 0.333 |
+| one session of ten, separate numbers | 0.800 | 0.692 | 0.572 | 0.774 | 0.335 |
+| one session of ten, shared numbers | 0.800 | 0.694 | 0.577 | 0.780 | 0.333 |
+| one turn of three, separate numbers | 0.792 | 0.685 | 0.568 | 0.758 | 0.337 |
+| one turn of three, shared numbers | 0.790 | 0.681 | 0.566 | 0.763 | 0.333 |
+
+## With the vectors of bge-small
+
+### longmemeval
+
+| stores | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any |
+|---|---:|---:|---:|---:|---:|
+| one | 0.920 | 0.875 | 0.725 | 0.850 | 0.456 |
+| every other session, separate numbers | 0.903 | 0.877 | 0.727 | 0.852 | 0.460 |
+| every other session, shared numbers | 0.920 | 0.874 | 0.725 | 0.853 | 0.456 |
+| one session of ten, separate numbers | 0.907 | 0.877 | 0.722 | 0.851 | 0.439 |
+| one session of ten, shared numbers | 0.920 | 0.873 | 0.724 | 0.847 | 0.456 |
+| one turn of three, separate numbers | 0.899 | 0.891 | 0.720 | 0.866 | 0.473 |
+| one turn of three, shared numbers | 0.911 | 0.891 | 0.729 | 0.859 | 0.456 |
+
+### locomo
+
+| stores | sessions all@5 | turns share@10 | turns nDCG@10 | share in 4000 characters | injected any |
+|---|---:|---:|---:|---:|---:|
+| one | 0.825 | 0.760 | 0.610 | 0.852 | 0.333 |
+| every other session, separate numbers | 0.825 | 0.766 | 0.610 | 0.856 | 0.341 |
+| every other session, shared numbers | 0.831 | 0.771 | 0.615 | 0.858 | 0.333 |
+| one session of ten, separate numbers | 0.828 | 0.754 | 0.604 | 0.847 | 0.335 |
+| one session of ten, shared numbers | 0.826 | 0.759 | 0.610 | 0.851 | 0.333 |
+| one turn of three, separate numbers | 0.821 | 0.740 | 0.595 | 0.837 | 0.337 |
+| one turn of three, shared numbers | 0.818 | 0.745 | 0.598 | 0.844 | 0.333 |

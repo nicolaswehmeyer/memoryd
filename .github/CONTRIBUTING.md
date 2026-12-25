@@ -10,15 +10,16 @@ The library and the command line tool need Rust 1.89 or later and a C compiler, 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p memoryd-cli --features models --all-targets -- -D warnings
-cargo test -p memoryd-cli --features models
+cargo clippy -p memoryd-models -p memoryd-cli --features memoryd-cli/models --all-targets -- -D warnings
+cargo test -p memoryd-models -p memoryd-cli --features memoryd-cli/models
 cargo fmt --all --check
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 scripts/check-tree.sh
 ```
 
 The bindings are packages of their own. Their READMEs have the commands: [bindings/node](../bindings/node/README.md),
-[bindings/python](../bindings/python/README.md). `npm run build` also writes `binding.js` and `index.d.ts`; commit both.
+[bindings/python](../bindings/python/README.md), and next to them the optional packages with the local models,
+`node-models` and `python-models`. `npm run build` also writes `binding.js` and `index.d.ts`; commit both.
 `npm run typecheck` and `uv run --no-sync mypy` check the types.
 
 A change of dependencies is checked with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), and a change of a
