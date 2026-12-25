@@ -75,6 +75,22 @@ impl Language {
         }
     }
 
+    /// The name in English.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Danish => "Danish",
+            Self::Dutch => "Dutch",
+            Self::English => "English",
+            Self::French => "French",
+            Self::German => "German",
+            Self::Italian => "Italian",
+            Self::Norwegian => "Norwegian",
+            Self::Portuguese => "Portuguese",
+            Self::Spanish => "Spanish",
+            Self::Swedish => "Swedish",
+        }
+    }
+
     /// The language with this ISO 639-1 code.
     pub fn from_code(code: &str) -> Option<Self> {
         Self::ALL
@@ -332,6 +348,7 @@ mod tests {
         for language in Language::ALL {
             assert_eq!(serde_json::to_value(language).unwrap(), language.code());
             assert_eq!(Language::from_code(language.code()), Some(language));
+            assert_eq!(language.name(), format!("{language:?}"));
         }
     }
 }

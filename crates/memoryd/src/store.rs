@@ -201,6 +201,13 @@ impl Store {
         })
     }
 
+    /// The languages whose stemming and stop words apply. Those of [`Options::languages`] when the store was created, until
+    /// [`set_languages`](Self::set_languages) changed them.
+    pub fn languages(&self) -> Result<Vec<Language>> {
+        let _call = self.calls.enter()?;
+        self.database.read(meta::languages)
+    }
+
     /// Changes the languages whose stemming and stop words apply, and builds the text index again if they differ.
     pub fn set_languages(&self, languages: &[Language]) -> Result<()> {
         let _call = self.calls.enter()?;
@@ -596,11 +603,6 @@ impl Store {
 
     pub(crate) fn writes(&self) -> &Writes {
         &self.database.writes
-    }
-
-    pub(crate) fn languages(&self) -> Result<Vec<Language>> {
-        let _call = self.calls.enter()?;
-        self.database.read(meta::languages)
     }
 
     /// The store as a search sees it, through a connection with a snapshot.
