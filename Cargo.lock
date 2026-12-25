@@ -1116,9 +1116,11 @@ dependencies = [
 name = "memoryd-models"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "memoryd",
  "rten",
  "rten-tensor",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

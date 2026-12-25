@@ -5,9 +5,9 @@
  * The models this package knows, with pinned revisions.
  *
  * `'english'` makes vectors for English. `'multilingual'` makes them for around a hundred languages, English among
- * them, and is larger. `'compact'` does so from a newer and smaller network, and finds about as much with two thirds of
- * the memory. `'static'` makes vectors for 40 languages from a table of words, without a network: hundreds of times
- * faster than the others, and it finds less. `'reranker'` makes scores for a question and a passage in English.
+ * them, and is larger. `'compact'` does so from a newer and smaller network, and finds nearly as much with less memory.
+ * `'static'` makes vectors for 40 languages from a table of words, without a network: at least fifty times faster with
+ * passages than the others, and it finds less. `'reranker'` makes scores for a question and a passage in English.
  */
 export type Model = 'english' | 'multilingual' | 'compact' | 'static' | 'reranker'
 
@@ -72,7 +72,10 @@ export declare class LocalEmbedder {
    * measured it.
    */
   get minSimilarity(): number | null
-  /** A vector for each passage, in the same order. Fails with `RUNTIME` when the model cannot be loaded or run. */
+  /**
+   * A vector for each passage, in the same order. Fails with `FILE` when a file of the model cannot be read or is
+   * not the one that was downloaded, and with `RUNTIME` when the model cannot be loaded or run.
+   */
   embedPassages(texts: Array<string>): Promise<Array<Float32Array>>
   /** The vector of a question. Fails like `embedPassages`. */
   embedQuery(text: string): Promise<Float32Array>
@@ -97,8 +100,8 @@ export declare class LocalReranker {
    */
   constructor(name: Model, options?: Options | undefined | null)
   /**
-   * A score for each passage, in the same order; higher is better. Fails with `RUNTIME` when the model cannot be
-   * loaded or run.
+   * A score for each passage, in the same order; higher is better. Fails with `FILE` when a file of the model cannot
+   * be read or is not the one that was downloaded, and with `RUNTIME` when the model cannot be loaded or run.
    */
   score(question: string, passages: Array<string>): Promise<Array<number>>
   /** Whether the model is in memory. False while it is being loaded. */

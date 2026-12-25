@@ -417,7 +417,7 @@ pub fn models(models: &[crate::models::Listed]) -> String {
             (STRONG, model.name.to_owned()),
             (
                 Style::new(),
-                format!("{} MB", model.bytes.div_ceil(1_000_000)),
+                format!("{} MB", (model.bytes + 500_000) / 1_000_000),
             ),
             (Style::new(), model.origin.to_owned()),
             (FAINT, place.to_owned()),

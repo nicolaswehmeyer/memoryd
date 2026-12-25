@@ -39,7 +39,7 @@ const fails = (code, details) => (error) => {
 test('the models have a name, an origin and a size', () => {
   const known = models()
   assert.deepEqual(known.map(({ name }) => name), ['english', 'multilingual', 'compact', 'static', 'reranker'])
-  for (const { origin, bytes } of known) assert.ok(/^\S+\/\S+, (MIT|Apache-2\.0)$/.test(origin) && bytes > 1e6)
+  for (const { origin, bytes } of known) assert.ok(/^\S+\/\S+, (converted by \S+, )?(MIT|Apache-2\.0)$/.test(origin) && bytes > 1e6)
   assert.deepEqual(known.filter((model) => !('vectorModel' in model)).map(({ name }) => name), ['reranker'])
 })
 
@@ -82,29 +82,31 @@ test('arguments that make no sense are refused', async (t) => {
 
 test('a folder of your own is read on first use', async (t) => {
   const recipe = { id: 'own@1', pooling: 'first', beforeQuestion: 'query: ', minSimilarity: 0.4 }
-  const embedder = LocalEmbedder.fromFiles(folder(t), recipe, { idle: null })
+  const path = folder(t)
+  const embedder = LocalEmbedder.fromFiles(path, recipe, { idle: null })
   assert.ok(embedder instanceof LocalEmbedder)
   assert.deepEqual([embedder.model, embedder.minSimilarity], ['own@1', 0.4])
   assert.equal(LocalEmbedder.fromFiles('nowhere', { id: 'own@2', pooling: 'mean' }).minSimilarity, null)
+  await assert.rejects(embedder.embedQuery('heron'), fails('FILE'))
+  await assert.rejects(embedder.embedPassages(['heron']), fails('FILE'))
+  assert.equal(embedder.isLoaded(), false)
+  for (const name of ['model.onnx', 'tokenizer.json']) writeFileSync(join(path, name), 'no model')
   await assert.rejects(embedder.embedQuery('heron'), fails('RUNTIME'))
-  await assert.rejects(embedder.embedPassages(['heron']), fails('RUNTIME'))
   assert.equal(embedder.isLoaded(), false)
   await embedder.unload()
 })
 
-test('files that are no model are an error of the first call', async (t) => {
+test('files with something else in them are an error of the first call', async (t) => {
   const path = folder(t)
   for (const name of ['english', 'reranker']) pretend(path, name)
   assert.equal(await has('english', path), true)
-  // Everything is there, so this uses no network.
-  await download('english', path)
   const embedder = new LocalEmbedder('english', { folder: path })
   assert.equal(embedder.model, models()[0].vectorModel)
   assert.ok(embedder.minSimilarity > 0)
-  await assert.rejects(embedder.embedQuery('heron'), fails('RUNTIME'))
+  await assert.rejects(embedder.embedQuery('heron'), fails('FILE'))
 
   const { score } = new LocalReranker('reranker', { folder: path })
-  await assert.rejects(score('heron', ['One heron.']), fails('RUNTIME'))
+  await assert.rejects(score('heron', ['One heron.']), fails('FILE'))
 })
 
 test('a folder that cannot be made is an error of the download', async (t) => {

@@ -42,8 +42,8 @@ impl LocalReranker {
         })
     }
 
-    /// A score for each passage, in the same order; higher is better. Fails with `RUNTIME` when the model cannot be
-    /// loaded or run.
+    /// A score for each passage, in the same order; higher is better. Fails with `FILE` when a file of the model cannot
+    /// be read or is not the one that was downloaded, and with `RUNTIME` when the model cannot be loaded or run.
     #[napi(ts_return_type = "Promise<Array<number>>")]
     pub fn score<'env>(
         &self,

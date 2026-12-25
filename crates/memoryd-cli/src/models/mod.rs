@@ -62,8 +62,8 @@ impl ValueEnum for Named {
         let help = match self.0 {
             Model::English => "English",
             Model::Multilingual => "Around a hundred languages, English among them; the largest",
-            Model::Compact => "Around a hundred languages, with two thirds of the memory",
-            Model::Static => "40 languages; hundreds of times faster, small, and finds less",
+            Model::Compact => "Around a hundred languages, with less memory",
+            Model::Static => "40 languages; much faster, small, and finds less",
             Model::Reranker => {
                 "Reads questions and passages together to improve the order; English"
             }

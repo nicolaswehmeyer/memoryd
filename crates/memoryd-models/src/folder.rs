@@ -5,10 +5,8 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "download")]
 use sha2::{Digest, Sha256};
 
-#[cfg(feature = "download")]
 use crate::catalog::Download;
 use crate::{Error, Model, Result};
 
@@ -40,24 +38,26 @@ impl ModelFolder {
         self.0.join(model.name())
     }
 
-    /// Whether every file of a model is there in its full size. The checksum was compared before a file got its name.
+    /// Whether every file of a model is there in its full size. Whether they are the right ones is checked when the model is
+    /// loaded, which reads them anyway.
     pub fn has(&self, model: Model) -> bool {
         let folder = self.path_of(model);
         let mut files = model.files().into_iter();
         files.all(|file| is_complete(&folder.join(file.name), file.bytes))
     }
 
-    pub(crate) fn files_of(&self, model: Model) -> Result<PathBuf> {
+    pub(crate) fn files_of(&self, model: Model) -> Result<Files> {
         let folder = self.path_of(model);
         if self.has(model) {
-            Ok(folder)
+            let known = Some(model);
+            Ok(Files { folder, known })
         } else {
             Err(Error::Missing { model, folder })
         }
     }
 
-    /// Downloads what is missing of a model from huggingface.co and compares the checksums. The only code of this crate
-    /// that uses the network.
+    /// Downloads what is missing or damaged of a model from huggingface.co and compares the checksums. The only code of this
+    /// crate that uses the network.
     ///
     /// # Errors
     ///
@@ -72,12 +72,54 @@ impl ModelFolder {
         })?;
         for file in model.files() {
             let path = folder.join(file.name);
-            if !is_complete(&path, file.bytes) {
+            if read(&path, Some(&file)).is_err() {
                 fetch(&file, &path)?;
             }
         }
         Ok(())
     }
+}
+
+/// The files of one model.
+pub(crate) struct Files {
+    folder: PathBuf,
+    /// `None` for one that this crate has no checksums of.
+    known: Option<Model>,
+}
+
+impl Files {
+    pub(crate) fn unknown(folder: &Path) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            known: None,
+        }
+    }
+
+    /// A file, if it is the one that was published. What is compared is what is returned, so it cannot be exchanged in
+    /// between.
+    pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>> {
+        let files = self.known.map(Model::files);
+        let expected = files.iter().flatten().find(|file| file.name == name);
+        read(&self.folder.join(name), expected)
+    }
+}
+
+fn read(path: &Path, expected: Option<&Download>) -> Result<Vec<u8>> {
+    let failed = |reason: String| Error::File {
+        place: path.display().to_string(),
+        reason,
+    };
+    let bytes = fs::read(path).map_err(|error| failed(error.to_string()))?;
+    match expected {
+        Some(file) if hex(&Sha256::digest(&bytes)) != file.sha256 => Err(failed(
+            "the checksum does not match, download the model again".to_owned(),
+        )),
+        _ => Ok(bytes),
+    }
+}
+
+fn hex(sum: &[u8]) -> String {
+    sum.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn is_complete(path: &Path, bytes: u64) -> bool {
@@ -146,11 +188,7 @@ fn copy(mut from: impl Read, to: &Path) -> io::Result<String> {
         file.write_all(&buffer[..read])?;
     }
     file.sync_all()?;
-    Ok(hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&hash.finalize()))
 }
 
 #[cfg(test)]
@@ -182,9 +220,38 @@ mod tests {
                 handle.set_len(file.bytes).unwrap();
             }
             assert!(models.has(model));
-            // Nothing is missing, so nothing is downloaded.
-            #[cfg(feature = "download")]
-            assert!(models.download(model).is_ok());
         }
+    }
+
+    #[test]
+    fn a_file_of_the_right_size_with_something_else_is_not_loaded() {
+        let folder = tempfile::tempdir().unwrap();
+        let models = ModelFolder::new(folder.path());
+        let place = models.path_of(Model::Reranker);
+        fs::create_dir_all(&place).unwrap();
+        for file in Model::Reranker.files() {
+            let handle = fs::File::create(place.join(file.name)).unwrap();
+            handle.set_len(file.bytes).unwrap();
+        }
+        let files = models.files_of(Model::Reranker).unwrap();
+        let error = files.read("tokenizer.json").unwrap_err();
+        assert!(error.to_string().contains("checksum"), "{error}");
+        // A model of the caller has no checksum to compare with.
+        assert!(Files::unknown(&place).read("tokenizer.json").is_ok());
+        assert!(Files::unknown(&place).read("config.json").is_err());
+    }
+
+    #[test]
+    fn a_file_is_read_when_its_checksum_is_right() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("abc");
+        fs::write(&path, "abc").unwrap();
+        let expected = Download {
+            name: "abc",
+            url: "",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            bytes: 3,
+        };
+        assert_eq!(read(&path, Some(&expected)).unwrap(), b"abc");
     }
 }

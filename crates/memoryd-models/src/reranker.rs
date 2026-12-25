@@ -1,5 +1,4 @@
-use std::path::PathBuf;
-
+use crate::folder::Files;
 use crate::runner::Runner;
 use crate::slot::Slot;
 use crate::{Error, Model, ModelFolder, Result, Settings};
@@ -8,7 +7,7 @@ use crate::{Error, Model, ModelFolder, Result, Settings};
 ///
 /// Loads on first use, like [`LocalEmbedder`](crate::LocalEmbedder).
 pub struct LocalReranker {
-    folder: PathBuf,
+    files: Files,
     settings: Settings,
     runner: Slot<Runner>,
 }
@@ -27,7 +26,7 @@ impl LocalReranker {
             });
         }
         Ok(Self {
-            folder: folder.files_of(model)?,
+            files: folder.files_of(model)?,
             runner: Slot::new(settings.idle),
             settings,
         })
@@ -37,9 +36,10 @@ impl LocalReranker {
     ///
     /// # Errors
     ///
+    /// [`Error::File`] when a file of the model cannot be read or is not the one that was downloaded, and
     /// [`Error::Runtime`] when the model cannot be loaded or run.
     pub fn score(&self, question: &str, passages: &[String]) -> Result<Vec<f64>> {
-        let runner = self.runner.get(|| Runner::load(&self.folder))?;
+        let runner = self.runner.get(|| Runner::load(&self.files))?;
         runner.each(passages, self.settings.threads, |passage, pool| {
             let (output, _) = runner.run((question, passage.as_str()), pool)?;
             let score = output

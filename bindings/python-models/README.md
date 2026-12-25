@@ -35,18 +35,18 @@ doc:fence#0 | Mira paints the fence blue.
 
 | Name | What it is for | Origin | Files |
 |---|---|---|---|
-| `english` | vectors for English | BAAI/bge-small-en-v1.5, MIT | 35 MB |
-| `multilingual` | vectors for around a hundred languages | intfloat/multilingual-e5-small, MIT | 135 MB |
-| `compact` | the same with two thirds of the memory | hotchpotch/bekko-embedding-v1-a8m, MIT | 164 MB |
+| `english` | vectors for English | BAAI/bge-small-en-v1.5, converted by Xenova, MIT | 35 MB |
+| `multilingual` | vectors for around a hundred languages | intfloat/multilingual-e5-small, converted by Xenova, MIT | 135 MB |
+| `compact` | the same with less memory | hotchpotch/bekko-embedding-v1-a8m, MIT | 164 MB |
 | `static` | vectors for 40 languages; the fastest, and finds less | hotchpotch/bekko-static-embedding-v1, MIT | 57 MB |
-| `reranker` | scores for English | cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0 | 24 MB |
+| `reranker` | scores for English | cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, Apache-2.0 | 24 MB |
 
 `models()` returns this list. Nothing downloads by itself: a model that is not there is a `ModelNotFoundError`, and
 `download` fetches it once, from a pinned revision and compared with a checksum. The files go to `memoryd/models` in the
 cache folder of the user or to a folder you name. `LocalEmbedder.from_files` takes a model of your own.
 
 A model is loaded by the first call and let go five minutes after the last one. `idle` changes that, and `None` keeps it
-as long as the object exists. `threads` says how many processors it may use.
+as long as the object exists. The memory then goes back to the system. `threads` says how many processors it may use.
 
 ## Install from source
 

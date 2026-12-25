@@ -40,7 +40,7 @@ await store.close()
 ```
 
 A model is loaded by its first call and leaves the memory five minutes after its last one. `idle` changes that, in
-milliseconds, and `null` keeps it. `threads` says how much of the machine it may use, `folder` where the models are; by
+milliseconds, and `null` keeps it. The memory then goes back to the system. `threads` says how much of the machine it may use, `folder` where the models are; by
 default that is `memoryd/models` in the cache folder of the user, which the command line tool uses as well.
 
 `new LocalReranker('reranker').score` is a reranker for `store.searchReranked`. `LocalEmbedder.fromFiles` takes a folder
@@ -50,11 +50,11 @@ with a model of your own in the ONNX format.
 
 | Name | Makes | Origin and licence | Files |
 |---|---|---|---|
-| `english` | vectors for English | BAAI/bge-small-en-v1.5, MIT | 35 MB |
-| `multilingual` | vectors for around a hundred languages | intfloat/multilingual-e5-small, MIT | 135 MB |
+| `english` | vectors for English | BAAI/bge-small-en-v1.5, converted by Xenova, MIT | 35 MB |
+| `multilingual` | vectors for around a hundred languages | intfloat/multilingual-e5-small, converted by Xenova, MIT | 135 MB |
 | `compact` | the same with less memory | hotchpotch/bekko-embedding-v1-a8m, MIT | 164 MB |
 | `static` | vectors for 40 languages, very fast, finds less | hotchpotch/bekko-static-embedding-v1, MIT | 57 MB |
-| `reranker` | scores for English | cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0 | 24 MB |
+| `reranker` | scores for English | cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, Apache-2.0 | 24 MB |
 
 ## Tests with real models
 

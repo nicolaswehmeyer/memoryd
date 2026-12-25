@@ -9,6 +9,10 @@ mod recipe;
 
 use pyo3::prelude::pymodule;
 
+/// A model that was let go leaves the process this way.
+#[global_allocator]
+static ALLOCATOR: memoryd_models::ReleasingAllocator = memoryd_models::ReleasingAllocator;
+
 #[pymodule]
 mod _native {
     #[pymodule_export]

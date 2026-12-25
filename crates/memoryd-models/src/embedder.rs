@@ -1,5 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::folder::Files;
 use crate::runner::Runner;
 use crate::slot::{Lease, Slot};
 use crate::{Error, Model, ModelFolder, Pooling, Recipe, Result, Settings};
@@ -9,7 +10,7 @@ use crate::{Error, Model, ModelFolder, Pooling, Recipe, Result, Settings};
 /// Loads on first use, so making one costs nothing and the first call takes longer. Can be shared between threads; calls
 /// run side by side, each with up to [`Settings::threads`] threads.
 pub struct LocalEmbedder {
-    folder: PathBuf,
+    files: Files,
     recipe: Recipe,
     settings: Settings,
     runner: Slot<Runner>,
@@ -26,14 +27,18 @@ impl LocalEmbedder {
             model,
             wanted: "vectors",
         })?;
-        Ok(Self::from_files(folder.files_of(model)?, recipe, settings))
+        Ok(Self::with(folder.files_of(model)?, recipe, settings))
     }
 
     /// A model of your own: a folder with `model.onnx`, which takes `input_ids`, `attention_mask` and optionally
     /// `token_type_ids`, and the `tokenizer.json` that belongs to it. The files are read on first use.
     pub fn from_files(folder: impl AsRef<Path>, recipe: Recipe, settings: Settings) -> Self {
+        Self::with(Files::unknown(folder.as_ref()), recipe, settings)
+    }
+
+    fn with(files: Files, recipe: Recipe, settings: Settings) -> Self {
         Self {
-            folder: folder.as_ref().to_owned(),
+            files,
             recipe,
             runner: Slot::new(settings.idle),
             settings,
@@ -49,6 +54,7 @@ impl LocalEmbedder {
     ///
     /// # Errors
     ///
+    /// [`Error::File`] when a file of the model cannot be read or is not the one that was downloaded, and
     /// [`Error::Runtime`] when the model cannot be loaded or run.
     pub fn embed_passages(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let runner = self.runner()?;
@@ -80,7 +86,7 @@ impl LocalEmbedder {
     }
 
     fn runner(&self) -> Result<Lease<'_, Runner>> {
-        self.runner.get(|| Runner::load(&self.folder))
+        self.runner.get(|| Runner::load(&self.files))
     }
 
     fn pooled(&self, (tokens, dimension): (Vec<f32>, usize)) -> Result<Vec<f32>> {
@@ -144,6 +150,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let recipe = Recipe::new("own", Pooling::Mean);
         let embedder = LocalEmbedder::from_files(folder.path(), recipe, Settings::default());
+        let error = embedder.embed_query("heron").unwrap_err();
+        assert!(matches!(error, Error::File { .. }), "{error}");
+        for name in ["model.onnx", "tokenizer.json"] {
+            std::fs::write(folder.path().join(name), "no model").unwrap();
+        }
         let error = embedder.embed_query("heron").unwrap_err();
         assert!(matches!(error, Error::Runtime(_)), "{error}");
         assert!(!embedder.is_loaded());

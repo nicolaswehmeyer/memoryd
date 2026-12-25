@@ -99,8 +99,9 @@ impl LocalEmbedder {
         self.0.recipe().min_similarity
     }
 
-    /// A vector for each passage, in the same order. Raises :class:`ModelRuntimeError` when the model cannot be loaded or
-    /// run.
+    /// A vector for each passage, in the same order. Raises :class:`ModelFileError` when a file of the model cannot
+    /// be read or is not the one that was downloaded, and :class:`ModelRuntimeError` when the model cannot be
+    /// loaded or run.
     #[pyo3(signature = (texts, /))]
     fn embed_passages<'py>(
         &self,
@@ -111,7 +112,8 @@ impl LocalEmbedder {
         vectors.iter().map(|vector| array(py, vector)).collect()
     }
 
-    /// The vector of a question. Raises :class:`ModelRuntimeError` when the model cannot be loaded or run.
+    /// The vector of a question. Raises :class:`ModelFileError` when a file of the model cannot be read or is not
+    /// the one that was downloaded, and :class:`ModelRuntimeError` when the model cannot be loaded or run.
     #[pyo3(signature = (text, /))]
     fn embed_query<'py>(&self, py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
         array(py, &detached(py, || self.0.embed_query(text))?)
@@ -153,8 +155,9 @@ impl LocalReranker {
         .map(Self)
     }
 
-    /// A score for each passage, in the same order; higher is better. Raises :class:`ModelRuntimeError` when the model
-    /// cannot be loaded or run.
+    /// A score for each passage, in the same order; higher is better. Raises :class:`ModelFileError` when a file of
+    /// the model cannot be read or is not the one that was downloaded, and :class:`ModelRuntimeError` when the
+    /// model cannot be loaded or run.
     #[pyo3(signature = (question, passages, /))]
     fn __call__(
         &self,

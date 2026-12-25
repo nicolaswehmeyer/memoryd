@@ -75,12 +75,15 @@ class LocalEmbedder:
         """
 
     def embed_passages(self, texts: Sequence[str], /) -> list[array[float]]:
-        """A vector for each passage, in the same order. Raises :class:`ModelRuntimeError` when the model cannot be loaded or
-        run.
+        """A vector for each passage, in the same order. Raises :class:`ModelFileError` when a file of the model cannot
+        be read or is not the one that was downloaded, and :class:`ModelRuntimeError` when the model cannot be
+        loaded or run.
         """
 
     def embed_query(self, text: str, /) -> array[float]:
-        """The vector of a question. Raises :class:`ModelRuntimeError` when the model cannot be loaded or run."""
+        """The vector of a question. Raises :class:`ModelFileError` when a file of the model cannot be read or is not
+        the one that was downloaded, and :class:`ModelRuntimeError` when the model cannot be loaded or run.
+        """
 
     def is_loaded(self) -> bool:
         """Whether the model is in memory. False while it is still being loaded."""
@@ -107,8 +110,9 @@ class LocalReranker:
     ) -> None: ...
 
     def __call__(self, question: str, passages: Sequence[str], /) -> list[float]:
-        """A score for each passage, in the same order; higher is better. Raises :class:`ModelRuntimeError` when the model
-        cannot be loaded or run.
+        """A score for each passage, in the same order; higher is better. Raises :class:`ModelFileError` when a file of
+        the model cannot be read or is not the one that was downloaded, and :class:`ModelRuntimeError` when the
+        model cannot be loaded or run.
         """
 
     def is_loaded(self) -> bool:

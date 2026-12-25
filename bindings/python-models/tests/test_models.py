@@ -17,6 +17,7 @@ from memoryd_models import (
     LocalEmbedder,
     LocalReranker,
     MemorydModelsError,
+    ModelFileError,
     ModelName,
     ModelNotFoundError,
     ModelRuntimeError,
@@ -31,7 +32,7 @@ from memoryd_models import (
 def test_the_known_models_have_an_origin_and_a_recipe() -> None:
     known = {model.name: model for model in models()}
     assert tuple(known) == typing.get_args(ModelName)
-    assert known["english"].origin == "BAAI/bge-small-en-v1.5, MIT"
+    assert known["english"].origin == "BAAI/bge-small-en-v1.5, converted by Xenova, MIT"
     recipe = known["english"].recipe
     assert recipe and recipe.pooling == "first" and recipe.before_question and recipe.min_similarity
     assert known["reranker"].recipe is None
@@ -76,6 +77,11 @@ def test_a_folder_without_a_model_is_an_error_of_the_first_call(tmp_path: Path) 
         lambda: embedder.embed_query("heron"),
         lambda: embedder.embed_passages(["heron"]),
     ]
+    for call in calls:
+        with pytest.raises(ModelFileError):
+            call()
+    for name in ("model.onnx", "tokenizer.json"):
+        (tmp_path / name).write_text("no model")
     for call in calls:
         with pytest.raises(ModelRuntimeError):
             call()

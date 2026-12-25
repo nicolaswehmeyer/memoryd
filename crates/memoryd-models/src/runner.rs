@@ -1,6 +1,5 @@
 //! Runs a model in the ONNX format.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -10,6 +9,8 @@ use rten_tensor::NdTensor;
 use rten_tensor::prelude::*;
 use tokenizers::{EncodeInput, Tokenizer, TruncationParams};
 
+use crate::folder::Files;
+use crate::memory::ReturnFreeMemory;
 use crate::{Error, Result};
 
 /// What all of these models can read at once.
@@ -25,15 +26,19 @@ pub(crate) struct Runner {
     /// Some models have no use for the kind of a token.
     kinds: Option<NodeId>,
     output: NodeId,
+    /// The last field, so that it is dropped after the others.
+    _memory: ReturnFreeMemory,
 }
 
 impl Runner {
-    pub(crate) fn load(folder: &Path) -> Result<Self> {
-        Self::read(folder).map_err(Error::Runtime)
+    pub(crate) fn load(files: &Files) -> Result<Self> {
+        let tokenizer = files.read("tokenizer.json")?;
+        let model = files.read("model.onnx")?;
+        Self::new(&tokenizer, model).map_err(Error::Runtime)
     }
 
-    fn read(folder: &Path) -> Result<Self, Failure> {
-        let mut tokenizer = Tokenizer::from_file(folder.join("tokenizer.json"))?;
+    fn new(tokenizer: &[u8], model: Vec<u8>) -> Result<Self, Failure> {
+        let mut tokenizer = Tokenizer::from_bytes(tokenizer)?;
         tokenizer.with_padding(None);
         tokenizer.with_truncation(Some(TruncationParams {
             max_length: MAX_TOKENS,
@@ -41,7 +46,7 @@ impl Runner {
         }))?;
         let model = ModelOptions::with_all_ops()
             .prepack_weights(true)
-            .load_file(folder.join("model.onnx"))?;
+            .load(model)?;
         Ok(Self {
             tokens: model.node_id("input_ids")?,
             mask: model.node_id("attention_mask")?,
@@ -52,6 +57,7 @@ impl Runner {
                 .ok_or("the model has no output")?,
             model,
             tokenizer,
+            _memory: ReturnFreeMemory,
         })
     }
 

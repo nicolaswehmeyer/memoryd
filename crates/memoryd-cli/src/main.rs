@@ -31,6 +31,11 @@ use failure::Failure;
 use output::Output;
 use store::Location;
 
+/// A model that was let go leaves the process this way.
+#[cfg(feature = "models")]
+#[global_allocator]
+static ALLOCATOR: memoryd_models::ReleasingAllocator = memoryd_models::ReleasingAllocator;
+
 /// Long-term memory for AI agents in one local file.
 #[derive(Parser)]
 #[command(name = "memoryd", version, disable_help_subcommand = true)]

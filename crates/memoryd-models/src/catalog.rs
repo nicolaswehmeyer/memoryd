@@ -11,10 +11,6 @@ pub(crate) struct Download {
         expect(dead_code, reason = "only a download needs it")
     )]
     pub(crate) url: &'static str,
-    #[cfg_attr(
-        not(feature = "download"),
-        expect(dead_code, reason = "only a download needs it")
-    )]
     pub(crate) sha256: &'static str,
     pub(crate) bytes: u64,
 }
@@ -84,11 +80,11 @@ pub enum Model {
     English,
     /// Vectors for around a hundred languages, English among them; larger.
     Multilingual,
-    /// Vectors for around a hundred languages from a newer and smaller network. Finds about as much as
-    /// [`Multilingual`](Self::Multilingual) with two thirds of the memory.
+    /// Vectors for around a hundred languages from a newer and smaller network. Finds nearly as much as
+    /// [`Multilingual`](Self::Multilingual) with less memory.
     Compact,
-    /// Vectors for 40 languages from a table of words, without a network. Hundreds of times faster than the others and by
-    /// far the smallest in memory next to [`English`](Self::English), and finds less.
+    /// Vectors for 40 languages from a table of words, without a network. At least fifty times faster with passages than the
+    /// others, needs about as little memory as [`English`](Self::English), and finds less.
     Static,
     /// Scores for a question and a passage in English.
     Reranker,
@@ -126,14 +122,16 @@ impl Model {
         }
     }
 
-    /// Where it comes from, and its licence.
+    /// Who trained it, who converted the file if that was somebody else, and its licence.
     pub fn origin(self) -> &'static str {
         match self {
-            Self::English => "BAAI/bge-small-en-v1.5, MIT",
-            Self::Multilingual => "intfloat/multilingual-e5-small, MIT",
+            Self::English => "BAAI/bge-small-en-v1.5, converted by Xenova, MIT",
+            Self::Multilingual => "intfloat/multilingual-e5-small, converted by Xenova, MIT",
             Self::Compact => "hotchpotch/bekko-embedding-v1-a8m, MIT",
             Self::Static => "hotchpotch/bekko-static-embedding-v1, MIT",
-            Self::Reranker => "cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0",
+            Self::Reranker => {
+                "cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, Apache-2.0"
+            }
         }
     }
 
@@ -159,7 +157,7 @@ impl Model {
                     .min_similarity(0.875),
             ),
             Self::Compact => Some(
-                Recipe::new("bekko-embedding-v1-a8m@int8-c721113d", Pooling::Mean)
+                Recipe::new("bekko-embedding-v1-a8m@int8-table-c721113d", Pooling::Mean)
                     .min_similarity(0.52),
             ),
             Self::Static => Some(
@@ -170,7 +168,8 @@ impl Model {
         }
     }
 
-    /// The weights, as eight-bit numbers, and the tokenizer.
+    /// The weights and the tokenizer. The weights are eight-bit numbers, except that `Compact` has only its table of words,
+    /// three quarters of the file, in that form.
     pub(crate) fn files(self) -> [Download; 2] {
         match self {
             Self::English => [
