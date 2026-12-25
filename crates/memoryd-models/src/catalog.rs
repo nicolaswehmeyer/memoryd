@@ -81,7 +81,8 @@ pub enum Model {
     /// Vectors for around a hundred languages, English among them; larger.
     Multilingual,
     /// Vectors for around a hundred languages from a newer and smaller network. Finds nearly as much as
-    /// [`Multilingual`](Self::Multilingual) with less memory.
+    /// [`Multilingual`](Self::Multilingual). Needs less memory on macOS and with musl; with glibc that depends on the
+    /// allocator.
     Compact,
     /// Vectors for 40 languages from a table of words, without a network. Many times faster than the others, needs about as
     /// little memory as [`English`](Self::English), and finds less.

@@ -5,9 +5,10 @@
  * The models this package knows, with pinned revisions.
  *
  * `'english'` makes vectors for English. `'multilingual'` makes them for around a hundred languages, English among
- * them, and is larger. `'compact'` does so from a newer and smaller network, and finds nearly as much with less memory.
- * `'static'` makes vectors for 40 languages from a table of words, without a network: many times faster than the
- * others, and it finds less. `'reranker'` makes scores for a question and a passage in English.
+ * them, and is larger. `'compact'` does so from a newer and smaller network, and finds nearly as much. It needs less
+ * memory on macOS and with musl. `'static'` makes vectors for 40 languages from a table of words, without a network:
+ * many times faster than the others, and it finds less. `'reranker'` makes scores for a question and a passage in
+ * English.
  */
 export type Model = 'english' | 'multilingual' | 'compact' | 'static' | 'reranker'
 

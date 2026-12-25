@@ -21,8 +21,8 @@ GitHub.
 ## Once: the registries
 
 Three crates go to crates.io, in this order: `memoryd`, `memoryd-models`, which has it as an optional dependency, and
-`memoryd-cli`, which needs the first and has the second as an optional dependency. On npm and PyPI there are two packages,
-`memoryd` and `memoryd-models`, which do not depend on each other. All of them have the same version.
+`memoryd-cli`, which needs the first and has the second as an optional dependency. On npm and PyPI there are two
+packages, `memoryd` and `memoryd-models`, which do not depend on each other. All of them have the same version.
 
 Nothing has been published as of 25 December 2026. Check that the names are still free: `memoryd`, `memoryd-models` and
 `memoryd-cli` on crates.io, `memoryd`, `memoryd-models` and the eight `-<platform>` of each on npm, `memoryd` and
@@ -34,8 +34,8 @@ computer.
 
 ### PyPI
 
-On [pypi.org](https://pypi.org/manage/account/publishing/) add two pending publishers for GitHub before the first release,
-which differ in the name of the project only:
+On [pypi.org](https://pypi.org/manage/account/publishing/) add two pending publishers for GitHub before the first
+release, which differ in the name of the project only:
 
 | Field | Value |
 |---|---|
@@ -58,10 +58,10 @@ They do not reserve the names. The first run of the workflow for a package creat
    cargo logout
    ```
 
-   cargo uploads them in the order of their dependencies and waits until each is available. If it stops halfway, name only
-   the crates that are missing.
-3. For each of the three crates, under **Settings → Trusted Publishing**, add GitHub with the owner `nicolaswehmeyer`, the repository
-   `memoryd`, the workflow `publish-crates.yml` and the environment `crates-io`.
+   cargo uploads them in the order of their dependencies and waits until each is available. If it stops halfway, name
+   only the crates that are missing.
+3. For each of the three crates, under **Settings → Trusted Publishing**, add GitHub with the owner `nicolaswehmeyer`,
+   the repository `memoryd`, the workflow `publish-crates.yml` and the environment `crates-io`.
 
 ### npm
 
@@ -69,7 +69,8 @@ They do not reserve the names. The first run of the workflow for a package creat
 eighteen packages. The account needs two-factor authentication.
 
 1. Start the workflow **Publish to npm** on the tag for each of the two packages, without the option to upload. Download
-   the artifacts `npm-packages-memoryd` and `npm-packages-memoryd-models` and unpack each into an empty folder of its own.
+   the artifacts `npm-packages-memoryd` and `npm-packages-memoryd-models` and unpack each into an empty folder of its
+   own.
 2. Publish the first version, in each folder. The package itself comes last, because it needs the others:
 
    ```sh
@@ -99,9 +100,9 @@ The npm workflow publishes under the tag `latest`, and a prerelease under `next`
 
 ## Every release
 
-1. Set the version in the root `Cargo.toml`, in the dependencies on `memoryd` and `memoryd-models` in `crates/memoryd-cli`,
-   `crates/memoryd-models` and `bench`, and in `Cargo.toml` and `package.json` of the four bindings. Give the entry in
-   `CHANGELOG.md` its version and date. Then update the lock files:
+1. Set the version in the root `Cargo.toml`, in the dependencies on `memoryd` and `memoryd-models` in
+   `crates/memoryd-cli`, `crates/memoryd-models` and `bench`, and in `Cargo.toml` and `package.json` of the four
+   bindings. Give the entry in `CHANGELOG.md` its version and date. Then update the lock files:
 
    ```sh
    cargo update --workspace
@@ -118,8 +119,8 @@ The npm workflow publishes under the tag `latest`, and a prerelease under `next`
    the program with the feature `models`, which is in `crates/memoryd-cli/models`, for the two npm packages, and for the
    two packages of Python with their source distributions. The crates are source and need none.
 2. Merge the change into `main` and wait until CI and the audit are green. The release workflow does not run the tests.
-3. Start the three publishing workflows on `main` without the option to upload, those for npm and PyPI for each of the two
-   packages. They build and test every package.
+3. Start the three publishing workflows on `main` without the option to upload, those for npm and PyPI for each of the
+   two packages. They build and test every package.
 4. Tag the commit and push the tag:
 
    ```sh
@@ -142,24 +143,24 @@ publish the missing ones by hand, as for the first version.
 ## Why the archives have no models
 
 The archives contain the default build, which searches by words only and has no network code. Search by meaning needs a
-build from source with `--features models`. A second set of archives with that feature was considered for version 0.1 and
-left out:
+build from source with `--features models`. A second set of archives with that feature was considered for version 0.1
+and left out:
 
 - **Targets.** CI builds the program with the feature on x86_64 Linux and Windows and on arm64 macOS. It has not been
   built with the C runtime linked statically on Windows, which `release.yml` does, or for musl.
-- **Notices** are no obstacle any more: `crates/memoryd-cli/models/THIRD-PARTY-NOTICES` covers this build. Who passes on a
-  program built with the feature adds it.
+- **Notices** are no obstacle any more: `crates/memoryd-cli/models/THIRD-PARTY-NOTICES` covers this build. Who passes on
+  a program built with the feature adds it.
 
 Size is no obstacle: with the settings of `release.yml` the program for macOS on arm64 has 15.0 MB with the feature and
 8.0 MB without, and its archive 6.9 MB and 3.7 MB.
 
 ## What has not been run
 
-The two publishing workflows took on the packages `memoryd-models` for version 0.2, and have not run for them yet. All four
-addons for Linux were built with the version of zig that they use, and those for arm64 passed their tests in Alpine and
-Debian. The addons for macOS on Intel and for Windows, on arm64 above all, are built for the first time by these workflows,
-so start them without the option to upload well before a release. TLS comes from `aws-lc-sys`, which compiles C and
-assembler and is the part most likely to need something that a runner does not have.
+The two publishing workflows took on the packages `memoryd-models` for version 0.2, and have not run for them yet. All
+four addons for Linux were built with the version of zig that they use, and those for arm64 passed their tests in Alpine
+and Debian. The addons for macOS on Intel and for Windows, on arm64 above all, are built for the first time by these
+workflows, so start them without the option to upload well before a release. TLS comes from `aws-lc-sys`, which compiles
+C and assembler and is the part most likely to need something that a runner does not have.
 
 ## Check a download
 

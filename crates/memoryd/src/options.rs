@@ -138,7 +138,8 @@ pub struct Tuning {
     /// A stem with at least this many characters also matches longer words that start with it. Shorter stems must match
     /// a whole word, because `car` as a prefix would also find `carbon`. `None` turns prefixes off.
     pub min_prefix_chars: Option<usize>,
-    /// Finds `Mietvertrag` with `Vertrag`: the fewest characters of each part of a compound. `None` turns it off.
+    /// Finds `Mietvertrag` with `Vertrag`: the fewest characters of each part of a compound. `None` turns it off for the
+    /// search. What it costs to store text in such a language stays, see `docs/benchmarks.md`.
     ///
     /// It applies to text in a language that writes compounds as one word, which are Danish, Dutch, German, Norwegian and
     /// Swedish, in a store with that language. A word is found as the first or the last part of a longer one if the rest

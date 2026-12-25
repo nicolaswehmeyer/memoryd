@@ -1,8 +1,8 @@
 # Use cases
 
 Eight things memoryd can be used for today, each with a small example. The commands and programs run as shown, with
-version 0.2. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The time
-of a document is that of its file, so yours will differ from the ones shown.
+version 0.2. Those that read `tests/fixtures` use the invented notes of this repository, from its root directory. The
+time of a document is that of its file, so yours will differ from the ones shown.
 
 The packages for Python and Node.js are built [from source](../bindings/python/README.md#install-from-source) until they
 are published.
@@ -55,9 +55,10 @@ user: No, I stay with my sister.
 ## A private and a shared memory, in German
 
 An assistant that knows a person has things nobody else may read. Two files keep them apart, and a search over both says
-which one a hit is from. The order of the hits of the shared store does not depend on what is in the private one, only
-how many of them fit. The languages are chosen when a store is created. In German a word also finds the compounds it is a
-part of, if the other part is a word of the store or the question too: `Miete` and `Vertrag` the `Mietvertrag`.
+which one a hit is from. The order of the hits of the shared store does not depend on what is in the private one; how
+many of them fit does, and so does their fused score. The languages are chosen when a store is created. In German a word
+also finds the compounds it is a part of, if the other part is a word of the store or the question too: `Miete` and
+`Vertrag` the `Mietvertrag`.
 
 ```python
 from memoryd import Federation, Hint, ItemOrigin, Options, Query, Store, Turn
@@ -95,8 +96,8 @@ Settings that make a difference for text that is not English:
 | `set_min_similarity` | Leave it to the model at first. With `multilingual` and short notes 0.85 instead of 0.875. |
 | `inject_gate_short` | 0.6 by default. Raise it to 0.67 if context nobody asked for comes up too often. |
 
-The same holds for the other languages with a stemmer; compounds are found in Danish, Dutch, German, Norwegian and Swedish.
-Measure on your own questions before you change a threshold: the values come from small invented notes.
+The same holds for the other languages with a stemmer; compounds are found in Danish, Dutch, German, Norwegian and
+Swedish. Measure on your own questions before you change a threshold: the values come from small invented notes.
 
 ## A support or sales assistant with a store for each customer
 

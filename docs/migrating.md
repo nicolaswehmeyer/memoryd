@@ -377,20 +377,22 @@ other tools, described in [mcp.md](mcp.md), so a prompt that names the tools of 
 
 ## Version 0.1 of memoryd
 
-Version 0.2 opens a store of version 0.1 and brings it up to date, from schema version 3 to 5. It happens in one
-transaction when the store is opened for the first time, by any command and by any program with the library, and builds the
-text index again. That took 5 seconds for 200,000 turns. A process that is stopped in the middle leaves the old store or
-the new one without its index, which the next one builds.
+Version 0.2 opens a store of version 0.1 and brings it up to date, from schema version 3 to 6. That happens when the
+store is opened for the first time, by any command and by any program with the library, in two transactions: the first
+one changes the tables, the second one builds the text index again. With 200,000 turns it took about 5 seconds (measured
+once, not recorded). A process that is stopped in the middle leaves either the old store, or the new one without its
+index, which is built when the store is opened the next time.
 
-1. **Keep a copy.** `memoryd backup before.db` with version 0.1, or a copy of the file while nothing has it open. Version
-   0.1 refuses the file after the upgrade, and it cannot read an export of version 0.2.
-2. **Stop every process of version 0.1** that has the store open: servers, agents, applications. One that goes on can still
-   read, but its writes fail with "no such function: memoryd_hints".
+1. **Keep a copy.** `memoryd backup before.db` with version 0.1, or a copy of the file while nothing has it open.
+   Version 0.1 refuses the file after the upgrade, and it cannot read an export of version 0.2.
+2. **Stop every process of version 0.1** that has the store open: servers, agents, applications. One that goes on can
+   still read, but its writes fail with "no such function: memoryd_hints".
 3. **Open the store** with version 0.2, for example with `memoryd stats`.
 
-Nothing in the store is lost or changes its reference, and vectors stay. What a search finds in English is the same, except
-that `inject` brings up more, see the [changelog](../CHANGELOG.md). In German, Dutch, Danish, Norwegian and Swedish it finds
-more.
+Nothing in the store is lost or changes its reference, and vectors stay. What a search finds in English is the same,
+except that `inject` brings up more, see the [changelog](../CHANGELOG.md). In German, Dutch, Danish, Norwegian and
+Swedish it finds more.
 
-`memoryd mcp --read-only` does not upgrade a store and ends with an error, because it promises not to write. A program can
-ask for the same: `Options::upgrade(false)` in Rust, `upgrade: false` in Node.js, `Options(upgrade=False)` in Python.
+`memoryd mcp --read-only` does not upgrade a store and ends with an error, because it promises not to write. A program
+can ask for the same: `Options::upgrade(false)` in Rust, `upgrade: false` in Node.js, `Options(upgrade=False)` in
+Python.

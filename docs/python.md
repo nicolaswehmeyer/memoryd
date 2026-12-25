@@ -162,9 +162,10 @@ opened the same file on its own can read it, and gets a `BusyError` when it writ
   processes may read the file with any SQLite.
 - **Upgrading.** Opening a store from an older version upgrades the file, and that older version then refuses it
   (`NewerSchemaError`). Stop its processes first: they can still read, but their writes fail from then on. With
-  `upgrade=False` an older store is an error instead (`NeedsUpgradeError`) and stays as it is. The schema version is 5:
-  2 came with metadata for turns, 4 with hints and 5 with keys of turns. The text index of an older store is built again
-  once, which takes a moment in a large store. Exports have format version 3; versions 1 and 2 can still be imported.
+  `upgrade=False` an older store is an error instead (`NeedsUpgradeError`) and stays as it is. The schema version is 6:
+  2 came with metadata for turns, 4 with hints, 5 with keys of turns and 6 with the words of compounds. The text index
+  of an older store is built again once, which takes a moment in a large store. Exports have format version 3; versions
+  1 and 2 can still be imported.
 - **Permissions.** On Unix a new store and a backup can only be read and written by their owner. On Windows they get the
   permissions of their folder. `export` writes to a file object, whose file has the permissions you opened it with.
 
@@ -537,8 +538,8 @@ match store.open_item(reference):
   titles, then passages; a title stands for its source once. A single letter or digit at the end is not needed, but what
   has it as a word comes before the rest. Vectors, channels and thresholds have no effect, filters and limits do;
   `per_source=1` gives one hit per source. It needs an index that a store has only after `set_typeahead(True)` and that
-  makes the file a fifth to a third larger; without it the search raises `InvalidInputError`, and names the store when
-  there are several.
+  makes the file up to a third larger, and storing text takes 1.5 to 3.5 times as long; without it the search raises
+  `InvalidInputError`, and names the store when there are several.
 - **Order.** Passages come in the order of `scores.fused`, behind those with a score from a reranker. An entity comes
   before them when the query asks for nothing else, and after them otherwise.
 
@@ -583,10 +584,10 @@ and their evidence, confidence and similarity, do not depend on the other stores
 does, and how much of the text of the last one, because the limit, the budget and `recent` count for all stores
 together. So does the score `fused`, which places the hits among those of the others.
 
-With `"shared"` words are counted over all stores together, and the order is about that of a single store with everything in
-it. **But then the order of the hits of one store depends on what the others contain, and whoever sees them can learn
-how common a word is there. Use it only for stores that all readers of the result may read.** They need the same
-languages.
+With `"shared"` words are counted over all stores together, and the order is about that of a single store with
+everything in it. **But then the order of the hits of one store depends on what the others contain, and whoever sees
+them can learn how common a word is there. Use it only for stores that all readers of the result may read.** They need
+the same languages.
 
 ### Vectors
 
@@ -697,7 +698,7 @@ hits = store.search_reranked(query, reranker, depth=50)
 |---|---|
 | `english` | Vectors for English. |
 | `multilingual` | Vectors for around a hundred languages, English among them; larger. |
-| `compact` | The same from a newer and smaller network. Finds nearly as much with less memory. |
+| `compact` | The same from a newer and smaller network. Finds nearly as much. Needs less memory on macOS and with musl. |
 | `static` | Vectors for 40 languages from a table of words. Many times faster than the others, and finds less. |
 | `reranker` | Scores for a question and a passage in English. |
 

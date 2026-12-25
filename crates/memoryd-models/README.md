@@ -1,8 +1,8 @@
 # memoryd-models
 
-Small models for search by meaning that run on the CPU of the same machine: four that turn text into vectors, and one that
-says how well a passage answers a question. Made for [memoryd](https://github.com/nicolaswehmeyer/memoryd), and usable
-without it.
+Small models for search by meaning that run on the CPU of the same machine: four that turn text into vectors, and one
+that says how well a passage answers a question. Made for [memoryd](https://github.com/nicolaswehmeyer/memoryd), and
+usable without it.
 
 ```rust,no_run
 use std::sync::Arc;
@@ -44,8 +44,8 @@ a little longer and `Static` several times as long. `docs/decisions.md` in the r
 
 ## Memory
 
-A model that was let go is freed, but most allocators keep blocks of this size for later. That of macOS keeps them all, and
-a process that loads a model again and again grows to several times its size. What a library allocates is up to the
+A model that was let go is freed, but most allocators keep blocks of this size for later. That of macOS keeps them all,
+and a process that loads a model again and again grows to several times its size. What a library allocates is up to the
 program, so say in your program that large blocks go back to the system when they are freed:
 
 ```rust
@@ -53,7 +53,11 @@ program, so say in your program that large blocks go back to the system when the
 static ALLOCATOR: memoryd_models::ReleasingAllocator = memoryd_models::ReleasingAllocator;
 ```
 
-The features `download` and `memoryd` are on by default. Without the first there is no network code, without the second no
-part of the library. Needs Rust 1.89 and a C compiler, the latter for the encryption of the download.
+This holds for the whole program. On Unix every block of 64 KiB or more is a memory mapping of its own: asking for one
+and freeing it are calls into the kernel, growing it copies it, and Linux allows a process about 65,000 mappings
+(`vm.max_map_count`). Smaller blocks and everything on Windows stay with the allocator of the system.
+
+The features `download` and `memoryd` are on by default. Without the first there is no network code, without the second
+no part of the library. Needs Rust 1.89 and a C compiler, the latter for the encryption of the download.
 
 Licensed under MIT or Apache-2.0. The models have licences of their own, see `Model::origin`.

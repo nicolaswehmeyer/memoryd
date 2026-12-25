@@ -105,7 +105,7 @@ test('an older store is only upgraded when that is wanted', async (t) => {
   const path = join(folder(t), 'memory.db')
   copyFileSync(join(__dirname, '../../../tests/fixtures/stores/0.1.0.store'), path)
   const options = { upgrade: false }
-  const details = { found: 3, supported: 5 }
+  const details = { found: 3, supported: 6 }
   await fails(() => Store.open(path, options), () => Store.openSync(path, options), 'NEEDS_UPGRADE', details)
   closing(t, await Store.open(path)).closeSync()
   closing(t, await Store.open(path, options))

@@ -15,6 +15,10 @@ are what the commands printed, in this order, on one store.
   `doc:work/pricing.md#0` can be pasted into `memoryd open`; quote them if they contain spaces. Times are UTC.
 - **JSON.** `--json` prints one JSON document on one line, or one per line for lists. See [JSON output](#json-output).
 - **Times** given as arguments are a date (`2026-03-01`, its start in UTC) or RFC 3339 (`2026-03-01T09:30:00+01:00`).
+- **Older stores.** Every command that opens a store of an older version upgrades it, those that only read as well:
+  `search`, `stats` and `export` among them, and `search --also` the further ones. The older version cannot read the
+  file afterwards. Only `mcp --read-only` does not: it ends with an error and leaves the file as it is.
+  [migrating.md](migrating.md#version-01-of-memoryd) has the steps.
 - **Exit codes.** 0 for success, also when a search finds nothing; 1 for an error; 2 for wrong arguments. An error is
   one line on stderr.
 
@@ -239,14 +243,22 @@ assistant: Then the drain hose of the dishwasher is the likely cause. Check the 
 user: The clamp was loose. Dry since an hour ago.
 ```
 
-Each store is ranked by its own numbers, so the hits of one say nothing about what is in another. With
-`--shared-statistics` they are ranked as if they were one store, and the order then tells how common a word is in each.
+Every store is ranked by its own numbers, as if it were searched alone, and the lists are merged by how well the best
+passage of each matches. The order of a store's hits among each other, and their evidence, confidence and similarity, do
+not depend on the other stores. How many of them are in the result does, and how much of the text of the last one,
+because the limit, the budget and `--recent` count for all stores together. So does the score `fused`, which places the
+hits among those of the others. Whoever must not learn anything about a store must not get the result of a search that
+includes it.
+
+With `--shared-statistics` they are ranked as if they were one store, and the order then tells how common a word is in
+each.
 
 ### typeahead
 
 `typeahead on` builds the index for `search --mode typeahead`, a search while somebody types: every word is the start of
-one, and all of them have to be there, except for a single letter or digit at the end. The index makes the file a fifth
-to a third larger and is kept up to date by every write; `typeahead off` removes it.
+one, and all of them have to be there, except for a single letter or digit at the end. The index makes the file up to a
+third larger, and storing text takes 1.5 to 3.5 times as long. It is kept up to date by every write; `typeahead off` removes
+it.
 
 ```console
 $ memoryd search "pay ret" --mode typeahead --limit 1 --budget 80
@@ -557,10 +569,11 @@ reranker      24 MB   cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, 
 ```
 
 For other languages than English there are three. `compact` is the one to choose for a new store: it finds nearly as
-much as `multilingual` with less memory. `static` needs less than a fifth of the memory of `multilingual`, is many times
-faster, and finds less. [decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server lets go
-of a model that nobody has needed for five minutes, and its memory goes back to the system. The models are kept in the
-cache folder of the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
+much as `multilingual`, and on macOS and with musl it needs a good half of its memory. `static` needs less than a fifth
+of the memory of `multilingual`, is many times faster, and finds less.
+[decisions.md](decisions.md#models-of-the-command-line-tool) compares them. The MCP server lets go of a model that
+nobody has needed for five minutes, and its memory goes back to the system. The models are kept in the cache folder of
+the user, or in the folder that `--models` or `MEMORYD_MODELS` names.
 
 ```console
 $ memoryd models download english

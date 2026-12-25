@@ -52,7 +52,7 @@ with a model of your own in the ONNX format.
 |---|---|---|---|
 | `english` | vectors for English | BAAI/bge-small-en-v1.5, converted by Xenova, MIT | 35 MB |
 | `multilingual` | vectors for around a hundred languages | intfloat/multilingual-e5-small, converted by Xenova, MIT | 135 MB |
-| `compact` | the same with less memory | hotchpotch/bekko-embedding-v1-a8m, MIT | 164 MB |
+| `compact` | the same from a newer and smaller network | hotchpotch/bekko-embedding-v1-a8m, MIT | 164 MB |
 | `static` | vectors for 40 languages, very fast, finds less | hotchpotch/bekko-static-embedding-v1, MIT | 57 MB |
 | `reranker` | scores for English | cross-encoder/ms-marco-MiniLM-L6-v2, converted by Xenova, Apache-2.0 | 24 MB |
 

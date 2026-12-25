@@ -11,7 +11,7 @@ ModelName: TypeAlias = Literal["english", "multilingual", "compact", "static", "
 - ``"english"``: vectors for English.
 - ``"multilingual"``: vectors for around a hundred languages, English among them; larger.
 - ``"compact"``: vectors for around a hundred languages from a newer and smaller network. Finds nearly as much as
-  ``"multilingual"`` with less memory.
+  ``"multilingual"``. Needs less memory on macOS and with musl.
 - ``"static"``: vectors for 40 languages from a table of words, without a network. Many times faster than
   the others, needs about as little memory as ``"english"``, and finds less.
 - ``"reranker"``: scores for a question and a passage in English.

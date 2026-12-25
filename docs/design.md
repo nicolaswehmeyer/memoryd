@@ -20,8 +20,8 @@ with small models that run on the same machine.
 ## What it is not
 
 - Not an agent runtime. It does not decide what to remember; the caller does.
-- Not an extraction pipeline. It never rewrites what you store. Apart from the redaction of secrets, raw text is the source of truth, and every derived
-  fact points back to it.
+- Not an extraction pipeline. It never rewrites what you store. Apart from the redaction of secrets, raw text is the
+  source of truth, and every derived fact points back to it.
 - Not a hosted service.
 
 ## Why this shape
@@ -110,8 +110,10 @@ Within a store `collection` filters, by name or by prefix, where `/` separates t
   `unicode61 remove_diacritics 2 tokenchars '_-./\:@#+~$%=&'`. The additional token characters keep identifiers whole:
   `exact` holds them unsplit (paths, symbols, version numbers, error codes), so `parse_config` or `E0502` match as
   typed.
-- `ends` has the long words of passages in languages that write compounds as one word, as they are written and with their
-  letters reversed. It and `hints` do not count for the length of a passage.
+- `ends` has the long words of passages in languages that write compounds as one word, as they are written and with
+  their letters reversed. It and `hints` do not count for the length of a passage.
+- A table `words` has the words that can be a part of a compound, in a store with such a language. It is where the other
+  part of a longer word is looked up.
 - An index for typeahead, with words as they are written, exists only in a store that has asked for it.
 - Text is stored once. The FTS table is an external-content index over a view of the passages.
 - Vectors, when the caller provides them: one `f32` little-endian blob per passage in a side table, with model name,
@@ -204,7 +206,7 @@ evidence(p) = sum of idf(t) over the query terms p contains
 ```
 
 - A passage contains a term or it does not. Neither how often nor in how long a text matters. A longer word that only
-  starts with the stem counts half, and terms that name the author of the turn do not count.
+  starts with the stem counts half, and a term does not count that only the name of the author has.
 - It is a share of what the query asks for, from 0 to 1. A query of one term gives 1 for every passage with it, in a
   store of a hundred passages and in one of a million, unless the term is in more than a quarter of them.
 - A small store is treated as part of a larger one. In a new store about one person their name is in every memory; it is
@@ -216,9 +218,9 @@ evidence(p) = sum of idf(t) over the query terms p contains
   everywhere.
 
 `Mode::Ask` (the agent asked) wants an evidence of 0.15. `Mode::Inject` (unasked context) wants 0.75, because text
-nobody asked for costs more when it is wrong than when it is missing. A passage of at most 60 words with two terms of the
-query needs 0.6: a long text has some of the words of any question by chance, a short one hardly. It can also ask for a number of different terms
-(`Tuning::inject_min_terms`), which is 1 by default.
+nobody asked for costs more when it is wrong than when it is missing. A passage of at most 60 words with two terms of
+the query needs 0.6: a long text has some of the words of any question by chance, a short one hardly. It can also ask
+for a number of different terms (`Tuning::inject_min_terms`), which is 1 by default.
 
 The other channels have gates of their own. In `Mode::Ask` the nearest vectors are always good enough: who asked can
 judge a poor hit but not a missing one, and the best come first anyway. In `Mode::Inject` a vector alone is enough only
@@ -317,11 +319,11 @@ were stored last, and uses neither stems nor hints, vectors, channels or thresho
 
 ### Several stores
 
-`Federation` runs the same search over several open stores and returns one list, in which each hit names its store. Every
-store is ranked by its own numbers and keeps its own order. The lists are merged by how well the best passage of each
-matches, in a number that means the same in every store. Limit and budget count for the whole result. With
-`Statistics::Shared` the stores are ranked as if they were one; the order then tells how common a word is in each of them,
-so this is only for stores that every reader of the result may read.
+`Federation` runs the same search over several open stores and returns one list, in which each hit names its store.
+Every store is ranked by its own numbers and keeps its own order. The lists are merged by how well the best passage of
+each matches, in a number that means the same in every store. Limit and budget count for the whole result. With
+`Statistics::Shared` the stores are ranked as if they were one; the order then tells how common a word is in each of
+them, so this is only for stores that every reader of the result may read.
 
 ## Graph queries
 
@@ -404,9 +406,9 @@ Rules for the API:
 store, such as its languages, are available in the library and the bindings only. `cli.md` describes every command.
 
 A build with the feature `models` adds `models download`, `embed` and `search --rerank`. The crate `memoryd-models` has
-the models: one for English, three for many languages, and a reranker, all with eight-bit weights and run on the CPU by a
-runtime written in Rust. The first `embed` is the decision for a store: from then on its vectors are kept up to date and
-used.
+the models: one for English, three for many languages, and a reranker, all with eight-bit weights and run on the CPU by
+a runtime written in Rust. The first `embed` is the decision for a store: from then on its vectors are kept up to date
+and used.
 
 `memoryd mcp` is a Model Context Protocol server over stdio with the tools `memory_search`, `memory_open`,
 `memory_entity`, `memory_add`, `memory_observe` and `memory_forget`. Results with stored text state that it is data and

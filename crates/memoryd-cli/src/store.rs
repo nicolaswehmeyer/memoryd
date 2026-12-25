@@ -158,7 +158,7 @@ pub fn stats(location: &Location, output: Output) -> Result<(), Failure> {
 
 /// Build or remove the index for `search --mode typeahead`
 ///
-/// It makes the file a fifth to a third larger and is kept up to date by every write.
+/// It makes the file up to a third larger, and storing text takes 1.5 to 3.5 times as long. Every write keeps it up to date.
 #[derive(Args)]
 pub struct Typeahead {
     /// on or off

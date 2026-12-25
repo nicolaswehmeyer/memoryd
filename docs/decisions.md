@@ -348,34 +348,47 @@ Numbers that explain a choice compare it with the search as it was then, so they
 ### Compounds are found by their parts
 
 - **Decision:** in a store with Danish, Dutch, German, Norwegian or Swedish a word of four letters or more also finds
-  compounds that start or end with it, `Miete` and `Vertrag` the `Mietvertrag`, if the other part is a word too: one that
-  occurs somewhere in the store, or in the query. A compound of the query is also found as two whole words in one
-  passage, `Zahnkrone` as the `Krone` of a `Zahn`. That counts 0.7 of the word itself (`Tuning::part_weight`), just below
-  the strict gate, so a part alone brings nothing up that nobody asked for.
+  compounds that start or end with it, `Miete` and `Vertrag` the `Mietvertrag`, if the other part is a word too: one
+  that occurs somewhere in the store, or in the query. A compound of the query is also found as two whole words in one
+  passage, `Zahnkrone` as the `Krone` of a `Zahn`. That counts 0.7 of the word itself (`Tuning::part_weight`), just
+  below the strict gate, so a part alone brings nothing up that nobody asked for.
 - **How:** words of nine letters or more have entries of their own in the index, one from the start on and one from the
   end on, which turns the search for an end into one for a start. Which of the longer words are compounds is decided
   while searching, so an entry never depends on other text. Stop words are no parts, so there is no `nehmen` in
-  `Unternehmen`. Only passages in one of these languages have such entries, which their stop words tell, so English words
-  are never taken apart, in a store with both languages neither.
-- **Alternatives:** every longer word that starts or ends like the one asked for. A review tried 24 pairs of a word and an
-  unrelated sentence, such as `Tisch` and `automatisch`, and 22 of them matched. A dictionary for each language, which
-  costs megabytes and does not know names. An index of all pieces of three letters, which finds what is in the middle of
-  a word too and is much larger.
-- **Limits:** of the 24 pairs 2 are left, `Feierabend` for a text with `Feier` and `Abend`, and `Zeitschrift` for one with
-  `Zeit` and `Schrift`. Nothing but meaning tells these from `Zahnkrone`. And a compound is not found by its parts while
-  its other part occurs nowhere on its own, which is common in a small store.
+  `Unternehmen`. Only passages in one of these languages have such entries, which their stop words tell, so English
+  words are never taken apart, in a store with both languages neither.
+- **Looking up the other part** is what takes time: a common noun is part of hundreds of compounds, and one lookup in
+  the text index takes 12 µs. So a store with such a language has a table `words`, in which many are looked up at once,
+  for a hundredth of that. It leaves out long words that end with another word of the table, because nearly every one of
+  them is a compound that is written once and asked for never; the few that matter are looked up in the index. A word
+  that no passage has any more goes from the table in the same transaction.
+- **Cost:** with 100,000 turns of prose three nouns take 3.7 ms at the median, 4.2 in version 0.1.0, which had no
+  compounds. Storing them takes 1.6 times as long and the file is 11% larger. In text with a compound in every fourth
+  place it is 2.3 times and 44%. [benchmarks.md](benchmarks.md#version-02) has the tables. A store without such a
+  language has no cost.
+- **Alternatives:** every longer word that starts or ends like the one asked for. Of the pairs in
+  `crates/memoryd/tests/languages.rs`, a word and an unrelated sentence such as `Tisch` and `automatisch`, nearly all
+  matched. To decide once for each new word what it is made of and to keep that: whether a part is a word changes with
+  every other text, and stems do not say which words they came from. To keep all words in the table: writing hundreds of
+  thousands of compounds at random places took three times as long as everything else. A dictionary for each language,
+  which costs megabytes and does not know names. An index of all pieces of three letters, which finds what is in the
+  middle of a word too and is much larger.
+- **Limits:** a text with `Feier` and `Abend` is found by `Feierabend`, and one with `Zeit` and `Schrift` by
+  `Zeitschrift`. Nothing but meaning tells these from `Zahnkrone`. And a compound is not found by its parts while its
+  other part occurs nowhere on its own, which is common in a small store. Of the longer words on each side of a word the
+  first 500 in the alphabet are looked at.
 - **Measured** on the 70 answerable German questions by words, first / among the first five / unasked: 0.671 / 0.786 /
-  0.214 without it, 0.771 / 0.843 / 0.257 with it, and 0.814 / 0.900 / 0.300 with every longer word. Other languages are
-  not affected.
+  0.214 without it and 0.771 / 0.843 / 0.257 with it, which `languages.txt` in the results has. With every longer word
+  it was 0.814 / 0.900 / 0.300, measured once and not recorded. Other languages are not affected.
 
 ### A short passage needs less to be injected
 
-- **Decision:** `Mode::Inject` wants an evidence of 0.75, or 0.6 from a passage of at most 60 words with at least two terms
-  of the query (`Tuning::inject_gate_short`, `Tuning::short_passage`).
+- **Decision:** `Mode::Inject` wants an evidence of 0.75, or 0.6 from a passage of at most 60 words with at least two
+  terms of the query (`Tuning::inject_gate_short`, `Tuning::short_passage`).
 - **Alternatives:** a gate for each language; 0.6 or 0.67 for all passages; 40, 90 and 120 words.
-- **Reason:** search by words brought up almost nothing in German, Spanish and French, and a lower gate for these languages
-  looked like the answer. But the same gate separates well in English wherever texts are short. A long text has some of the
-  words of any question by chance, a short one hardly. So the length decides and not the language.
+- **Reason:** search by words brought up almost nothing in German, Spanish and French, and a lower gate for these
+  languages looked like the answer. But the same gate separates well in English wherever texts are short. A long text
+  has some of the words of any question by chance, a short one hardly. So the length decides and not the language.
 - **Measured** without vectors, some evidence brought back / unrelated questions left alone. `inject-gates.txt` in the
   results has more alternatives:
 
@@ -386,9 +399,9 @@ Numbers that explain a choice compare it with the search as it was then, so they
   | 0.6 up to 90 words | 0.506 / 0.945 | 0.350 / 0.994 |
   | 0.6 and two terms for all | 0.519 / 0.865 | 0.328 / 0.994 |
 
-  With all changes of version 0.2 together, the share of the questions answered unasked by words rises from 0.086 to 0.257
-  in German, 0.150 to 0.600 in Spanish and 0.150 to 0.500 in French. None of the 50 unanswerable ones brings anything up,
-  before or after.
+  With all changes of version 0.2 together, the share of the questions answered unasked by words rises from 0.086 to
+  0.257 in German, 0.150 to 0.600 in Spanish and 0.150 to 0.500 in French. None of the 50 unanswerable ones brings
+  anything up, before or after.
 
 ### Limit and budget
 
@@ -519,8 +532,10 @@ Numbers that explain a choice compare it with the search as it was then, so they
 
 ### The author of a turn is searched
 
-- **Decision:** the index has a column `author`, with the weight 1. A term of the query that is part of the name of a
-  turn's author does not count in the evidence of that turn, and a turn that matches in nothing else is not a candidate.
+- **Decision:** the index has a column `author`, with the weight 1. What only the name of the author has does not count
+  in the evidence of a turn, and a turn that has nothing else of the query is not a candidate. A word that is in the
+  text counts, also when the name of the author has it or starts with it: `baker` finds what Ann Baker says about a
+  baker, and `Müll` what Jörg Müller says about it.
 - **Alternatives:** the author in the column `heading`; the role as well.
 - **Reason:** "what did Tess say about retries" should prefer her turns, but her name alone must not return all of them.
   The role is `user` or `assistant` nearly everywhere and says nothing.
@@ -549,22 +564,22 @@ Numbers that explain a choice compare it with the search as it was then, so they
   with `Options::embed_hints` by `pending_vectors`, for the model. The hints of a source count for each of its passages,
   like its title; those of a long turn stand with its first piece.
 - **Length:** they do not count for the length of a passage. Otherwise good hints would make its own words count less.
-- **They go with the text they are about.** A passage that is replaced loses them, because they may not hold any more. An
-  empty hint says that there is nothing to add, so that `pending_hints` does not hand out the item again.
+- **They go with the text they are about.** A passage that is replaced loses them, because they may not hold any more.
+  An empty hint says that there is nothing to add, so that `pending_hints` does not hand out the item again.
 - **Vectors** are made without them unless a store is opened with `Options::embed_hints`. Then a passage whose hints
   change is pending again and keeps its old vector until there is a new one.
-- **Cost:** writing a hint writes the index entry of the whole passage again, with what was there overwritten: 1.4 ms
-  for each in a store of 5,000 passages, 2.8 ms with 100,000 and 4.4 ms with a million, a hundred in a call. Next to a
+- **Cost:** writing a hint writes the index entry of the whole passage again, with what was there overwritten: 0.9 ms
+  for each in a store of 5,000 passages, 1.8 ms with 100,000 and 2.9 ms with a million, a hundred in a call. Next to a
   model that thinks of them this is little; for a large store it is work for the background.
-- **Alternatives:** a second index, which costs two queries for each word and needs its own rules for merging; hints in the
-  text, which would show them; keywords in `metadata`, which is not searched.
-- **Measured** on the 100 German questions in `tests/fixtures/multilingual`, by words, as first hit / among five / injected
-  when nobody asked / injected for one of the 30 questions without an answer:
+- **Alternatives:** a second index, which costs two queries for each word and needs its own rules for merging; hints in
+  the text, which would show them; keywords in `metadata`, which is not searched.
+- **Measured** on the 100 German questions in `tests/fixtures/multilingual`, by words, as first hit / among five /
+  injected when nobody asked / injected for one of the 30 questions without an answer:
 
   | | first | among 5 | injected | for nothing |
   |---|---:|---:|---:|---:|
   | no hints | 0.771 | 0.843 | 0.257 | 0.000 |
-  | written from the passages alone | 0.929 | 0.986 | 0.729 | 0.000 |
+  | written from the passages alone | 0.929 | 0.986 | 0.743 | 0.000 |
   | written with the questions in mind | 0.971 | 0.986 | 0.843 | 0.000 |
 
   The hints of the second row are up to eight keywords and two questions for each passage, by somebody who had not seen
@@ -574,20 +589,20 @@ Numbers that explain a choice compare it with the search as it was then, so they
 ### Several stores are ranked apart and merged by their best passage
 
 - **Decision:** `Federation` searches open stores one after the other and returns one list. With `Statistics::Separate`,
-  the default, each store is ranked by its own numbers, exactly as if it were searched alone. Then each list as a whole is
-  moved by how well its best passage matches: its BM25 score as a share of what the query asks for, which means the same
-  in every store, and how far its nearest vector is above the average of all stores. A store that only has facts about
-  what was asked has neither, and stays where the fusion puts it.
-- **Privacy:** the order of a store's hits among each other, and their evidence, confidence and similarity, do not depend
-  on the others, which a property test holds for words, vectors and facts. How many of them fit within limit, budget and
-  `recent` does, and so does their fused score. With `Statistics::Shared` the frequencies of words are counted over all
-  stores. The order of the hits of a public store then tells how common a word is in a private one.
+  the default, each store is ranked by its own numbers, exactly as if it were searched alone. Then each list as a whole
+  is moved by how well its best passage matches: its BM25 score as a share of what the query asks for, which means the
+  same in every store, and how far its nearest vector is above the average of all stores. A store that only has facts
+  about what was asked has neither, and stays where the fusion puts it.
+- **Privacy:** the order of a store's hits among each other, and their evidence, confidence and similarity, do not
+  depend on the others, which a property test holds for words, vectors and facts. How many of them fit within limit,
+  budget and `recent` does, and so does their fused score. With `Statistics::Shared` the frequencies of words are
+  counted over all stores. The order of the hits of a public store then tells how common a word is in a private one.
 - **What counts for the whole result:** limit, budget, `recent`, and the reranker. **What counts for each store:** the
-  filter, the thresholds, the similarity each has for its model, `per_source`, because the same id can be two parts of one
-  conversation, and the turns beside a hit. `context` puts different stores below different headings that name them.
+  filter, the thresholds, the similarity each has for its model, `per_source`, because the same id can be two parts of
+  one conversation, and the turns beside a hit. `context` puts different stores below different headings that name them.
 - **Alternatives:** `ATTACH`, which would let one connection write to all files; every store's best passage as equally
-  good, see the last row; the score of the fusion as it is, which is relative to the best passage of each store and so the
-  same mistake.
+  good, see the last row; the score of the fusion as it is, which is relative to the best passage of each store and so
+  the same mistake.
 - **Measured** on the development halves without vectors, every other session in a second store:
 
   | | LongMemEval | LoCoMo |
@@ -597,14 +612,14 @@ Numbers that explain a choice compare it with the search as it was then, so they
   | shared | 0.831 / 0.832 / 0.700 / 0.809 | 0.800 / 0.694 / 0.577 / 0.780 |
   | every best passage equal, measured once with an earlier state and not recorded | 0.764 / 0.773 / 0.615 / 0.751 | 0.774 / 0.666 / 0.486 / 0.766 |
 
-  With one session of ten in the second store, separate has 0.806 / 0.814 / 0.688 / 0.785 on LongMemEval, the largest loss
-  that was measured. `memoryd-bench federation` repeats this, also with vectors.
+  With one session of ten in the second store, separate has 0.806 / 0.814 / 0.688 / 0.785 on LongMemEval, the largest
+  loss that was measured. `memoryd-bench federation` repeats this, also with vectors.
 
 ### Typeahead has an index of its own, on request
 
 - **Decision:** `Mode::Typeahead` needs an index that `set_typeahead` builds. It has words as they are written, and the
-  `prefix` option of FTS5 for two, three and four letters. Triggers keep it up to date. A store without it has no table for
-  it and gives an error for the mode.
+  `prefix` option of FTS5 for two, three and four letters. Triggers keep it up to date. A store without it has no table
+  for it and gives an error for the mode.
 - **The order** is a rule and no score: the title that is just what was typed, titles with more of the words in full,
   other titles, passages in the same way, and newer ones first among equals. A score of relevance would shuffle the list
   at every letter. The index has every title as one word too, so the exact one is found whatever else starts like it. Of
@@ -613,48 +628,48 @@ Numbers that explain a choice compare it with the search as it was then, so they
 - **A title stands for its source once,** with the last turn of a conversation. Its other turns are only hits when they
   have the words themselves, or a title that everybody types would fill the list with turns that say something else.
 - **Single letters and digits:** in front of another word they have to be a word. Looking for everything that starts
-  with one letter took 26 ms in 100,000 passages, and it says nothing. At the end they decide the order and not what is
-  found, because the list would otherwise vanish and come back between `plan b` and `plan board`. `C++` and `C#` have
-  entries of their own.
+  with one letter says nothing and took 26 ms in 100,000 passages (measured once, not recorded). At the end they decide
+  the order and not what is found, because the list would otherwise vanish and come back between `plan b` and `plan
+  board`. `C++` and `C#` have entries of their own.
 - **`muell` and `Müll`:** folding makes `mull` of `Müll`, so who has no `ü` on the keyboard found nothing. In a store
   with German the query is looked up in both spellings, in every mode. The index stays as it is.
 - **Several stores of which one has no index** are an error that names it. A result that leaves a store out would look
   complete, and a list of hits has no place to say so.
 - **Alternatives:** the starts of stems in the main index, which has no entry for `happier` that starts with `happie`; a
-  prefix index for the main table, which every store would pay for; no prefix index, with which two letters took 13 ms in
-  100,000 passages and 134 ms in a million.
-- **Cost**, measured with generated text: the file gets 17 to 27% larger, more with short texts, and storing takes 2.0
-  to 2.4 times as long. With a million passages a word and the start of another take 3 ms at the median and 32 ms in one
-  of a hundred cases. `benchmarks.md` has the times.
+  prefix index for the main table, which every store would pay for; no prefix index, with which two letters took 13 ms
+  in 100,000 passages and 134 ms in a million (measured once, not recorded).
+- **Cost:** the file gets up to a third larger and storing takes 1.5 to 3.5 times as long. With a million passages a
+  word and the start of another take 2 ms at the median and 32 ms in one of a hundred cases. `benchmarks.md` has the
+  times.
 
 ### A turn can have an id of the caller
 
 - **Decision:** `Turn::key` is unique within a conversation. A turn that is stored again under its key is recognised by
   it. Another text replaces the old one under the same reference, and what was derived from the old text goes.
   `replace_turns` makes a conversation consist of exactly the given turns.
-- **Order:** numbers say what came after what. So a stored turn behind a new one is stored again under a new number. A log
-  that grows, shrinks or changes in place never comes to that.
-- **Alternatives:** the id in `metadata`, which is no key and finds nothing; a position apart from the number, which every
-  reader of a conversation would have to look up.
+- **Order:** numbers say what came after what. So a stored turn behind a new one is stored again under a new number. A
+  log that grows, shrinks or changes in place never comes to that.
+- **Alternatives:** the id in `metadata`, which is no key and finds nothing; a position apart from the number, which
+  every reader of a conversation would have to look up.
 
 ### Vectors are made in the background
 
-- **Decision:** storing text never calls a model. `EmbeddingWorker` is a thread that notices writes, waits 200 ms for more
-  of them, and embeds what is pending in steps of 16. Meanwhile the text is found by its words. It tries again after a
-  failure and ends with the store.
+- **Decision:** storing text never calls a model. `EmbeddingWorker` is a thread that notices writes, waits 200 ms for
+  more of them, and embeds what is pending in steps of 16. Meanwhile the text is found by its words. It tries again
+  after a failure and ends with the store.
 - **No vector for text that is gone:** what changed while the model read it is not stored and stays pending.
-- **Alternatives:** a model behind every write, see [above](#vectors-are-plain-data-and-a-model-is-an-argument); a queue in
-  the file, which `passages_without_vector` already is.
+- **Alternatives:** a model behind every write, see [above](#vectors-are-plain-data-and-a-model-is-an-argument); a queue
+  in the file, which `passages_without_vector` already is.
 
 ### Mentions come from the vocabulary of the index
 
-- **Decision:** the mentions of a word are read from an `fts5vocab` table, which exists for each connection and not in the
-  file. The length of a passage is only looked up when the most it could score without any length reaches the best
+- **Decision:** the mentions of a word are read from an `fts5vocab` table, which exists for each connection and not in
+  the file. The length of a passage is only looked up when the most it could score without any length reaches the best
   passages.
-- **Alternatives:** `bm25()` with the length of every match, as in version 0.1, which cost about ten times as much for each
-  match as listing it; keeping all lengths in memory.
-- **Limits:** phrases of several words, and words outside of ASCII after folding, still go the old way, because FTS5 splits
-  some of them where this crate does not.
+- **Alternatives:** `bm25()` with the length of every match, as in version 0.1, which cost about ten times as much for
+  each match as listing it; keeping all lengths in memory.
+- **Limits:** phrases of several words, and words outside of ASCII after folding, still go the old way, because FTS5
+  splits some of them where this crate does not.
 - **Results are the same,** apart from ties. Of 1,600 generated queries 13 return hits with equal scores in another
   order with 5,000 passages, and 1 with 100,000, where the old way had lost digits. The first hit is always the same.
   This was measured once and is not recorded. `benchmarks.md` has the times.
@@ -675,11 +690,12 @@ optional package.
   the crate if it uses the `ReleasingAllocator`. Freeing a model is not enough: the allocator of macOS keeps blocks of
   many megabytes for the next one that asks, and loading a model again asks for other sizes. It has no call that gives
   them back: `malloc_zone_pressure_relief` returned nothing. So blocks from 64 KiB on are memory mappings of their own,
-  which end when they are freed. With glibc the crate also calls `malloc_trim`, whatever the allocator. The time to load
-  and to use a model does not change.
+  which end when they are freed. With glibc the crate also calls `malloc_trim`, whatever the allocator. Using a model
+  takes the same time. The first call, which loads it, took between 7% less and 26% more, depending on model and system,
+  in the single runs of `memory.jsonl`.
 
-  Footprint of the process in MiB, loaded → after letting go for the first time, and the most after letting go in 50 rounds
-  of loading and letting go. Before, it has 1 to 2. `memory.jsonl` in the results of version 0.2 has more.
+  Footprint of the process in MiB, loaded → after letting go for the first time, and the most after letting go in 50
+  rounds of loading and letting go. Before, it has 1 to 2. `memory.jsonl` in the results of version 0.2 has more.
 
   | | `english` | `multilingual` | `compact` | `static` | `reranker` |
   |---|---:|---:|---:|---:|---:|
@@ -746,13 +762,15 @@ optional package.
   | German: first / among 5 | 0.857 / 0.971 | 0.857 / 0.957 | 0.814 / 0.971 |
 
   Without vectors LongMemEval has 0.831 / 0.832 / 0.700 / 0.809, LoCoMo 0.800 / 0.694 / 0.577 / 0.780, and the German
-  questions 0.771 / 0.843. So `compact` finds nearly as much as `multilingual` with less memory and is the one to choose
-  for a new store in several languages. `static` is for an application that must stay small: it helps with documents and
-  long texts, and harms the order of short turns of people who know each other. For English alone `english` needs 71 MiB
-  and is the best of them on LongMemEval. The file of `compact` is the one its authors recommend: its table of words,
-  three quarters of the file, has eight-bit numbers, and its network has full ones. Their versions with eight bits
-  everywhere do not run in `rten`, and 512 dimensions of `static` found no more than 256 on the notes; both were tried
-  once and not recorded.
+  questions 0.771 / 0.843. So `compact` finds nearly as much as `multilingual` and is the one to choose for a new store
+  in several languages. It needs a little more than half of the memory with musl and on macOS with the
+  `ReleasingAllocator`, and three quarters on macOS without it. With glibc it needs 364 instead of 434 MiB with the
+  allocator of the system, and more with the `ReleasingAllocator`, 481 instead of 425. `static` is for an application
+  that must stay small: it helps with documents and long texts, and harms the order of short turns of people who know
+  each other. For English alone `english` needs 71 MiB and is the best of them on LongMemEval. The file of `compact` is
+  the one its authors recommend: its table of words, three quarters of the file, has eight-bit numbers, and its network
+  has full ones. Their versions with eight bits everywhere do not run in `rten`, and 512 dimensions of `static` found no
+  more than 256 on the notes; both were tried once and not recorded.
 - **The thresholds for injection** of the last three are 0.875, 0.52 and 0.53. They keep 0.925 to 0.940 of the unrelated
   questions silent on LongMemEval, 0.986 to 0.993 on LoCoMo, and all but at most one of the 50 unanswerable questions of
   the notes. For `multilingual` 0.85 is better in a store of short notes: it answers 0.686 of the German questions
@@ -834,8 +852,8 @@ optional package.
   distinct stem of a word is indexed.
 - **Ten languages** have a list of stop words: Danish, Dutch, English, French, German, Italian, Norwegian, Portuguese,
   Spanish, Swedish. Since version 0.2 the lists other than the English one have all articles, pronouns, prepositions,
-  conjunctions, auxiliary and modal verbs and question words. A word such as `viel` or `soll` that no note has made half of
-  a question unanswerable before. The English list stays as the benchmarks were run with it.
+  conjunctions, auxiliary and modal verbs and question words. A word such as `viel` or `soll` that no note has made half
+  of a question unanswerable before. The English list stays as the benchmarks were run with it.
 - **Chinese and Japanese** are indexed as pairs of characters. A run of up to four characters is searched as a phrase, a
   longer one by its pairs. Thai, Lao, Khmer and Burmese are not split into words, so only whole runs are found.
 
