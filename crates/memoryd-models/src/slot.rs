@@ -1,7 +1,8 @@
 //! Something large that is loaded when it is needed and let go when nobody has needed it for a while.
 
 use std::ops::Deref;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,8 @@ pub(crate) struct Slot<T> {
 
 struct Shared<T> {
     state: Mutex<State<T>>,
+    /// Whether there is a value. Apart from the state, so that asking does not wait for a load. Changed under its lock.
+    is_loaded: AtomicBool,
     /// Told when the slot goes, so that the watching thread ends with it.
     changed: Condvar,
 }
@@ -28,6 +31,11 @@ struct State<T> {
 impl<T> Shared<T> {
     fn lock(&self) -> MutexGuard<'_, State<T>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn put(&self, state: &mut State<T>, value: Option<Arc<T>>) -> Option<Arc<T>> {
+        self.is_loaded.store(value.is_some(), Ordering::Relaxed);
+        std::mem::replace(&mut state.value, value)
     }
 }
 
@@ -66,6 +74,7 @@ impl<T: Send + Sync + 'static> Slot<T> {
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(state),
+                is_loaded: AtomicBool::new(false),
                 changed: Condvar::new(),
             }),
             idle,
@@ -79,7 +88,7 @@ impl<T: Send + Sync + 'static> Slot<T> {
             Some(value) => Arc::clone(value),
             None => {
                 let value = Arc::new(load()?);
-                state.value = Some(Arc::clone(&value));
+                self.shared.put(&mut state, Some(Arc::clone(&value)));
                 value
             }
         };
@@ -101,17 +110,12 @@ impl<T: Send + Sync + 'static> Slot<T> {
 
     /// False while it is still being loaded.
     pub(crate) fn is_loaded(&self) -> bool {
-        match self.shared.state.try_lock() {
-            Ok(state) => state.value.is_some(),
-            Err(TryLockError::Poisoned(state)) => state.into_inner().value.is_some(),
-            // Only a load holds the lock for longer than a moment.
-            Err(TryLockError::WouldBlock) => false,
-        }
+        self.shared.is_loaded.load(Ordering::Relaxed)
     }
 
     /// Lets go of the value now. Whoever is using it keeps it until they are done.
     pub(crate) fn unload(&self) {
-        let value = self.shared.lock().value.take();
+        let value = self.shared.put(&mut self.shared.lock(), None);
         drop(value);
     }
 }
@@ -136,7 +140,7 @@ fn watch<T>(shared: &Shared<T>, idle: Duration) {
             idle.saturating_sub(state.last_used.elapsed())
         };
         if left.is_zero() {
-            break state.value.take();
+            break shared.put(&mut state, None);
         }
         let waited = shared.changed.wait_timeout(state, left);
         state = waited.unwrap_or_else(PoisonError::into_inner).0;
@@ -150,7 +154,7 @@ fn watch<T>(shared: &Shared<T>, idle: Duration) {
 #[cfg(test)]
 mod tests {
     use std::convert::Infallible;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -184,8 +188,11 @@ mod tests {
     fn it_stays_while_it_is_used() {
         let slot = Slot::new(Some(SHORT));
         let lease = slot.get(|| Ok::<_, Infallible>(())).unwrap();
-        thread::sleep(SHORT * 4);
-        assert!(slot.is_loaded());
+        // Asked again and again, also while the thread that watches holds the lock.
+        let start = Instant::now();
+        while start.elapsed() < SHORT * 4 {
+            assert!(slot.is_loaded());
+        }
         drop(lease);
         wait_until(|| !slot.is_loaded());
     }
