@@ -23,7 +23,7 @@ anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }
 # Runs the transformer model. Downloads the ONNX runtime while it is built. Version 8 pins a version of
 # `unicode-normalization` that the library cannot use.
-fastembed = { version = "7.8", default-features = false, features = ["ort-download-binaries-rustls-tls", "fancy-regex"], optional = true }
+fastembed = { version = "8.0", default-features = false, features = ["ort-download-binaries-rustls-tls", "fancy-regex"], optional = true }
 # The timestamps of the datasets.
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 # Static word embeddings, computed on the CPU without a runtime of their own.
