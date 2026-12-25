@@ -15,6 +15,10 @@ use crate::input;
 pub struct Search {
     /// What to look for: a question or a few specific words. Names, identifiers and rare words work best.
     pub query: String,
+    /// The same question again, up to 7 times: translated into the other languages that stored text may be in, and in other
+    /// words. Each is searched on its own, and the best match with any counts.
+    #[serde(default)]
+    pub phrasings: Vec<String>,
     /// "ask" is lenient, for a question somebody asked: a hit needs a good part of what the query says. "inject" is
     /// strict, for context nobody asked for: a hit must contain most of what the query says, or most of its rarest words
     /// when it is long.

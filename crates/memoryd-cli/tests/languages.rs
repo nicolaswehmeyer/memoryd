@@ -68,7 +68,10 @@ fn run_in(sandbox: &Sandbox, languages: &str, arguments: &[&str]) -> Outcome {
 #[test]
 fn a_german_memory_on_the_command_line() {
     let sandbox = german();
-    assert_eq!(sandbox.text(&["languages", "show"]), "de  German\n");
+    assert_eq!(
+        sandbox.text(&["languages", "show"]),
+        "de  German  4 passages\n"
+    );
     assert!(sandbox.text(&["stats"]).contains("german"));
     // A word finds the compound it is a part of, and in all its forms.
     let contract = "doc:wohnung.md#0";
@@ -202,7 +205,7 @@ fn every_command_that_creates_a_store_takes_its_languages() {
         sandbox.write("a.md", "Hallo");
         let arguments = [arguments, &["--languages", "German,sv"]].concat();
         let done = sandbox.run_with(&arguments, input);
-        assert_eq!((done.code, &*done.stderr), (0, ""), "{arguments:?}");
+        assert_eq!(done.code, 0, "{arguments:?} {}", done.stderr);
         assert_eq!(codes(&sandbox, &["show"]), ["de", "sv"], "{arguments:?}");
     }
 }
@@ -211,7 +214,7 @@ fn every_command_that_creates_a_store_takes_its_languages() {
 fn a_store_keeps_its_languages_until_they_are_set() {
     let sandbox = Sandbox::new();
     sandbox.write("a.md", "Der Mietvertrag der Miete.");
-    sandbox.text(&["add", "a.md"]);
+    sandbox.text(&["add", "a.md", "--languages", "en"]);
     assert_eq!(codes(&sandbox, &["show"]), ["en"]);
     // Asked for in the command itself it is an error, and nothing is stored.
     sandbox.write("b.md", "Mehr.");
@@ -232,7 +235,7 @@ fn a_store_keeps_its_languages_until_they_are_set() {
     assert!(found(&sandbox, &["Vertrag"]).is_empty());
     assert_eq!(
         sandbox.text(&["languages", "set", "en", "de"]),
-        "en  English\nde  German\n"
+        "en  English  1 passage\nde  German   1 passage\n"
     );
     assert_eq!(found(&sandbox, &["Vertrag"]), ["doc:a.md#0"]);
     sandbox.text(&["add", "b.md", "--languages", "de,en"]);
@@ -240,11 +243,14 @@ fn a_store_keeps_its_languages_until_they_are_set() {
     let served = run_in(&sandbox, "fr", &["mcp"]);
     assert_eq!(served.code, 0, "{}", served.stderr);
     assert!(served.stderr.contains("memoryd languages set fr"));
-    assert_eq!(sandbox.text(&["languages", "set", "none"]), "none\n");
+    assert_eq!(
+        sandbox.text(&["languages", "set", "none"]),
+        "none  None of them  2 passages\n"
+    );
     assert!(found(&sandbox, &["Verträge"]).is_empty());
 
     let new = run_in(&sandbox, "de en", &["--store", "neu.db", "add", "a.md"]);
-    assert_eq!((new.code, &*new.stderr), (0, ""));
+    assert_eq!(new.code, 0, "{}", new.stderr);
     assert_eq!(
         codes(&sandbox, &["show", "--store", "neu.db"]),
         ["de", "en"]
@@ -261,8 +267,8 @@ fn unknown_languages_are_named() {
     run_in(&sandbox, "xx", &["add", "a.md"]).fails(2, "MEMORYD_LANGUAGES: there is no language");
     assert!(!sandbox.path("memory.db").exists());
     let all = codes(&sandbox, &["list"]);
-    assert_eq!(all.len(), 10);
-    for code in all {
+    assert_eq!(all.len(), 11);
+    for code in all.into_iter().filter(|code| code != "auto") {
         let store = format!("{code}.db");
         sandbox.text(&["--store", &store, "add", "a.md", "--languages", &code]);
         assert_eq!(codes(&sandbox, &["show", "--store", &store]), [code]);
@@ -320,4 +326,109 @@ fn metadata_goes_in_and_comes_back() {
         "kanal=sms",
     ]);
     assert_eq!(hits[0]["source_metadata"]["kanal"], "sms");
+}
+
+/// Notes in three languages, in one store that nobody tells anything.
+fn mixed() -> (Vec<Value>, Vec<Value>) {
+    let folder = common::fixtures().join("multilingual/mixed");
+    let read = |name: &str| -> Vec<Value> {
+        let text = std::fs::read_to_string(folder.join(name)).unwrap();
+        let lines = text.lines();
+        lines
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    (read("notes.jsonl"), read("questions.jsonl"))
+}
+
+/// The kinds of questions that words answer in whatever language.
+fn by_words(question: &Value) -> bool {
+    let kinds = ["words", "forms", "compound", "identifier", "shared name"];
+    kinds.contains(&question["kind"].as_str().unwrap())
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field].as_str().unwrap()
+}
+
+#[test]
+fn several_languages_on_the_command_line() {
+    let sandbox = Sandbox::new();
+    let (notes, questions) = mixed();
+    for note in &notes {
+        let whole = format!("# {}\n\n{}", text(note, "title"), text(note, "text"));
+        sandbox.write(&format!("notes/{}.md", text(note, "id")), &whole);
+    }
+    sandbox.text(&["add", "notes"]);
+    assert_eq!(codes(&sandbox, &["show"]), ["auto", "en", "de", "es"]);
+    assert!(
+        sandbox
+            .text(&["stats"])
+            .contains("english, german, spanish")
+    );
+    let gold = |question: &Value| {
+        let gold = question["gold"][0].as_str().unwrap();
+        gold.replace('#', ".md#")
+    };
+    for question in questions.iter().filter(|question| by_words(question)) {
+        let asked = text(question, "question");
+        let hits = found(&sandbox, &[asked]);
+        assert_eq!(hits.first(), Some(&gold(question)), "{asked}");
+    }
+    // Asked in another language, and once more in that of the note.
+    let across = questions
+        .iter()
+        .filter(|question| question["kind"] == "across");
+    for question in across.take(5) {
+        let asked = text(question, "question");
+        assert!(
+            !found(&sandbox, &[asked]).contains(&gold(question)),
+            "{asked}"
+        );
+        let mut arguments = vec!["search", asked];
+        for phrasing in question["also"].as_array().unwrap() {
+            arguments.extend(["--phrasing", phrasing.as_str().unwrap()]);
+        }
+        let hits = sandbox.json(&arguments);
+        assert_eq!(text(&hits[0], "reference"), gold(question), "{asked}");
+        assert!(hits[0]["phrasing"].as_u64() > Some(0));
+    }
+    // A choice that goes wrong is put right.
+    sandbox.text(&["languages", "set", "en"]);
+    assert_eq!(codes(&sandbox, &["show"]), ["en"]);
+    sandbox.text(&["languages", "set", "auto"]);
+    assert_eq!(
+        found(&sandbox, &["Mietverträge"])[0],
+        "doc:de/mietvertrag.md#0"
+    );
+}
+
+#[test]
+fn several_languages_through_the_server() {
+    let sandbox = Sandbox::new();
+    let mut client = Client::modern(&sandbox, &[]);
+    let (notes, questions) = mixed();
+    for note in &notes {
+        client.succeed("memory_add", note.clone());
+    }
+    for question in &questions {
+        let asked = text(question, "question");
+        let with_phrasings = question["kind"] == "across";
+        if !with_phrasings && !by_words(question) {
+            continue;
+        }
+        let mut search = json!({"query": asked});
+        if with_phrasings {
+            search["phrasings"] = question["also"].clone();
+        }
+        let (_, result) = client.succeed("memory_search", search);
+        assert_eq!(
+            result["hits"][0]["reference"], question["gold"][0],
+            "{asked}"
+        );
+    }
+    let many = json!({"query": "a", "phrasings": vec!["b"; 8]});
+    assert!(client.fail("memory_search", many).contains("phrasings"));
+    client.close();
+    assert_eq!(codes(&sandbox, &["show"]), ["auto", "en", "de", "es"]);
 }

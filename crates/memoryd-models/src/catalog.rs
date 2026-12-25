@@ -92,6 +92,9 @@ pub enum Model {
 }
 
 impl Model {
+    /// The one for whoever does not want to choose. For a hundred languages, because hardly anybody writes in one alone.
+    pub const DEFAULT: Self = Self::Compact;
+
     /// Every model.
     pub const ALL: [Self; 5] = [
         Self::English,

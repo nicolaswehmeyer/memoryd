@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::failure::Failure;
 use crate::input;
 use crate::languages::{NewStore, compare};
-use crate::models::Models;
+use crate::models::{Before, Models};
 use crate::output::Output;
 use crate::render;
 
@@ -69,7 +69,11 @@ impl Location {
         if let Some((languages, _)) = &asked {
             options.languages.clone_from(languages);
         }
+        let is_new = !self.path.exists();
         let store = Store::open(&self.path, options)?;
+        if is_new {
+            self.models.introduce(&store);
+        }
         if let Some((languages, is_explicit)) = asked
             && let Err(failure) = compare(&store, &languages, is_explicit)
         {
@@ -111,10 +115,10 @@ impl Location {
         store: Store,
         work: impl FnOnce(&Store) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        let model = store.vector_model()?;
+        let before = Before::of(&store)?;
         let result = work(&store);
         // What was stored gets its vectors even when some of it was refused.
-        self.models.keep_up(&store, model.as_deref());
+        self.models.keep_up(&store, &before);
         close(store, result)
     }
 

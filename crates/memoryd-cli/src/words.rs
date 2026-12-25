@@ -5,6 +5,16 @@ use std::sync::Arc;
 use clap::Args;
 use memoryd::{Federation, Hit, Options, Query, Store};
 
+/// What only a build with models has to know about a store that is written to.
+pub struct Before;
+
+impl Before {
+    #[expect(clippy::unnecessary_wraps, reason = "the same call as with models")]
+    pub fn of(_store: &Store) -> memoryd::Result<Self> {
+        Ok(Self)
+    }
+}
+
 #[derive(Args)]
 pub struct Models {}
 
@@ -42,5 +52,9 @@ impl Models {
         stores.search(query)
     }
 
-    pub fn keep_up(&self, _store: &Store, _before: Option<&str>) {}
+    pub fn restore(&self, _store: &Store, _before: &Before) {}
+
+    pub fn introduce(&self, _store: &Store) {}
+
+    pub fn keep_up(&self, _store: &Store, _before: &Before) {}
 }

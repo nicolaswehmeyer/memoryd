@@ -39,7 +39,7 @@ fn a_missing_model_is_named_and_not_downloaded() {
     let sandbox = sandbox();
     let folder = sandbox.path("models");
     let folder = folder.to_str().unwrap();
-    let command = "memoryd models download english";
+    let command = "memoryd models download compact";
     sandbox
         .run(&["--models", folder, "embed"])
         .fails(1, command);
@@ -48,6 +48,25 @@ fn a_missing_model_is_named_and_not_downloaded() {
         .run(&["--models", folder, "search", "heron", "--rerank"])
         .fails(1, command);
     assert!(!sandbox.path("models").exists());
+    // Whoever begins a store hears of it once.
+    sandbox.write("notes/b.md", "The kiln fires on Sundays.");
+    let new = ["--models", folder, "--store", "new.db", "add", "notes"];
+    let said = sandbox.run(&new).stderr;
+    assert!(
+        said.contains("`memoryd models download` gets a model once, 164 MB"),
+        "{said}"
+    );
+    assert_eq!(sandbox.run(&new).stderr, "");
+    let quiet = [
+        "--models",
+        folder,
+        "--store",
+        "other.db",
+        "--words-only",
+        "add",
+        "notes",
+    ];
+    assert_eq!(sandbox.run(&quiet).stderr, "");
     // Without vectors a search needs no model.
     assert_eq!(
         sandbox
@@ -132,4 +151,41 @@ fn a_time_for_an_idle_model_is_checked() {
     for right in ["0.5", "never"] {
         assert_eq!(sandbox.run(&["mcp", "--model-idle", right]).code, 0);
     }
+}
+
+/// From the download on, every store that is written to is searched by meaning as well. Needs a folder with a multilingual
+/// model, named by `MEMORYD_MODELS`. Skipped without it.
+#[test]
+fn a_model_that_is_there_is_used_unasked() {
+    let Some(folder) = std::env::var_os("MEMORYD_MODELS") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(folder);
+    if !folder.join("compact/model.onnx").exists() {
+        return;
+    }
+    let folder = folder.to_str().unwrap();
+    // The model is on this machine, and the store is from before that.
+    let sandbox = sandbox();
+    sandbox.write("notes/b.md", "The check-up at the dentist is on Tuesday.");
+    let vectors = |store: &str| {
+        let stats = sandbox.json(&["--store", store, "stats"]);
+        stats[0]["vectors"].as_u64().unwrap()
+    };
+    let words = ["--models", folder, "--words-only", "add", "notes"];
+    assert_eq!(sandbox.run(&words).stderr, "");
+    assert_eq!(vectors("memory.db"), 0);
+    let done = sandbox.run(&["--models", folder, "add", "notes"]);
+    assert_eq!((done.code, &*done.stderr), (0, ""));
+    assert_eq!(vectors("memory.db"), 2);
+    let question = ["--models", folder, "search", "Wann muss ich zum Zahnarzt?"];
+    let hits = sandbox.run(&[&["--json"], &question[..]].concat()).json();
+    assert_eq!(hits[0]["reference"], "doc:b.md#0");
+
+    // The server does it beside its work, for what is there already and for what comes.
+    sandbox.text(&["--store", "served.db", "add", "notes"]);
+    let mut client = Client::modern(&sandbox, &["--store", "served.db", "--models", folder]);
+    client.succeed("memory_add", json!({"id": "c", "text": "Rye bread."}));
+    client.close();
+    assert_eq!(vectors("served.db"), 3);
 }

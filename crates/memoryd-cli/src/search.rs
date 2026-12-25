@@ -19,6 +19,9 @@ use crate::store::Location;
 pub struct Search {
     /// A question or keywords
     query: String,
+    /// The same question in other words or another language; can be repeated, up to 7 times. The best match with any counts
+    #[arg(long = "phrasing", value_name = "TEXT")]
+    phrasings: Vec<String>,
     /// ask: a good part of what the query says is enough; inject: a hit must contain most of it, for context nobody
     /// asked for; typeahead: every word is the start of one, see `memoryd typeahead`
     #[arg(long, default_value = "ask", value_parser = input::one_of::<Mode>(&["ask", "inject", "typeahead"]), hide_possible_values = true)]
@@ -131,6 +134,7 @@ impl Search {
 
     fn into_query(self) -> Query {
         Query {
+            phrasings: self.phrasings.into_iter().map(Into::into).collect(),
             mode: self.mode,
             budget: (!self.no_budget).then_some(self.budget),
             limit: self.limit,

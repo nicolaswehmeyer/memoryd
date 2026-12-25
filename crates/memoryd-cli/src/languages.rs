@@ -11,7 +11,7 @@ use crate::store::Location;
 
 /// The languages of a new store, where a configuration can set them once.
 const VARIABLE: &str = "MEMORYD_LANGUAGES";
-/// For a store that keeps words as they are written.
+/// For a store without stemming, and for passages in none of the languages.
 const NONE: &str = "none";
 /// Building the index of fewer passages again takes less than a second.
 const LARGE: u64 = 20_000;
@@ -23,8 +23,8 @@ pub struct Languages(Vec<Language>);
 /// For the commands that create a store if there is none.
 #[derive(Args)]
 pub struct NewStore {
-    /// Languages of a store that this creates, as in de or de,en, see `memoryd languages list`; an existing one must have the
-    /// same [env: MEMORYD_LANGUAGES] [default: en]
+    /// Take the text of a store that this creates for these languages only, as in de,en, see `memoryd languages list`; an
+    /// existing store must have the same [env: MEMORYD_LANGUAGES] [default: auto, each text in its own language]
     #[arg(long, value_name = "CODES", value_parser = parse)]
     languages: Option<Languages>,
 }
@@ -74,6 +74,7 @@ fn are_same(some: &[Language], others: &[Language]) -> bool {
 fn in_words(languages: &[Language]) -> String {
     match languages {
         [] => "no language".to_owned(),
+        [Language::Automatic] => "every language".to_owned(),
         [one] => format!("the language {}", one.name()),
         several => {
             let names: Vec<_> = several.iter().map(|language| language.name()).collect();
@@ -103,7 +104,8 @@ fn parse(text: &str) -> Result<Languages, String> {
         let is_meant = |language: &Language| {
             word.eq_ignore_ascii_case(language.code()) || word.eq_ignore_ascii_case(language.name())
         };
-        let language = Language::ALL.into_iter().find(is_meant).ok_or_else(|| {
+        let mut all = Language::ALL.into_iter().chain([Language::Automatic]);
+        let language = all.find(is_meant).ok_or_else(|| {
             format!("there is no language {word:?}; `memoryd languages list` has them all")
         })?;
         if !languages.contains(&language) {
@@ -111,28 +113,34 @@ fn parse(text: &str) -> Result<Languages, String> {
         }
     }
     if languages.is_empty() {
-        return Err(format!("name a language, or {NONE}"));
+        return Err(format!("name a language, auto or {NONE}"));
+    }
+    if languages.len() > 1 && languages.contains(&Language::Automatic) {
+        return Err("auto has every language and stands alone".to_owned());
     }
     Ok(Languages(languages))
 }
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Show the languages of the store
+    /// Show the languages of the store, and how many passages are in each
     Show,
     Set(Set),
-    /// List every language there is, with its code
+    /// List every language there is, with its code. Words of others are found as they are written, with another ending too
     List,
 }
 
 /// Change the languages of the store and build its text index again
+///
+/// With auto, the default, every text is taken for the language it is written in. A list is a restriction, for a store in
+/// which that goes wrong: what does not tell its language is then in the first one.
 ///
 /// Stored text, references, vectors and hints stay as they are. With 100,000 turns it took 7 seconds to German, whose
 /// compounds are taken apart, and 2 to English; it grows with the text. Until it is done others search the store as it was,
 /// and their writes wait, but fail after ten seconds. Nothing happens when the store has these languages already.
 #[derive(Args)]
 pub struct Set {
-    /// Codes or names, as in de en; none keeps words as they are written
+    /// auto, or codes or names, as in de en; none keeps words as they are written
     #[arg(required = true, value_name = "CODE", value_parser = parse)]
     languages: Vec<Languages>,
 }
@@ -141,20 +149,58 @@ pub struct Set {
 pub struct Listed {
     pub code: &'static str,
     pub name: &'static str,
+    /// In a store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passages: Option<u64>,
 }
 
-fn listed(languages: &[Language]) -> Vec<Listed> {
-    let listed = |language: &Language| Listed {
-        code: language.code(),
-        name: language.name(),
-    };
-    languages.iter().map(listed).collect()
+impl Listed {
+    fn new(language: Language) -> Self {
+        Self {
+            code: language.code(),
+            name: language.name(),
+            passages: None,
+        }
+    }
+}
+
+/// Those that were chosen, and those that were found.
+fn of_store(store: &Store) -> Result<Vec<Listed>, Failure> {
+    let stats = store.stats()?;
+    let mut listed: Vec<Listed> = Vec::new();
+    for language in stats.languages {
+        let is_one = language != Language::Automatic;
+        listed.push(Listed {
+            passages: is_one.then_some(0),
+            ..Listed::new(language)
+        });
+    }
+    for found in stats.detected {
+        let language = found.language.map(Listed::new);
+        let language = language.unwrap_or(Listed {
+            code: NONE,
+            name: "None of them",
+            passages: None,
+        });
+        let known = listed.iter_mut().find(|known| known.code == language.code);
+        match known {
+            Some(known) => known.passages = Some(found.passages),
+            None => listed.push(Listed {
+                passages: Some(found.passages),
+                ..language
+            }),
+        }
+    }
+    Ok(listed)
 }
 
 impl Command {
     pub fn run(self, location: &Location, output: Output) -> Result<(), Failure> {
         match self {
-            Self::List => output.list(&listed(&Language::ALL), render::languages),
+            Self::List => {
+                let all = Language::ALL.into_iter().chain([Language::Automatic]);
+                output.list(&all.map(Listed::new).collect::<Vec<_>>(), render::languages)
+            }
             Self::Show => location.with(|store| show(store, output)),
             Self::Set(Set { languages }) => {
                 let codes: Vec<String> = languages.iter().map(|Languages(l)| codes(l)).collect();
@@ -170,7 +216,7 @@ impl Command {
 }
 
 fn show(store: &Store, output: Output) -> Result<(), Failure> {
-    output.list(&listed(&store.languages()?), render::languages)
+    output.list(&of_store(store)?, render::languages)
 }
 
 fn set(store: &Store, languages: &[Language]) -> Result<(), Failure> {
@@ -195,7 +241,8 @@ mod tests {
             assert_eq!(parsed(text).unwrap(), both, "{text}");
         }
         assert_eq!(parsed("none").unwrap(), []);
-        for text in ["", ",", "xx", "de,none"] {
+        assert_eq!(parsed("auto").unwrap(), [Language::Automatic]);
+        for text in ["", ",", "xx", "de,none", "auto,de"] {
             assert!(parsed(text).is_err(), "{text}");
         }
     }

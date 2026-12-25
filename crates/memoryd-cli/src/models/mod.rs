@@ -1,7 +1,7 @@
 //! Search by meaning and a better order, with models that run on this machine.
 //!
-//! A store without vectors is searched by words. `memoryd embed` gives it vectors, and from then on every command and the
-//! MCP server use the same model for new text and for questions.
+//! The model is chosen once, by downloading it: from then on every store that gets text gets vectors too. Without one, and in
+//! a store without vectors, words alone are searched. Nothing is downloaded unasked.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -21,8 +21,31 @@ use crate::output::Output;
 use crate::render;
 use crate::store::Location;
 
+/// For several languages, the best first. A model for English alone has to be asked for.
+const AUTOMATIC: [Model; 3] = [Model::DEFAULT, Model::Multilingual, Model::Static];
+/// Passages of a store without vectors for which a command makes them on its own. More take a while, so that is left to
+/// `memoryd embed`, or to the server, which does it beside its work.
+const FEW: u64 = 2_000;
+
 /// The passages a reranker reads. Looking further down finds more and takes longer in proportion.
 const RERANK_DEPTH: usize = 50;
+
+/// What a store was before something was written to it.
+pub enum Before {
+    /// It had vectors of this model.
+    Embedded(String),
+    /// It had this many passages and no vectors.
+    Words(u64),
+}
+
+impl Before {
+    pub fn of(store: &Store) -> memoryd::Result<Self> {
+        Ok(match store.vector_model()? {
+            Some(model) => Self::Embedded(model),
+            None => Self::Words(store.stats()?.passages),
+        })
+    }
+}
 
 #[derive(Args, Clone)]
 struct Folder {
@@ -96,6 +119,16 @@ pub struct Models {
         display_order = 104
     )]
     embed_hints: bool,
+    /// Give a store without vectors none, though there is a model on this machine
+    #[arg(
+        long,
+        global = true,
+        env = "MEMORYD_WORDS_ONLY",
+        hide_env_values = true,
+        value_parser = clap::builder::FalseyValueParser::new(),
+        display_order = 105
+    )]
+    words_only: bool,
     /// How long a model stays loaded that nobody needs. Forever if `None`.
     #[arg(skip = Some(Settings::DEFAULT_IDLE))]
     idle: Option<Duration>,
@@ -145,8 +178,9 @@ impl Faithful {
     fn check(&self) -> Result<(), ModelError> {
         let store = self.store.upgrade().ok_or("the store is closed")?;
         match store.vector_model()? {
+            None => Ok(()),
             Some(model) if model == self.embedder.recipe().id => Ok(()),
-            _ => Err("the store has no vectors of this model any more".into()),
+            Some(_) => Err("the store has no vectors of this model any more".into()),
         }
     }
 }
@@ -192,7 +226,7 @@ impl Models {
     /// Gives text its vectors in the background from now on, also what other processes store, if the store has vectors of a
     /// model that is there. Has to be called again after a write, because the store may have got them since.
     pub fn follow(&self, store: &Arc<Store>) {
-        let started = store.vector_model().and_then(|name| {
+        let started = self.model_for(store).and_then(|name| {
             let mut background = lock(&self.background);
             if background.as_ref().map(|(name, _)| name) == name.as_ref() {
                 return Ok(());
@@ -230,15 +264,52 @@ impl Models {
 
     /// Gives a query the vector of its text, if the store has vectors of a model that is there.
     fn with_vector(&self, store: &Store, query: Query) -> memoryd::Result<Query> {
+        let mut query = query;
         if query.mode != Mode::Typeahead
             && let Some(name) = store.vector_model()?
             && let Some(embedder) = self.embedder_of(&name)?
-            && !query.text.trim().is_empty()
         {
-            let vector = embedder.embed_query(&query.text).map_err(failed)?;
-            return Ok(query.vector(vector));
+            let vector = |text: &str| -> memoryd::Result<Option<Vec<f32>>> {
+                if text.trim().is_empty() {
+                    return Ok(None);
+                }
+                embedder.embed_query(text).map(Some).map_err(failed)
+            };
+            query.vector = vector(&query.text)?;
+            for phrasing in &mut query.phrasings {
+                phrasing.vector = vector(&phrasing.text)?;
+            }
         }
         Ok(query)
+    }
+
+    /// The model that has made the vectors of a store, or the one that is there for a store without any.
+    fn model_for(&self, store: &Store) -> memoryd::Result<Option<String>> {
+        if let Some(name) = store.vector_model()? {
+            return Ok(Some(name));
+        }
+        Ok(self.automatic()?.and_then(name_of))
+    }
+
+    /// The model that was downloaded for whatever comes.
+    fn automatic(&self) -> memoryd::Result<Option<Model>> {
+        if self.words_only {
+            return Ok(None);
+        }
+        let folder = self.folder.open().map_err(failed)?;
+        Ok(AUTOMATIC.into_iter().find(|model| folder.has(*model)))
+    }
+
+    /// Says once, where a store begins, that there is more to have.
+    pub fn introduce(&self, store: &Store) {
+        let has_none = store.vector_model().is_ok_and(|model| model.is_none());
+        if has_none && !self.words_only && matches!(self.automatic(), Ok(None)) {
+            warn(&format!(
+                "searches go by words alone; `memoryd models download` gets a model once, {} MB, with which they also find \
+                 what is said in other words or in another language",
+                megabytes(Model::DEFAULT)
+            ));
+        }
     }
 
     pub fn search(&self, store: &Store, query: Query, rerank: bool) -> memoryd::Result<Vec<Hit>> {
@@ -266,10 +337,26 @@ impl Models {
         }
     }
 
-    /// Gives new passages vectors if the store has some. `before` is its model from before the write, because a store
-    /// forgets it with the last vector. The text is stored either way, so a failure is only reported.
-    pub fn keep_up(&self, store: &Store, before: Option<&str>) {
-        let Some(name) = before else { return };
+    /// Gives new passages vectors if the store has some, or can have them without much ado. `before` is what it was before
+    /// the write, because a store forgets its model with the last vector. The text is stored either way, so a failure is
+    /// only reported.
+    pub fn keep_up(&self, store: &Store, before: &Before) {
+        let name = match before {
+            Before::Embedded(name) => Some(name.clone()),
+            Before::Words(passages @ FEW..) => {
+                if matches!(self.automatic(), Ok(Some(_))) {
+                    warn(&format!(
+                        "{passages} passages have no vectors, `memoryd embed` makes them; --words-only is to go without"
+                    ));
+                }
+                None
+            }
+            Before::Words(_) => self.model_for(store).unwrap_or_default(),
+        };
+        let Some(name) = name else {
+            return;
+        };
+        let name = name.as_str();
         let embedded = self.embedder_of(name).and_then(|embedder| match embedder {
             Some(embedder) => store.embed_pending(&*embedder),
             None => Ok(0),
@@ -278,6 +365,13 @@ impl Models {
             warn(&format!(
                 "stored, but new text is found by words only: {error}"
             ));
+        }
+    }
+
+    /// The same for a store that had a model and lost it.
+    pub fn restore(&self, store: &Store, before: &Before) {
+        if matches!(before, Before::Embedded(_)) {
+            self.keep_up(store, before);
         }
     }
 
@@ -333,6 +427,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What a store records for the vectors of a model.
+fn name_of(model: Model) -> Option<String> {
+    model.recipe().map(|recipe| recipe.id.into_owned())
+}
+
+fn megabytes(model: Model) -> u64 {
+    (model.bytes() + 500_000) / 1_000_000
+}
+
 fn missing(model: Model, consequence: &str) -> String {
     let name = model.name();
     format!(
@@ -346,7 +449,8 @@ fn missing(model: Model, consequence: &str) -> String {
 /// server do the same for new text and for questions. `memoryd models download` gets the model first.
 #[derive(Args)]
 pub struct Embed {
-    /// Which one makes the vectors. Without it the one the store has, or english
+    /// Which one makes the vectors. Without it the one the store has, or the first of compact, multilingual and static that is
+    /// on this machine
     #[arg(long, value_enum)]
     model: Option<Named>,
     /// Remove vectors that come from another model first
@@ -366,8 +470,12 @@ impl Embed {
             let stored = store.vector_model()?;
             let current = stored.as_deref().and_then(Model::with_vectors_of);
             let asked = self.model.map(|named| named.0);
-            let model = asked.or(current).unwrap_or(Model::English);
-            let embedder = location.models().embedder(model)?;
+            let models = location.models();
+            let model = match asked.or(current) {
+                Some(model) => model,
+                None => models.automatic()?.unwrap_or(Model::DEFAULT),
+            };
+            let embedder = models.embedder(model)?;
             let model = embedder.recipe().id.clone().into_owned();
             if self.replace && stored.is_some_and(|stored| stored != model) {
                 store.clear_vectors()?;
@@ -384,9 +492,12 @@ impl Embed {
 #[derive(Subcommand)]
 pub enum Command {
     /// Get models from huggingface.co and compare their checksums. The only command that uses the network
+    ///
+    /// Without a name it is compact, which knows a hundred languages. From then on every store that gets text gets vectors of
+    /// it as well, except with --words-only. A store with much text that has none yet gets them from `memoryd embed`.
     Download {
         /// Which ones
-        #[arg(required = true)]
+        #[arg(default_value = "compact")]
         models: Vec<Named>,
     },
     /// Show the models, their licences and whether they are on this machine
@@ -409,6 +520,14 @@ impl Command {
         let models = match self {
             Self::Download { models } => {
                 for Named(model) in &models {
+                    if !folder.has(*model) {
+                        warn(&format!(
+                            "getting {}, {} MB, from huggingface.co: {}",
+                            model.name(),
+                            megabytes(*model),
+                            model.origin()
+                        ));
+                    }
                     folder.download(*model).map_err(stopped)?;
                 }
                 models.into_iter().map(|named| named.0).collect()

@@ -4,9 +4,9 @@ use std::fmt::Write;
 
 use anstyle::{AnsiColor, Style};
 use memoryd::{
-    Context, Deleted, Document, Edge, EntityInfo, HistoryEntry, Hit, Item, Mention, Object,
-    Observed, Origin, Passage, PendingHint, Reference, RelationSpec, SourceInfo, Stats, Stored,
-    StoredTurn, Timestamp,
+    Context, Deleted, Document, Edge, EntityInfo, HistoryEntry, Hit, Item, Language, Mention,
+    Object, Observed, Origin, Passage, PendingHint, Reference, RelationSpec, SourceInfo, Stats,
+    Stored, StoredTurn, Timestamp,
 };
 
 const REFERENCE: Style = AnsiColor::Cyan.on_default();
@@ -353,11 +353,16 @@ pub fn sources(sources: &[SourceInfo]) -> String {
 }
 
 pub fn stats(stats: &Stats) -> String {
-    let languages: Vec<String> = stats
-        .languages
-        .iter()
-        .map(|language| language.name().to_lowercase())
-        .collect();
+    let is_told = stats.languages != [Language::Automatic];
+    let found = stats.detected.iter().filter_map(|found| found.language);
+    let languages: Vec<String> = if is_told {
+        stats.languages.clone()
+    } else {
+        found.collect()
+    }
+    .into_iter()
+    .map(|language| language.name().to_lowercase())
+    .collect();
     let mut rows = vec![
         ("documents", stats.documents.to_string()),
         ("conversations", stats.conversations.to_string()),
@@ -389,9 +394,13 @@ pub fn languages(languages: &[crate::languages::Listed]) -> String {
         return "none\n".to_owned();
     }
     table(languages.iter().map(|language| {
+        let passages = language
+            .passages
+            .map(|passages| count(usize::try_from(passages).unwrap_or(usize::MAX), "passage"));
         [
             (STRONG, language.code.to_owned()),
             (Style::new(), language.name.to_owned()),
+            (Style::new(), passages.unwrap_or_default()),
         ]
     }))
 }
