@@ -188,7 +188,7 @@
 <dt>It runs offline</dt>
 <dd>Keyword (BM25) search, “by words” on this page, needs no model. The optional models for semantic (vector) search, “by meaning”, and for reranking run on the CPU of the same machine.</dd>
 <dt>Keyword search stays fast in large stores</dt>
-<dd>With a million passages, a question of three words takes 11.9 ms, and 306 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 40.1 ms.</dd>
+<dd>With a million passages, a question of three words takes 11.9 ms, and 307 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 40.6 ms.</dd>
 <dt>There is nothing to operate</dt>
 <dd>No server, no vector database, no queue. A store is one file, and several processes can use it at once.</dd>
 <dt>The interfaces are familiar</dt>
@@ -464,7 +464,7 @@ deleted 3 turns
 <dt>Where data lives</dt>
 <dd>In one file, which on Unix only its owner can read. On Windows it has the permissions of its folder. memoryd does not encrypt it; use the encryption of the disk.</dd>
 <dt>Separation</dt>
-<dd>One file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a file. A search can span several files. By default the order of a file’s hits does not depend on the others, only how many of them fit.</dd>
+<dd>One file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a file. A search can span several files. By default the order of a file’s hits does not depend on the others; how many of them fit does, and so does the score that merges the lists.</dd>
 <dt>Deletion</dt>
 <dd><code>delete</code> removes a document, a conversation or a single turn with everything derived from it, and overwrites the text in the file. If another process is reading at that moment, it reports that the log still has the text, and <code>purge</code> empties the log. Earlier copies made with <code>backup</code> or <code>export</code> are not touched.</dd>
 <dt>Redaction</dt>
@@ -648,32 +648,32 @@ m.close()</code></pre>
     <tbody>
       <tr>
         <th scope="row">plain FTS5</th>
-        <td>306</td>
-        <td>479</td>
+        <td>307</td>
+        <td>474</td>
         <td>no model</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd, words only</th>
         <td>11.9</td>
-        <td>60.3</td>
+        <td>59.4</td>
         <td>no model</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd with a vector</th>
-        <td>24.8</td>
-        <td>71.9</td>
-        <td>40.1</td>
+        <td>25.3</td>
+        <td>72.7</td>
+        <td>40.6</td>
       </tr>
       <tr class="baseline">
         <th scope="row">memoryd with a vector and the reranker</th>
-        <td>215</td>
-        <td>243</td>
-        <td>230</td>
+        <td>218</td>
+        <td>247</td>
+        <td>233</td>
       </tr>
     </tbody>
   </table>
 </div>
-<p class="note">On an Apple M5 Ultra with 30 cores and 96 GiB. The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast: 24,200 passages per second against 10,200 for documents and 9,100 for conversations, both without vectors. On the CPU, bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,206, or 3,166 with vectors. In the small stores of the two benchmarks FTS5 also searches faster.</p>
+<p class="note">On an Apple M5 Ultra with 30 cores and 96 GiB. The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast: 24,900 passages per second against 11,800 for documents and 10,300 for conversations, both without vectors. On the CPU, bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,209, or 3,171 with vectors. In the small stores of the two benchmarks FTS5 also searches faster.</p>
 <p><a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/benchmarks.md">Benchmarks</a> has other sizes, the metrics and the tuning, <a href="https://github.com/nicolaswehmeyer/memoryd/blob/main/docs/comparison.md">the comparison</a> every system and question type.</p>
   </div>
 </section>

@@ -3,7 +3,7 @@ de
 | | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
 |---|---:|---:|---:|---:|---:|---:|
 | words | 0.771 | 0.843 | 0.843 | 0.562 | 0.257 | 0.000 |
-| words and hints, questions unseen | 0.929 | 0.986 | 0.986 | 1.000 | 0.729 | 0.000 |
+| words and hints, questions unseen | 0.929 | 0.986 | 0.986 | 1.000 | 0.743 | 0.000 |
 | words and hints, questions known | 0.971 | 0.986 | 0.986 | 1.000 | 0.843 | 0.000 |
 
 es
@@ -33,5 +33,5 @@ de
 | | first | among 5 | in 4000 characters | paraphrases among 5 | injected | injected for nothing |
 |---|---:|---:|---:|---:|---:|---:|
 | words | 0.671 | 0.786 | 0.800 | 0.562 | 0.214 | 0.000 |
-| words and hints, questions unseen | 0.914 | 0.971 | 0.971 | 1.000 | 0.700 | 0.000 |
+| words and hints, questions unseen | 0.914 | 0.971 | 0.971 | 1.000 | 0.714 | 0.000 |
 | words and hints, questions known | 0.971 | 0.986 | 0.986 | 1.000 | 0.829 | 0.000 |

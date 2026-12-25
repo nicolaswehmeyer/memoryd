@@ -60,7 +60,7 @@ setup of each system, all results, where memoryd loses, and the commands to repe
 - **It runs offline.** Keyword (BM25) search, "by words" in these documents, needs no model. The optional models for
   semantic (vector) search, "by meaning", and for reranking run on the CPU of the same machine.
 - **Keyword search stays fast in large stores.** With a million passages, a question of three words takes 11.9 ms, and
-  306 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 40.1 ms.
+  307 ms with plain SQLite FTS5 (medians). Semantic search adds the time to embed the question: together 40.6 ms.
 - **There is nothing to operate.** No server, no vector database, no queue. A store is one file, and several processes
   can use it at once.
 - **Deleting removes the text**, its index entries, its vectors and the facts found in it, and overwrites them in the
@@ -222,6 +222,16 @@ pass an [embedding model of your own](docs/python.md#vectors-1), or one of the l
 [memoryd-models](crates/memoryd-models/README.md), which is optional and has packages for both languages. A worker gives
 new text its vectors in the background; a reranker works like an embedder.
 
+A Rust program that embeds the crate `memoryd-models` says in one line that the memory of a model goes back to the
+system when it is let go; otherwise most of it stays with the process on macOS. The packages and the command line tool
+do so by themselves, and [its README](crates/memoryd-models/README.md#memory) has what that means for the rest of the
+program:
+
+```rust
+#[global_allocator]
+static ALLOCATOR: memoryd_models::ReleasingAllocator = memoryd_models::ReleasingAllocator;
+```
+
 ## MCP memory server
 
 `memoryd mcp` gives a store to any client of the Model Context Protocol, over stdin and stdout. For Claude Code:
@@ -273,9 +283,9 @@ The details are in [docs/design.md](docs/design.md), the reasons in [docs/decisi
 - **Where data lives:** in one file, which on Unix only its owner can read. On Windows it has the permissions of its
   folder. memoryd does not encrypt it; use the encryption of the disk.
 - **Separation:** one file for each tenant. Nothing is shared between two files, and deleting a tenant is deleting a
-  file. Several files can be searched together. By default the order of a store's hits among each other, and their evidence
-  and confidence, do not depend on the other files; how many of them fit within limit, budget and `recent` does. With
-  shared statistics their order tells how common a word is in the others.
+  file. Several files can be searched together. By default the order of a store's hits among each other, and their
+  evidence and confidence, do not depend on the other files; how many of them fit within limit, budget and `recent`
+  does. With shared statistics their order tells how common a word is in the others.
 - **Deletion:** `delete` removes a document, a conversation or a single turn with everything derived from it. If another
   process is reading at that moment, it reports that the log still has the text, and `purge` empties the log. Earlier
   copies made with `backup` or `export` are not touched.
@@ -320,14 +330,14 @@ with 30 cores and 96 GiB:
 
 | Search | Median, ms | p95, ms | Median with the question embedded, ms |
 | --- | ---: | ---: | ---: |
-| plain FTS5 | 306 | 479 | no model |
-| memoryd, words only | 11.9 | 60.3 | no model |
-| memoryd with a vector | 24.8 | 71.9 | 40.1 |
-| memoryd with a vector and the reranker | 215 | 243 | 230 |
+| plain FTS5 | 307 | 474 | no model |
+| memoryd, words only | 11.9 | 59.4 | no model |
+| memoryd with a vector | 25.3 | 72.7 | 40.6 |
+| memoryd with a vector and the reranker | 218 | 247 | 233 |
 
 The last column adds the 15.3 ms bge-small takes for a question on the CPU. Plain FTS5 stores more than twice as fast:
-24,200 passages per second against 10,200 for documents and 9,100 for conversations, both without vectors. On the CPU,
-bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,206, or 3,166 with vectors. In
+24,900 passages per second against 11,800 for documents and 10,300 for conversations, both without vectors. On the CPU,
+bge-small embeds 213 passages per second. The file of FTS5 is smaller: 979 MiB against 1,209, or 3,171 with vectors. In
 the small stores of the two benchmarks FTS5 also searches faster. See [docs/benchmarks.md](docs/benchmarks.md) for other
 sizes, the metrics and the tuning.
 

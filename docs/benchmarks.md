@@ -259,13 +259,14 @@ the graph and with the vectors of all three models. `Mode::Inject` brings up mor
 | LongMemEval | 0.367 → 0.456 | 0.983 → 0.962 |
 | LoCoMo | 0.243 → 0.333 | 1.000 → 0.994 |
 
-**German, Spanish and French**, by words, on invented notes in `tests/fixtures/multilingual` with 70, 20 and 20 questions
-and 30, 10 and 10 that have no answer. Settings were chosen on half of the German questions; the numbers are over all.
+**German, Spanish and French**, by words, on invented notes in `tests/fixtures/multilingual` with 70, 20 and 20
+questions and 30, 10 and 10 that have no answer. Settings were chosen on half of the German questions; the numbers are
+over all.
 
 | | first hit | among 5 | injected | injected for nothing |
 |---|---:|---:|---:|---:|
 | German | 0.671 → 0.771 | 0.771 → 0.843 | 0.086 → 0.257 | 0 → 0 |
-| German, with hints written from the passages alone | 0.929 | 0.986 | 0.729 | 0 |
+| German, with hints written from the passages alone | 0.929 | 0.986 | 0.743 | 0 |
 | Spanish | 0.900 → 0.900 | 0.950 → 0.950 | 0.150 → 0.600 | 0 → 0 |
 | French | 0.850 → 0.850 | 0.900 → 0.900 | 0.150 → 0.500 | 0 → 0 |
 
@@ -277,31 +278,73 @@ store more questions about something else will bring something up.
 | passages | | short query | long query | five common words |
 |---:|---|---:|---:|---:|
 | 5,000 | 0.1.0 | 0.41 / 1.77 / 4.62 | 2.10 / 3.96 / 4.74 | 1.23 / 1.99 / 2.19 |
-| | 0.2 | 0.33 / 0.79 / 4.74 | 1.09 / 1.49 / 1.77 | 0.60 / 0.77 / 0.83 |
+| | 0.2 | 0.33 / 0.79 / 4.61 | 1.10 / 1.51 / 1.75 | 0.59 / 0.76 / 0.82 |
 | 100,000 | 0.1.0 | 3.93 / 25.96 / 70.02 | 28.89 / 59.44 / 67.15 | 24.02 / 39.85 / 43.51 |
-| | 0.2 | 1.66 / 7.25 / 42.06 | 7.13 / 12.13 / 13.23 | 4.51 / 6.98 / 8.55 |
+| | 0.2 | 1.50 / 6.70 / 42.87 | 7.00 / 11.83 / 12.95 | 4.11 / 6.53 / 7.64 |
 | 1,000,000 | 0.1.0 | 35.71 / 170.08 / 333.23 | 205.39 / 257.69 / 272.37 | 177.45 / 215.61 / 217.98 |
-| | 0.2 | 11.85 / 60.27 / 269.20 | 53.70 / 76.27 / 86.16 | 32.52 / 42.27 / 47.32 |
+| | 0.2 | 11.90 / 59.42 / 304.24 | 54.75 / 82.28 / 89.76 | 33.07 / 45.52 / 48.76 |
 
-With a million passages and vectors a short question takes 24.8 / 71.9 ms (p50 / p95) and 215 / 243 with the reranker
+With a million passages and vectors a short question takes 25.3 / 72.7 ms (p50 / p95) and 218 / 247 with the reranker
 behind it, without embedding the question.
 
-Storing takes about as long as before, 10,227 instead of 10,085 passages per second with a million of them, and the file
-has 1,206 instead of 1,204 MiB. Measured once and not recorded: in a German store the entries for compounds make the
-file about 9% larger, and the peak memory of a process that searches 100,000 turns by words fell from 88 to 48 MiB, with
-a million from 746 to 555 MiB.
+Storing takes about as long as before, 11,764 instead of 10,085 passages per second with a million of them, and the file
+has 1,209 instead of 1,204 MiB. A connection keeps up to 8 MiB of the file in memory instead of 2. Measured once with an
+earlier state and not recorded: the peak memory of a process that searches 100,000 turns by words fell from 88 to 48
+MiB, with a million from 746 to 555 MiB.
 
-**Typeahead**, 20 hits, and what its index costs. The last two columns are the seconds to store the same text without the
-index and with it:
+**Speed in German.** A store with a language that writes compounds as one word does more, because a word also finds the
+compounds it is a part of. `memoryd-bench german` measures it with turns of about 45 words, p50 / p95 / p99 in
+milliseconds. The same text in a store with English alone shows what that costs.
+
+The ordinary case is prose: about 3,000 words of invented German, repeated with other names, numbers and compounds. The
+nouns that are asked for are often only parts of compounds there, which version 0.1.0 did not find: its first column is
+so fast because there is nothing to rank.
+
+| passages | store | a common noun | a noun | three nouns | eight nouns | storing, s | file, MiB |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5,000 | 0.1.0, German | 0.03 / 0.72 / 0.74 | 0.48 / 0.71 / 0.76 | 0.72 / 0.91 / 0.97 | 0.80 / 1.34 / 1.48 | 0.2 | 9 |
+|  | 0.2, German | 0.60 / 0.73 / 0.77 | 0.59 / 0.72 / 0.75 | 0.92 / 1.05 / 1.08 | 1.34 / 1.69 / 1.80 | 0.4 | 8 |
+|  | 0.2, English | 0.02 / 0.59 / 0.61 | 0.41 / 0.58 / 0.61 | 0.60 / 0.69 / 0.72 | 0.44 / 0.84 / 0.89 | 0.2 | 8 |
+| 100,000 | 0.1.0, German | 0.05 / 3.89 / 4.86 | 2.39 / 5.05 / 6.09 | 4.24 / 9.24 / 10.77 | 11.41 / 18.33 / 21.97 | 5.6 | 73 |
+|  | 0.2, German | 1.51 / 2.74 / 4.23 | 1.56 / 3.14 / 3.35 | 3.73 / 5.76 / 6.50 | 6.68 / 9.30 / 10.86 | 8.7 | 81 |
+|  | 0.2, English | 0.02 / 1.81 / 2.06 | 1.06 / 1.74 / 2.14 | 1.49 / 3.16 / 3.64 | 2.73 / 4.87 / 5.55 | 4.4 | 73 |
+| 1,000,000 | 0.1.0, German | 0.10 / 37.02 / 50.01 | 21.28 / 49.90 / 61.94 | 42.88 / 99.21 / 117.38 | 125.92 / 195.85 / 205.15 | 58.5 | 666 |
+|  | 0.2, German | 11.51 / 21.18 / 37.56 | 11.65 / 25.51 / 27.71 | 14.15 / 34.21 / 38.60 | 33.73 / 52.60 / 63.74 | 90.6 | 737 |
+|  | 0.2, English | 0.09 / 16.34 / 19.82 | 8.49 / 15.96 / 20.42 | 11.81 / 33.08 / 38.64 | 29.02 / 61.28 / 68.91 | 50.1 | 674 |
+
+The worst case has a compound in every fourth place, made of 3,000 invented nouns, so that a common noun is a part of
+hundreds of different ones:
+
+| passages | store | a common noun | a noun | three nouns | eight nouns | storing, s | file, MiB |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5,000 | 0.1.0, German | 0.70 / 0.76 / 0.83 | 0.31 / 0.70 / 0.73 | 0.81 / 0.94 / 0.98 | 1.11 / 1.42 / 1.52 | 0.3 | 9 |
+|  | 0.2, German | 0.78 / 0.87 / 0.92 | 0.44 / 0.78 / 0.82 | 0.98 / 1.19 / 1.27 | 1.58 / 2.06 / 2.26 | 0.5 | 12 |
+|  | 0.2, English | 0.58 / 0.65 / 0.68 | 0.27 / 0.64 / 0.69 | 0.67 / 0.80 / 0.84 | 0.70 / 0.99 / 1.07 | 0.2 | 9 |
+| 100,000 | 0.1.0, German | 4.04 / 4.30 / 4.47 | 1.78 / 3.69 / 3.98 | 4.59 / 7.64 / 8.33 | 11.12 / 15.91 / 17.02 | 5.9 | 86 |
+|  | 0.2, German | 3.41 / 3.56 / 3.66 | 1.83 / 3.37 / 3.44 | 4.43 / 6.35 / 8.54 | 9.74 / 13.52 / 15.02 | 13.3 | 124 |
+|  | 0.2, English | 1.62 / 1.72 / 1.75 | 0.94 / 1.57 / 1.65 | 1.71 / 2.53 / 2.85 | 2.76 / 3.65 / 4.02 | 4.7 | 85 |
+| 1,000,000 | 0.1.0, German | 38.89 / 39.60 / 40.43 | 12.66 / 34.63 / 37.91 | 43.27 / 77.17 / 86.08 | 113.64 / 170.12 / 183.16 | 63.9 | 777 |
+|  | 0.2, German | 15.71 / 26.14 / 26.36 | 8.64 / 14.78 / 15.86 | 13.47 / 20.03 / 25.52 | 31.56 / 43.67 / 49.77 | 148.7 | 1128 |
+|  | 0.2, English | 13.35 / 13.85 / 14.06 | 5.31 / 12.52 / 13.22 | 8.24 / 12.94 / 14.02 | 17.70 / 27.62 / 30.06 | 54.9 | 765 |
+
+With 100,000 passages the medians are below those of version 0.1.0, except for one noun in the worst case, which takes
+3% longer, and for the nouns that version did not find. With a million they are a half to a quarter of them. In a store
+of 5,000 passages a search takes up to half a millisecond longer. Storing takes longer: 1.5 times as long as in version
+0.1.0 with a million passages of prose and 2.3 times in the worst case. The file is 11% larger with prose and 45% in the
+worst case. A store without such a language has neither cost.
+
+**Typeahead**, 20 hits, and what its index costs. The last two columns are the seconds to store the same text without
+the index and with it:
 
 | passages | start of a word | a word and the start of another | built in, s | adds, MiB | larger by | storing in batches, s | storing turns, s |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 5,000 | 0.27 / 0.32 / 0.39 | 0.33 / 0.59 / 0.71 | 0.1 | 2 | 17% | 0.3 → 0.7 | 0.4 → 0.9 |
-| 100,000 | 0.46 / 0.56 / 0.59 | 1.09 / 3.19 / 3.87 | 2.8 | 34 | 27% | 6.7 → 16.1 | 10.3 → 21.6 |
-| 1,000,000 | 0.52 / 0.64 / 0.68 | 2.63 / 22.97 / 32.03 | 34.2 | 321 | 27% | 71.9 → 174.3 | 110.3 → 233.5 |
+| 5,000 | 0.25 / 0.31 / 0.33 | 0.30 / 0.56 / 0.66 | 0.1 | 2 | 20% | 0.2 → 0.7 | 0.4 → 0.9 |
+| 100,000 | 0.44 / 0.53 / 0.61 | 1.05 / 3.14 / 3.86 | 2.8 | 34 | 27% | 4.5 → 15.5 | 8.5 → 21.4 |
+| 1,000,000 | 0.49 / 0.61 / 0.70 | 2.46 / 23.00 / 32.06 | 33.9 | 321 | 27% | 51.0 → 167.3 | 97.1 → 231.8 |
 
-The file gets 17 to 27% larger with this text, more with shorter ones, and storing takes 2.0 to 2.4 times as long.
-Single letters in front of another word cost nothing extra, because they have to be words.
+Together with the German texts above the index makes the file up to a third larger, 10 to 32%, and storing takes 1.5 to
+3.5 times as long, 1.42 to 3.62. A single letter in front of two other words has to be a word, and then costs 1.0 / 30.2
+ms (p50 / p95) with a million passages, as much as the other two.
 
 **Metadata on hits**, measured once and not recorded, adds 0.006 ms to a query in a store of 5,000 turns and 0.03 ms
 with 100,000, for 13 hits each. It adds itself to the result: with an object of three small fields for each source and
@@ -318,6 +361,7 @@ $ cargo run --release -p memoryd-bench -- federation --half development
 $ cargo run --release -p memoryd-bench --features dense -- federation --dense --half development
 $ cargo run --release -p memoryd-bench --features models -- models compact
 $ cargo run --release -p memoryd-bench --features dense -- speed --rerank --passages 5000,100000,1000000
+$ cargo run --release -p memoryd-bench -- german
 $ cargo run --release -p memoryd-models --example memory_released -- <folder with the models> compact 50
 ```
 
