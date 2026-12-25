@@ -8,6 +8,7 @@ mod embed;
 mod federation;
 mod fetch;
 mod fixture;
+mod german;
 mod locomo;
 mod longmemeval;
 mod memory;
@@ -131,6 +132,12 @@ enum Command {
         /// Also search with a reranker.
         #[arg(long)]
         rerank: bool,
+    },
+    /// Measure ingest, search and file size on generated German text, with many compounds and with an ordinary number.
+    German {
+        /// Numbers of passages.
+        #[arg(long, value_delimiter = ',', default_value = "5000,100000,1000000")]
+        passages: Vec<u64>,
     },
     /// Print the tables of a results folder, or write them into a document between its markers.
     Report {
@@ -316,6 +323,11 @@ fn main() -> Result<()> {
         Command::Speed { passages, rerank } => {
             let reranker = rerank.then(|| Reranker::load(&cli.cache)).transpose()?;
             let folder = speed::run(&passages, reranker.as_ref(), &cli.output)?;
+            println!("results in {}", folder.display());
+            Ok(())
+        }
+        Command::German { passages } => {
+            let folder = german::run(&passages, &cli.output)?;
             println!("results in {}", folder.display());
             Ok(())
         }

@@ -427,7 +427,7 @@ fn hints(store: &Store, words: &Words) -> Result<Hints> {
     })
 }
 
-fn latency<T>(queries: &[T], search: impl Fn(&T) -> Result<()>) -> Result<Latency> {
+pub fn latency<T>(queries: &[T], search: impl Fn(&T) -> Result<()>) -> Result<Latency> {
     let mut times = Vec::with_capacity(queries.len());
     for query in queries {
         let start = Instant::now();
