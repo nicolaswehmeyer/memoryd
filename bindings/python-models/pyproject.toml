@@ -1,0 +1,51 @@
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "memoryd-models"
+description = "Small embedding and reranking models that run on the CPU of the same machine, for memoryd and on their own"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES"]
+keywords = ["memory", "agents", "embeddings", "reranking", "onnx"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Indexing",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://nicolaswehmeyer.github.io/memoryd/"
+Repository = "https://github.com/nicolaswehmeyer/memoryd"
+Issues = "https://github.com/nicolaswehmeyer/memoryd/issues"
+
+[dependency-groups]
+dev = ["maturin>=1.17,<2", "mypy>=2.5", "pytest>=9.1"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "memoryd_models._native"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["python", "tests"]
+
+# The tests use the main package where it is installed.
+[[tool.mypy.overrides]]
+module = ["memoryd.*"]
+ignore_missing_imports = true

@@ -2,7 +2,7 @@ version: 2
 
 updates:
   - package-ecosystem: cargo
-    directories: [/, /bindings/node, /bindings/python]
+    directories: [/, /bindings/node, /bindings/node-models, /bindings/python, /bindings/python-models]
     schedule: { interval: monthly }
     # Most bad releases are found within days. Security updates do not wait.
     cooldown: { default-days: 7 }
@@ -11,7 +11,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: npm
-    directory: /bindings/node
+    directories: [/bindings/node, /bindings/node-models]
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups:
@@ -19,7 +19,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: pip
-    directory: /bindings/python
+    directories: [/bindings/python, /bindings/python-models]
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups:

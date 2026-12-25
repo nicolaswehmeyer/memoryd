@@ -16,7 +16,7 @@ ignore-build-dependencies = true
 ignore-dev-dependencies = true
 
 # In this order when a crate offers a choice. deny.toml says what is allowed at all.
-accepted = ["MIT", "Apache-2.0", "ISC", "Unicode-3.0", "Zlib"]
+accepted = ["MIT", "Apache-2.0", "ISC", "Unicode-3.0", "Zlib", "BSD-3-Clause", "CDLA-Permissive-2.0"]
 
 # These crates have a licence file that cargo-about does not recognise. It would print the text without the names of the
 # copyright holders. A changed file fails the checksum and has to be read again.
@@ -45,6 +45,19 @@ license = "MIT"
 path = "license-mit"
 checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
 
+# The licences of the C code in it, which come from several projects, are together in one file.
+[aws-lc-sys.clarify]
+license = "ISC AND Apache-2.0"
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+[aws-lc-rs.clarify]
+license = "Apache-2.0"
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+checksum = "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"
+
 # Our own crates, so that they are a group of their own, which about.hbs leaves out.
 
 [memoryd.clarify]
@@ -68,5 +81,23 @@ checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"
 [memoryd-python.clarify]
 license = "MIT"
 [[memoryd-python.clarify.files]]
+path = "../../LICENSE-MIT"
+checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"
+
+[memoryd-models.clarify]
+license = "MIT"
+[[memoryd-models.clarify.files]]
+path = "../../LICENSE-MIT"
+checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"
+
+[memoryd-models-node.clarify]
+license = "MIT"
+[[memoryd-models-node.clarify.files]]
+path = "../../LICENSE-MIT"
+checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"
+
+[memoryd-models-python.clarify]
+license = "MIT"
+[[memoryd-models-python.clarify.files]]
 path = "../../LICENSE-MIT"
 checksum = "d9996ccca5ba3011e1e41262b5201778d3593ddc298c1358463287625a20cdbf"

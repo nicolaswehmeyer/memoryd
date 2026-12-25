@@ -23,6 +23,8 @@ cd "$(dirname "$0")/.."
 
 # Room for a rendered image or the summary of a benchmark run, but not for a dataset, a store or a program.
 max_bytes=$((512 * 1024))
+# A store of an older version, to test that it can be opened. It is written by that version from the fixtures.
+stores='tests/fixtures/stores/*.store'
 # The tests of the redaction need keys and tokens that look real.
 secrets_allowed=':!crates/memoryd/src/redact.rs'
 # Licences are quoted as they are, with the addresses of their authors.
@@ -106,7 +108,7 @@ while IFS= read -r -d '' file; do
   if [ "$size" -gt "$max_bytes" ]; then echo "$file: $size bytes, the limit is $max_bytes"; fi
 
   case "$file" in
-  *.png | *.jpg | *.jpeg | *.gif | *.webp | *.ico | *.woff2) ;;
+  $stores | *.png | *.jpg | *.jpeg | *.gif | *.webp | *.ico | *.woff2) ;;
   *)
     # A zero byte is valid UTF-8, but never part of a text.
     if ! iconv -f UTF-8 -t UTF-8 "$file" >/dev/null 2>&1 || [ "$(tr -d '\0' <"$file" | wc -c)" -ne "$size" ]; then

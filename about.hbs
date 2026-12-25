@@ -113,8 +113,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 {{#unless (eq used_by.[0].crate.name "memoryd")}}
 {{#unless (eq used_by.[0].crate.name "memoryd-node")}}
 {{#unless (eq used_by.[0].crate.name "memoryd-python")}}
+{{#unless (eq used_by.[0].crate.name "memoryd-models")}}
 ================================================================================
-{{name}}
+{{{name}}}
 {{#each used_by}}
 - {{crate.name}} {{crate.version}}{{#if crate.repository}}, {{crate.repository}}{{/if}}
 {{/each}}
@@ -122,6 +123,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 {{{text}}}
 
+{{/unless}}
 {{/unless}}
 {{/unless}}
 {{/unless}}

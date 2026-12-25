@@ -75,13 +75,21 @@ jobs:
           workspaces: |
             .
             bindings/node
+            bindings/node-models
             bindings/python
+            bindings/python-models
       - run: cargo fmt --all --check
-      - run: cargo fmt --check --manifest-path bindings/node/Cargo.toml
-      - run: cargo fmt --check --manifest-path bindings/python/Cargo.toml
+      - name: Format of the bindings
+        run: |
+          for binding in node node-models python python-models; do
+            cargo fmt --check --manifest-path "bindings/$binding/Cargo.toml"
+          done
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --locked --manifest-path bindings/node/Cargo.toml -- -D warnings
-      - run: cargo clippy --locked --manifest-path bindings/python/Cargo.toml -- -D warnings
+      - name: Clippy of the bindings
+        run: |
+          for binding in node node-models python python-models; do
+            cargo clippy --locked --manifest-path "bindings/$binding/Cargo.toml" -- -D warnings
+          done
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -137,9 +145,13 @@ jobs:
           key: ${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: matrix.rust == 'stable'
-        run: cargo clippy -p memoryd-cli --features models --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy -p memoryd-models -p memoryd-cli --features memoryd-cli/models --all-targets --locked -- -D warnings
+          # As the packages for Node.js and Python use it, and without any network code.
+          cargo clippy -p memoryd-models --no-default-features --features download --locked -- -D warnings
+          cargo clippy -p memoryd-models --no-default-features --all-targets --locked -- -D warnings
       # The tests download no model.
-      - run: cargo test -p memoryd-cli --features models --locked
+      - run: cargo test -p memoryd-models -p memoryd-cli --features memoryd-cli/models --locked
 
   minimum-rust:
     name: Minimum Rust version
@@ -172,8 +184,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The tests run on small samples in the repository. The other jobs leave out the arms with vectors.
-      - run: cargo clippy -p memoryd-bench --features dense --all-targets --locked -- -D warnings
-      - run: cargo test -p memoryd-bench --features dense --locked
+      - run: cargo clippy -p memoryd-bench --features dense,models --all-targets --locked -- -D warnings
+      - run: cargo test -p memoryd-bench --features dense,models --locked
 
   node:
     name: Node.js ${{ matrix.node }} (${{ matrix.os }})
@@ -212,6 +224,63 @@ jobs:
         run: git diff --exit-code -- .
       - run: npm test
       - run: npm run typecheck
+
+  node-models:
+    name: Local models for Node.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bindings/*/package-lock.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: |
+            bindings/node
+            bindings/node-models
+      # Its types are checked against those of the main package.
+      - run: npm ci && npm run build
+        working-directory: bindings/node
+      - run: npm ci && npm run build
+        working-directory: bindings/node-models
+      - name: Check that the generated files are committed
+        run: git diff --exit-code -- bindings
+      # The tests download no model.
+      - run: npm test && npm run typecheck
+        working-directory: bindings/node-models
+
+  python-models:
+    name: Local models for Python
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bindings/python-models
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: bindings/python-models
+      - run: uv venv --python 3.14
+      - run: uv pip install --group dev
+      - run: uv run --no-sync maturin develop --release
+      # The tests download no model.
+      - run: uv run --no-sync pytest
+      - run: uv run --no-sync mypy
 
   node-interfaces:
     name: Interfaces of other libraries (Node.js)

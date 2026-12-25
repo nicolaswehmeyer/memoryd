@@ -1,0 +1,34 @@
+[package]
+name = "memoryd-models-python"
+description = "Python bindings of memoryd-models"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nicolaswehmeyer/memoryd"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# There is no Rust code to test here; a test binary would have to link against libpython.
+test = false
+doctest = false
+
+[dependencies]
+# Without the feature `memoryd`: a second copy of SQLite has no place in the process of the main package.
+memoryd-models = { path = "../../crates/memoryd-models", default-features = false, features = ["download"] }
+# One extension for Python 3.11 and every later version, like that of the main package.
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = true
+strip = "symbols"

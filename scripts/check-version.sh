@@ -27,15 +27,19 @@ check() {
   fi
 }
 
-for manifest in bindings/node/Cargo.toml bindings/python/Cargo.toml; do
+for manifest in bindings/{node,node-models,python,python-models}/Cargo.toml; do
   check "$manifest" "$(toml_version "$manifest")"
 done
-for manifest in bindings/node/package.json bindings/node/package-lock.json; do
+for manifest in bindings/{node,node-models}/package{,-lock}.json; do
   check "$manifest" "$(json_version "$manifest")"
 done
 for manifest in crates/memoryd-cli/Cargo.toml bench/Cargo.toml; do
-  check "$manifest: the dependency memoryd" "$(sed -n 's/^memoryd = { version = "\([^"]*\)".*/\1/p' "$manifest")"
+  for crate in memoryd memoryd-models; do
+    check "$manifest: the dependency $crate" "$(sed -n "s/^$crate = { version = \"\([^\"]*\)\".*/\1/p" "$manifest")"
+  done
 done
+manifest=crates/memoryd-models/Cargo.toml
+check "$manifest: the dependency memoryd" "$(sed -n 's/^memoryd = { version = "\([^"]*\)".*/\1/p' "$manifest")"
 if [ $# -gt 0 ]; then
   check 'The tag' "${1#v}"
 fi

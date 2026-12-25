@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["bench", "crates/memoryd", "crates/memoryd-cli", "crates/memoryd-models"]
 # They need Node.js and Python to build, and have lock files of their own.
-exclude = ["bindings/node", "bindings/python"]
+exclude = ["bindings/node", "bindings/node-models", "bindings/python", "bindings/python-models"]
 
 [workspace.package]
 version = "0.1.0"

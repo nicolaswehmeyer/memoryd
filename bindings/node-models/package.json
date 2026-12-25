@@ -1,0 +1,70 @@
+{
+  "name": "memoryd-models",
+  "version": "0.1.0",
+  "description": "Small embedding and reranking models that run on the CPU of the same machine, for memoryd and on their own",
+  "keywords": [
+    "embeddings",
+    "reranker",
+    "onnx",
+    "search",
+    "memory",
+    "agents",
+    "native"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nicolaswehmeyer/memoryd.git",
+    "directory": "bindings/node-models"
+  },
+  "homepage": "https://nicolaswehmeyer.github.io/memoryd/",
+  "bugs": "https://github.com/nicolaswehmeyer/memoryd/issues",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "binding.js",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "THIRD-PARTY-NOTICES"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "napi build --platform --release --js binding.js --dts index.d.ts",
+    "build:debug": "napi build --platform --js binding.js --dts index.d.ts",
+    "test": "node --test \"test/*.test.js\"",
+    "typecheck": "tsc --project test",
+    "create-npm-dirs": "napi create-npm-dirs && node scripts/add-licenses.js",
+    "artifacts": "napi artifacts"
+  },
+  "napi": {
+    "binaryName": "memoryd-models",
+    "constEnum": false,
+    "dtsHeaderFile": "header.d.ts",
+    "targets": [
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ]
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.13.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^7.1.2"
+  }
+}

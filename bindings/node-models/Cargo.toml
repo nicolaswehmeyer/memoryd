@@ -1,0 +1,33 @@
+[package]
+name = "memoryd-models-node"
+description = "Node.js bindings of memoryd-models"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nicolaswehmeyer/memoryd"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Without the feature `memoryd`, so that this has no SQLite. A second copy in the process of the package `memoryd` could
+# corrupt its stores.
+memoryd-models = { path = "../../crates/memoryd-models", default-features = false, features = ["download"] }
+# `napi6` stores the error class per environment, so that every worker thread has its own.
+napi = { version = "3.18", default-features = false, features = ["dyn-symbols", "napi6", "serde-json"] }
+napi-derive = "3.9"
+serde_json = "1.0"
+
+[build-dependencies]
+napi-build = "2.8"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = true
+strip = "symbols"
