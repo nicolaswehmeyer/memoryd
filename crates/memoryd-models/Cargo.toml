@@ -20,7 +20,7 @@ download = ["dep:ureq"]
 memoryd = ["dep:memoryd"]
 
 [dependencies]
-memoryd = { version = "0.2.0", path = "../memoryd", optional = true }
+memoryd = { version = "0.2.1", path = "../memoryd", optional = true }
 # Runs the models. Written in Rust, reads ONNX files as they are published, and builds everywhere the rest does.
 rten = { version = "0.24", default-features = false, features = ["onnx_format"] }
 # The inputs and outputs of the models.

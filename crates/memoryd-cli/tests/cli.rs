@@ -783,7 +783,7 @@ fn without_a_command_the_help_is_shown() {
     assert!(sandbox.text(&["--help"]).contains("Usage: memoryd"));
     assert_eq!(
         sandbox.text(&["--version"]),
-        "memoryd 0.2.0
+        "memoryd 0.2.1
 "
     );
 }

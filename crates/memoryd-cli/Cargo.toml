@@ -25,9 +25,9 @@ doc = false
 models = ["dep:memoryd-models"]
 
 [dependencies]
-memoryd = { version = "0.2.0", path = "../memoryd" }
+memoryd = { version = "0.2.1", path = "../memoryd" }
 # The models of the feature `models`, their runtime and the code that downloads them.
-memoryd-models = { version = "0.2.0", path = "../memoryd-models", optional = true }
+memoryd-models = { version = "0.2.1", path = "../memoryd-models", optional = true }
 # Arguments, help texts and MEMORYD_STORE.
 clap = { version = "4.6", features = ["derive", "env"] }
 # Removes colours when stdout is not a terminal or NO_COLOR is set. Part of clap's own output.
